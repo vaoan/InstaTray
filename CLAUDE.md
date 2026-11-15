@@ -200,6 +200,7 @@ reason constants mapped in `download()`).
   `HOMEBREW_NO_AUTO_UPDATE=1` on every brew call; upgrades refresh explicitly. `upgradeSteps`: `update`, `outdated`, `deps`, `fetch` run with the queue going (a bottle took 9 min once and the rows just said "en cola"), only `upgrade` holds it; rows and tooltip then say so (`toolsBusy`). Never `fetch --deps`: it brings build deps (llvm, rust: ~700 MB).
 - Compiled with `--release 21` so any recent Homebrew openjdk runs it; the launcher resolves java via `brew --prefix`.
 - YouTube needs `deno` on PATH and the user's YouTube cookies (without them YouTube answers "confirm you're not a bot").
+- `Failure.classify` reads the whole output, not just the last line: an Instagram carousel of photos fails item by item ("No video formats found!") and ends with "[download] Finished downloading playlist", which alone read as a failure worth retrying (Unichat tried one for days). Every `ERROR:` saying no video formats = `NO_VIDEO_IN_POST` (`FetchTest` "photosOnly").
 
 ## Verifying without screen-recording/accessibility permissions
 `screencapture` works since 2026-10-26 (permission granted): `screencapture -x -R X,0,W,30 out.png` with X/W of the

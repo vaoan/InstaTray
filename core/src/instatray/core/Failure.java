@@ -34,6 +34,8 @@ final class Failure {
             reason = Fetch.LIVE;
         } else if (tail.contains("There is no video") || tail.contains("No video could be found")) {
             reason = Fetch.NO_VIDEO;
+        } else if (onlyPhotos(all)) {
+            reason = Fetch.NO_VIDEO_IN_POST;
         } else if ((tail.contains("login") || tail.contains("cookies") || tail.contains("Sign in"))
                 && !tail.contains("rate-limit")) {
             reason = Fetch.LOGIN_NEEDED;
@@ -42,5 +44,14 @@ final class Failure {
                     tail.startsWith("ERROR: ") ? tail.substring("ERROR: ".length()) : tail, java.util.List.of(), title);
         }
         return new Fetch.Result(Fetch.Outcome.FAILED_PERMANENT, reason, java.util.List.of(), title);
+    }
+
+    /**
+     * Every error says the item has no video: a post of photos only. A carousel's items fail one by one and its last
+     * line is the playlist's end, so the last line alone looked like a failure worth retrying.
+     */
+    private static boolean onlyPhotos(String all) {
+        java.util.List<String> errors = all.lines().filter(l -> l.startsWith("ERROR: ")).toList();
+        return !errors.isEmpty() && errors.stream().allMatch(l -> l.contains("No video formats found"));
     }
 }

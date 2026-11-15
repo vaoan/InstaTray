@@ -159,6 +159,18 @@ public class FetchTest {
                 null, null, Map.of("FAKE_MSG", "ERROR: HTTP Error 503: Service Unavailable")), new Recorder());
         Check.eq("transient", new Fetch.Result(Fetch.Outcome.FAILED, "HTTP Error 503: Service Unavailable", List.of(), ""),
                 transientError);
+        // A post of photos only (an Instagram carousel): each item fails on its own and the last line is the playlist's
+        // end, so the last line alone read as a failure worth retrying, tried again for days.
+        Link carousel = new Link(Site.INSTAGRAM, "ig:DWFGzEJjko4", "https://www.instagram.com/p/DWFGzEJjko4/");
+        Fetch.Result photos = Fetch.run(new Fetch.Request(carousel, dir, null, null, null), new FakeTools(tool.toString(),
+                null, null, Map.of("FAKE_MSG", """
+                        [download] Downloading item 1 of 2
+                        ERROR: [Instagram] DWE5R9ljl9R: No video formats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q=
+                        [download] Downloading item 2 of 2
+                        ERROR: [Instagram] DWE5R9lDrj5: No video formats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q=
+                        [download] Finished downloading playlist: Post by superherodex""")), new Recorder());
+        Check.eq("photosOnlyPermanent", Fetch.Outcome.FAILED_PERMANENT, photos.outcome());
+        Check.eq("photosOnlyReason", Fetch.NO_VIDEO_IN_POST, photos.reason());
     }
 
     /** Interrupting the calling thread while the tool runs kills it (and its child) and deletes the partial file. */
