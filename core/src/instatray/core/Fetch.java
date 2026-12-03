@@ -226,6 +226,9 @@ public final class Fetch {
                 "--merge-output-format", "mp4",
                 // sites that only offer VP8/VP9 webm (e.g. 9GAG) get converted; files already in mp4 are left alone
                 "--recode-video", "mp4",
+                // also when the file is already there: a run that died fixing it (disk full) left an MPEG-TS
+                // in .mp4 that QuickTime can't open; the fixup probes the file first, so a sound one costs a probe
+                "--fixup", "force",
                 "-o", outDir + "/" + (tag == null ? site.template()
                         : withTag(site.template(), ".%(ext)s", tag.replace("%", "%%"))),
                 "--print", "after_move:filepath",

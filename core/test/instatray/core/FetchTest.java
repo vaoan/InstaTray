@@ -71,6 +71,8 @@ public class FetchTest {
         Check.eq("ytDlpOptionsEnd", "--", plain.get(plain.size() - 2));
         Check.eq("ffmpegLocation", "/bin/ffmpeg", after(plain, "--ffmpeg-location"));
         Check.that("noCookies", !plain.contains("--cookies"), plain.toString());
+        // a file left by a run that died in its fixup (disk full) gets fixed when the link is retried
+        Check.eq("fixupForce", "force", after(plain, "--fixup"));
 
         List<String> tagged = Fetch.command(new Fetch.Request(YT, dir, "chat 5%", null, null), tools, Path.of("/c.txt"));
         Check.eq("ytDlpNameTag", dir + "/%(title).80B_[%(id)s] [chat 5%%].%(ext)s", after(tagged, "-o"));
