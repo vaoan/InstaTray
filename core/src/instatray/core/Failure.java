@@ -14,7 +14,10 @@ final class Failure {
     static Fetch.Result classify(Site site, int exit, String tail, String all, String title) {
         boolean gallery = site.engine() == Engine.GALLERY_DL;
         String reason;
-        if (gallery && exit == 0) {
+        if (all.contains("No space left on device") || all.contains("Errno 28")
+                || all.contains("not enough space on the disk")) {
+            reason = Fetch.DISK_FULL; // first: the failing path may name "cookies", which reads as a login problem
+        } else if (gallery && exit == 0) {
             reason = Fetch.NO_VIDEO_IN_POST;
         } else if (site == Site.PIXIV && (all.contains("refresh-token") || all.contains("401")
                 || all.contains("Unauthorized") || all.contains("OAuth"))) {

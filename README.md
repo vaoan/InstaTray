@@ -195,7 +195,7 @@ eso falla abre el instalador clásico en Terminal.
 
 **Qué se reintenta y qué no:**
 - **Sí se reintenta:** errores de red, límite de peticiones y errores del servidor.
-- **No se reintenta**, porque no se arreglaría: transmisión en vivo, post sin video, falta de sesión (cookies), sitio que bloquea descargas automáticas (desafío anti-bot de Cloudflare), yt-dlp no instalado y yt-dlp sin su componente para YouTube (el aviso dice «pulsa "Instalar o actualizar" en Ajustes»: eso lo instala).
+- **No se reintenta**, porque no se arreglaría: transmisión en vivo, post sin video, disco lleno, falta de sesión (cookies), sitio que bloquea descargas automáticas (desafío anti-bot de Cloudflare), yt-dlp no instalado y yt-dlp sin su componente para YouTube (el aviso dice «pulsa "Instalar o actualizar" en Ajustes»: eso lo instala).
 
 ## La ventana
 
@@ -371,6 +371,7 @@ Cada versión es una etiqueta `core-X.Y.Z` del repositorio. Licencia: BSD Zero C
 | gallery-dl no mostraba porcentaje | Cuando su salida va a otro programa usa el modo "pipe", que no imprime progreso | Se fuerza `output.mode=terminal`, `output.shorten=false` y `downloader.progress=0`, y la salida se lee partiendo también en `\r` |
 | Quedaba un `.part` al cancelar | macOS no deja que el programa **liste** `Documentos`, y además yt-dlp recreaba el archivo si se borraba antes de que muriera | Se espera a que yt-dlp termine del todo y se borran por **ruta exacta** los archivos que anunció |
 | "<Sitio> pide sesión" | Cookies vencidas o sin sesión iniciada en ese sitio | Exportar de nuevo las cookies de ese sitio a Descargas |
+| "El disco está lleno: libera espacio y reintenta" | Se acabó el espacio; ojo: al llegar al 99 % yt-dlp arregla el formato del archivo y por unos minutos ocupa **el doble** del tamaño del video | Liberar espacio (borrar el `.temp.mp4` que quede) y reintentar |
 | "Ese post no tiene video" | El post solo tiene fotos | Nada que hacer: solo se descargan videos |
 | "Es una transmisión en vivo: no se graba" | El enlace es un directo en curso | Esperar a que termine y copiar el enlace del video guardado |
 

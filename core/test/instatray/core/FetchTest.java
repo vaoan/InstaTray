@@ -179,6 +179,14 @@ public class FetchTest {
                         ERROR: [youtube] x: Requested format is not available. Use --list-formats for a list of available formats""")),
                 new Recorder());
         Check.eq("jsSolver", new Fetch.Result(Fetch.Outcome.FAILED_PERMANENT, Fetch.JS_SOLVER, List.of(), ""), solver);
+        // A full disk while yt-dlp saves its cookie jar: the path names "cookies", which read as "sign in again".
+        Fetch.Result diskFull = Fetch.run(new Fetch.Request(YT, dir, null, null, null), new FakeTools(tool.toString(),
+                null, null, Map.of("FAKE_MSG", """
+                        ERROR: Postprocessing: Conversion failed!
+                            self.cookiejar.save()
+                        OSError: [Errno 28] No space left on device: '/tmp/cookies-session.txt'""")), new Recorder());
+        Check.eq("diskFullPermanent", Fetch.Outcome.FAILED_PERMANENT, diskFull.outcome());
+        Check.eq("diskFullReason", Fetch.DISK_FULL, diskFull.reason());
     }
 
     /** Interrupting the calling thread while the tool runs kills it (and its child) and deletes the partial file. */

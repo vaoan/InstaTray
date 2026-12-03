@@ -81,3 +81,4 @@ InstaTray — %d en cola, actualizando herramientas	InstaTray — %d queued, upd
 Buscando actualizaciones… (la cola sigue)	Checking for updates… (the queue keeps going)
 Bajando actualizaciones de %s… (la cola sigue)	Downloading updates for %s… (the queue keeps going)
 Elige el archivo de cookies de %s	Choose the cookie file of %s
+El disco está lleno: libera espacio y reintenta	The disk is full: free up space and retry

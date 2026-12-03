@@ -55,6 +55,8 @@ public final class Fetch {
     public static final String NOT_FOUND = "Not found, removed or private";
     public static final String LIVE = "It is a live stream: not recorded";
     public static final String NO_VIDEO = "The post has no video";
+    /** The disk filled up (retrying won't help until space is freed). */
+    public static final String DISK_FULL = "The disk is full";
     /** Suffix of the reason when the tool is missing: "yt-dlp is not installed". */
     public static final String NOT_INSTALLED = " is not installed";
     /** Reason of a FAILED result that ran past {@link Request#limit()}. */

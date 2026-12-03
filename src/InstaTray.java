@@ -1339,6 +1339,7 @@ public final class InstaTray implements WindowHost {
                 case Fetch.NOT_FOUND -> Lang.t("No existe, se borró o es privado");
                 case Fetch.LIVE -> Lang.t("Es una transmisión en vivo: no se graba");
                 case Fetch.NO_VIDEO -> Lang.t("Ese post no tiene video");
+                case Fetch.DISK_FULL -> Lang.t("El disco está lleno: libera espacio y reintenta");
                 default -> reason;
             };
             // the page was most likely copied for its text: never notify
