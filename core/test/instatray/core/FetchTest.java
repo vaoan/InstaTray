@@ -171,6 +171,14 @@ public class FetchTest {
                         [download] Finished downloading playlist: Post by superherodex""")), new Recorder());
         Check.eq("photosOnlyPermanent", Fetch.Outcome.FAILED_PERMANENT, photos.outcome());
         Check.eq("photosOnlyReason", Fetch.NO_VIDEO_IN_POST, photos.reason());
+        // yt-dlp from pip without its solver scripts: YouTube offers only storyboards; retrying never helps
+        Fetch.Result solver = Fetch.run(new Fetch.Request(YT, dir, null, null, null), new FakeTools(tool.toString(),
+                null, null, Map.of("FAKE_MSG", """
+                        WARNING: [youtube] x: n challenge solving failed: Some formats may be missing.
+                        WARNING: Only images are available for download. use --list-formats to see them
+                        ERROR: [youtube] x: Requested format is not available. Use --list-formats for a list of available formats""")),
+                new Recorder());
+        Check.eq("jsSolver", new Fetch.Result(Fetch.Outcome.FAILED_PERMANENT, Fetch.JS_SOLVER, List.of(), ""), solver);
     }
 
     /** Interrupting the calling thread while the tool runs kills it (and its child) and deletes the partial file. */

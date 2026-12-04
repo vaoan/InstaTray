@@ -1370,6 +1370,13 @@ final class DownloadsWindow {
         @Override public void setRetryDelaySec(int sec) {}
         @Override public void chooseVideosDir(Window owner) {}
         @Override public void cookiesSummary(Consumer<String> onEdt) { onEdt.accept("Cookies: Instagram, YouTube (2 de 26 sitios)"); }
+        @Override public void cookieRows(Consumer<List<CookieRow>> onEdt) {
+            onEdt.accept(List.of(new CookieRow(Site.INSTAGRAM, "Instagram", Paths.get("/tmp/www.instagram.com_cookies.txt"), false),
+                    new CookieRow(Site.YOUTUBE, "YouTube", Paths.get("/tmp/youtube.txt"), true),
+                    new CookieRow(Site.TIKTOK, "TikTok", null, false)));
+        }
+        @Override public void chooseCookieFile(Window owner, Site site) {}
+        @Override public void clearCookieFile(Site site) {}
         List<String> missing = List.of();
         @Override public List<String> missingTools() { return missing; }
         @Override public void installTools(Consumer<String> progress, Runnable done) { done.run(); }

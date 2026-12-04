@@ -47,6 +47,8 @@ public final class Fetch {
     public static final String PIXIV_LOGIN = "Pixiv needs a one-time login: gallery-dl oauth:pixiv";
     public static final String LOGIN_NEEDED = "The site asks for a login: export fresh cookies";
     public static final String ANTI_BOT = "The site blocks automated downloads (anti-bot challenge)";
+    /** yt-dlp could not solve YouTube's JS challenges: its solver scripts (yt-dlp-ejs) or the JS runtime (deno) are missing. */
+    public static final String JS_SOLVER = "yt-dlp cannot solve YouTube's challenges: install yt-dlp[default] (yt-dlp-ejs) and deno";
     public static final String PAGE_ONLY = "The site only plays this video on its own page (HTTP 403)";
     /** EMBED only: most likely the page was copied for its text, so callers may stay silent. */
     public static final String NO_VIDEO_ON_PAGE = "No video found on the page";

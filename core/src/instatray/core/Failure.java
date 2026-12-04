@@ -24,6 +24,10 @@ final class Failure {
             reason = Fetch.LOGIN_NEEDED;
         } else if (all.contains("anti-bot challenge")) {
             reason = Fetch.ANTI_BOT; // retrying never helps
+        } else if (all.contains("challenge solving failed")
+                && (all.contains("Requested format is not available") || all.contains("Only images are available"))) {
+            // YouTube without yt-dlp's challenge solver (yt-dlp-ejs) or a JS runtime: only storyboards are offered
+            reason = Fetch.JS_SOLVER;
         } else if (site == Site.EMBED && (all.contains("HTTP Error 403") || all.contains("Forbidden"))) {
             reason = Fetch.PAGE_ONLY; // the server refuses anything but its own player: no workaround
         } else if (site == Site.EMBED && (tail.contains("Unsupported URL") || all.contains("404"))) {

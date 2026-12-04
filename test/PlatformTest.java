@@ -28,6 +28,25 @@ public class PlatformTest {
                 Paths.get("/C/Users/ana/AppData/Local/Microsoft/WinGet/Links"), winHome.resolve("scoop/shims"),
                 Paths.get("/C/Windows/System32"), Paths.get("/C/Tools")), dirs);
         T.eq("binDirsMac", Paths.get("/opt/homebrew/bin"), Platform.binDirs(false, macHome, Map.of()).get(0));
+        // Downloads moved to another drive (Windows): the registry says where
+        String regDownloads = "\r\nHKEY_CURRENT_USER\\Software\\...\\User Shell Folders\r\n"
+                + "    {374DE290-123F-4565-9164-39C4925E467B}    REG_EXPAND_SZ    ";
+        T.eq("downloadsMoved", "Z:\\Mis Descargas", Platform.parseWindowsDownloads(regDownloads + "Z:\\Mis Descargas\r\n", Map.of()));
+        T.eq("downloadsExpanded", "C:\\Users\\ana\\Downloads", Platform.parseWindowsDownloads(
+                regDownloads + "%USERPROFILE%\\Downloads\r\n", Map.of("UserProfile", "C:\\Users\\ana")));
+        T.check("downloadsNoValue", Platform.parseWindowsDownloads("ERROR: The system was unable to find", Map.of()) == null
+                && Platform.parseWindowsDownloads(regDownloads + "%NOPE%\\x\r\n", Map.of()) == null, "");
+
+        // winget without symbolic links: the tools are only in their package folders
+        Path packages = Files.createTempDirectory("instatray-winget");
+        Path ffmpegBin = Files.createDirectories(packages.resolve("Gyan.FFmpeg_x/ffmpeg-9-full_build/bin"));
+        Path denoDir = Files.createDirectories(packages.resolve("DenoLand.Deno_x"));
+        Files.createFile(ffmpegBin.resolve("ffmpeg.exe"));
+        Files.createFile(ffmpegBin.resolve("ffprobe.exe"));
+        Files.createFile(denoDir.resolve("deno.exe"));
+        Files.createFile(packages.resolve("Gyan.FFmpeg_x/ffmpeg-9-full_build/README.txt"));
+        T.eq("wingetPackageDirs", List.of(denoDir, ffmpegBin), Platform.wingetPackageDirs(packages));
+        T.eq("wingetPackageDirsMissing", List.of(), Platform.wingetPackageDirs(packages.resolve("nope")));
         T.eq("exeNamesWindows", List.of("ffmpeg.exe", "ffmpeg.cmd", "ffmpeg.bat"), Platform.exeNames(true, "ffmpeg"));
         T.eq("exeNamesMac", List.of("ffmpeg"), Platform.exeNames(false, "ffmpeg"));
         T.eq("pathEnvWindows", "/a;/b", Platform.pathEnv(List.of(Paths.get("/a"), Paths.get("/b")), true));
@@ -60,7 +79,7 @@ public class PlatformTest {
         T.check("venvTools", Platform.inVenv("yt-dlp") && Platform.inVenv("gallery-dl") && Platform.wingetId("yt-dlp") == null
                 && Platform.wingetId("ffmpeg") != null && Platform.wingetId("deno") != null, "");
         T.eq("pipUpgrade", List.of("/v/Scripts/python.exe", "-m", "pip", "install", "--disable-pip-version-check", "--quiet",
-                "--upgrade", "yt-dlp"), Platform.pipInstall(Paths.get("/v"), true, List.of("yt-dlp")));
+                "--upgrade", "yt-dlp[default]", "gallery-dl"), Platform.pipInstall(Paths.get("/v"), true, List.of("yt-dlp", "gallery-dl")));
         T.eq("pixivConsole", List.of("cmd.exe", "/c", "start", "t", "cmd.exe", "/k", "gdl.exe", "oauth:pixiv"),
                 Platform.consoleCommand(true, "t", "gdl.exe", "oauth:pixiv"));
 

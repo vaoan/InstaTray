@@ -193,7 +193,7 @@ eso falla abre el instalador clásico en Terminal.
 
 **Qué se reintenta y qué no:**
 - **Sí se reintenta:** errores de red, límite de peticiones y errores del servidor.
-- **No se reintenta**, porque no se arreglaría: transmisión en vivo, post sin video, falta de sesión (cookies), sitio que bloquea descargas automáticas (desafío anti-bot de Cloudflare) y yt-dlp no instalado.
+- **No se reintenta**, porque no se arreglaría: transmisión en vivo, post sin video, falta de sesión (cookies), sitio que bloquea descargas automáticas (desafío anti-bot de Cloudflare), yt-dlp no instalado y yt-dlp sin su componente para YouTube (el aviso dice «pulsa "Instalar o actualizar" en Ajustes»: eso lo instala).
 
 ## La ventana
 
@@ -260,6 +260,8 @@ En `~/Library/Application Support/InstaTray/`:
 - Por cada sitio se usa el `*cookie*.txt` más reciente de Descargas cuyo nombre menciona el sitio. Si no hay, se usa un export general que tenga cookies de ese sitio.
 - yt-dlp siempre recibe una **copia filtrada** con solo las cookies de ese sitio (un archivo temporal que se borra al terminar la descarga), y el original no se modifica.
 - *Ajustes* muestra para qué sitios hay cookies en Descargas.
+- *Ajustes → Cookies* tiene una fila por red social: muestra qué archivo se usa y, con **Elegir…**, deja indicar otro que esté en cualquier carpeta (**Quitar** vuelve al de Descargas). El archivo elegido gana sobre el de Descargas.
+- En Windows, Descargas es la carpeta que Windows tenga configurada (aunque se haya movido a otra unidad), no siempre `C:\Users\<tú>\Downloads`.
 - Cuando un sitio pida sesión, exporta de nuevo **solo las cookies de ese sitio**. No conviene dejar en Descargas un export de todo el navegador.
 
 ## Requisitos (se instalan solos)

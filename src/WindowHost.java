@@ -87,6 +87,22 @@ interface WindowHost {
     /** Cookie files found in Downloads, computed off the EDT (it may trigger the privacy prompt). */
     void cookiesSummary(Consumer<String> onEdt);
 
+    /**
+     * One site's cookies in Ajustes → Cookies. name: the site as shown; file: the cookie file in use (null when
+     * none); chosen: the user picked it (otherwise it was found in Downloads).
+     */
+    record CookieRow(instatray.core.Site site, String name, Path file, boolean chosen) {
+    }
+
+    /** Every site with its cookie file, computed off the EDT like cookiesSummary. */
+    void cookieRows(Consumer<List<CookieRow>> onEdt);
+
+    /** Asks for the site's cookie file and remembers it; that file is used instead of the one in Downloads. */
+    void chooseCookieFile(java.awt.Window owner, instatray.core.Site site);
+
+    /** Forgets the chosen file: the site goes back to the cookies found in Downloads. */
+    void clearCookieFile(instatray.core.Site site);
+
     /** Download tools not found (yt-dlp, gallery-dl, ffmpeg, deno), empty when all are there. */
     List<String> missingTools();
 

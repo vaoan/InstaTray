@@ -34,3 +34,8 @@ Instala lo que falte con winget y actualiza yt-dlp, gallery-dl, ffmpeg y deno.	I
 Instala lo que falte con Homebrew y actualiza yt-dlp, gallery-dl, ffmpeg y deno.	Installs what is missing with Homebrew and updates yt-dlp, gallery-dl, ffmpeg and deno.
 Todo instalado ✓	Everything installed ✓
 Falta: %s	Missing: %s
+General	General
+Elige el archivo de cookies de cada red social. Sin elegir, se usa el de Descargas.	Choose each site's cookie file. With none chosen, the one in Downloads is used.
+Elegir…	Choose…
+Sin cookies	No cookies
+En Descargas: %s	In Downloads: %s

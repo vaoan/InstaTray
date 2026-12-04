@@ -1,9 +1,13 @@
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Stream;
 
 /**
  * What differs between macOS and Windows: folders, where the download tools live, how to open things.
@@ -65,6 +69,51 @@ final class Platform {
         return defaultVideosDir(WINDOWS, HOME);
     }
 
+    /** The registry value that holds the Downloads folder (Windows lets the user move it to another drive). */
+    static List<String> downloadsQuery() {
+        return List.of("reg", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+                "/v", "{374DE290-123F-4565-9164-39C4925E467B}");
+    }
+
+    /**
+     * `reg query` prints "{374DE290-…}    REG_EXPAND_SZ    %USERPROFILE%\Downloads" (or a full path such as
+     * "Z:\Downloads"). The folder with its %VARIABLES% replaced; null when the value isn't there.
+     */
+    static String parseWindowsDownloads(String regOutput, Map<String, String> env) {
+        for (String line : regOutput.split("\\R")) {
+            int type = line.indexOf("REG_EXPAND_SZ");
+            int skip = "REG_EXPAND_SZ".length();
+            if (type < 0) {
+                type = line.indexOf("REG_SZ");
+                skip = "REG_SZ".length();
+            }
+            if (type < 0 || !line.strip().startsWith("{374DE290")) continue;
+            String value = line.substring(type + skip).strip();
+            for (Map.Entry<String, String> e : env.entrySet()) {
+                value = value.replaceAll("(?i)" + java.util.regex.Pattern.quote("%" + e.getKey() + "%"),
+                        java.util.regex.Matcher.quoteReplacement(e.getValue()));
+            }
+            return value.isEmpty() || value.contains("%") ? null : value;
+        }
+        return null;
+    }
+
+    /** Where the browser saves the cookie exports: ~/Downloads, or wherever Windows says Downloads is. */
+    static Path downloadsDir() {
+        Path fallback = HOME.resolve("Downloads");
+        if (!WINDOWS) return fallback;
+        try {
+            Process p = new ProcessBuilder(downloadsQuery()).redirectErrorStream(true).start();
+            String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.Charset.defaultCharset());
+            String dir = p.waitFor() == 0 ? parseWindowsDownloads(out, System.getenv()) : null;
+            if (dir != null && Files.isDirectory(Paths.get(dir))) return Paths.get(dir);
+        } catch (IOException | RuntimeException e) { // no reg.exe, odd path: the usual folder
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return fallback;
+    }
+
     // ---------------------------------------------------------------- finding the tools
 
     private static final String[] MAC_BIN_DIRS = {"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"};
@@ -95,7 +144,28 @@ final class Platform {
     }
 
     static List<Path> binDirs() {
-        return binDirs(WINDOWS, HOME, System.getenv());
+        List<Path> dirs = binDirs(WINDOWS, HOME, System.getenv());
+        if (WINDOWS) {
+            Path local = localDir(true, HOME, System.getenv()).getParent();
+            dirs.addAll(wingetPackageDirs(local.resolve("Microsoft").resolve("WinGet").resolve("Packages")));
+        }
+        return dirs;
+    }
+
+    /**
+     * The folders of winget's portable packages (ffmpeg, deno) that hold a program. winget links them from
+     * WinGet\Links only when it may create symbolic links (administrator or developer mode); otherwise it adds each
+     * package's folder to the user's PATH, which a program already running (the installer, this app) doesn't see.
+     */
+    static List<Path> wingetPackageDirs(Path packages) {
+        List<Path> dirs = new ArrayList<>();
+        if (!Files.isDirectory(packages)) return dirs;
+        try (Stream<Path> files = Files.walk(packages, 4)) { // Packages\<package>\<build>\bin\ffmpeg.exe
+            files.filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".exe"))
+                    .map(Path::getParent).distinct().sorted().forEach(dirs::add);
+        } catch (IOException | UncheckedIOException ignored) { // unreadable folder: the tools count as missing
+        }
+        return dirs;
     }
 
     /** File names a tool can have: "yt-dlp" on macOS; yt-dlp.exe / .cmd / .bat on Windows. */
@@ -208,11 +278,15 @@ final class Platform {
                 "--accept-source-agreements", "--accept-package-agreements");
     }
 
+    /**
+     * yt-dlp is installed as "yt-dlp[default]": the extra brings yt-dlp-ejs, the scripts that solve YouTube's JS
+     * challenges with deno. Without it YouTube offers only storyboards ("Requested format is not available").
+     */
     static List<String> pipInstall(Path venv, boolean upgrade, List<String> packages) {
         List<String> cmd = new ArrayList<>(List.of(venvPython(venv).toString(), "-m", "pip", "install",
                 "--disable-pip-version-check", "--quiet"));
         if (upgrade) cmd.add("--upgrade");
-        cmd.addAll(packages);
+        for (String p : packages) cmd.add(p.equals("yt-dlp") ? "yt-dlp[default]" : p);
         return cmd;
     }
 }

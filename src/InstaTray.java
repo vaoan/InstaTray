@@ -59,7 +59,9 @@ import javax.swing.WindowConstants;
 public final class InstaTray implements WindowHost {
 
     private static final Path HOME = Paths.get(System.getProperty("user.home"));
-    private static final Path DOWNLOADS = HOME.resolve("Downloads");
+    private static final Path DOWNLOADS = Platform.downloadsDir();
+    /** Cookie files picked in Ajustes → Cookies (setting "cookies.<SITE>"); they win over the ones in Downloads. */
+    private final Map<Site, Path> chosenCookies = new ConcurrentHashMap<>();
     private static final Path STATE_DIR = Platform.stateDir();
     private static final Path HISTORY = STATE_DIR.resolve("downloaded.txt");
     private static final Path SETTINGS = STATE_DIR.resolve("settings.properties");
@@ -168,6 +170,10 @@ public final class InstaTray implements WindowHost {
         maxRetries = Integer.parseInt(settings.getProperty("maxRetries", "2"));
         retryDelaySec = Integer.parseInt(settings.getProperty("retryDelaySec", "30"));
         videosDir = Paths.get(settings.getProperty("videosDir", DEFAULT_VIDEOS_DIR.toString()));
+        for (Site site : Site.named()) {
+            String file = settings.getProperty("cookies." + site.name(), "");
+            if (!file.isBlank()) chosenCookies.put(site, Paths.get(file));
+        }
         loadJobs();
 
         Lang.set(Lang.Choice.parse(settings.getProperty("language", "system")));
@@ -596,9 +602,74 @@ public final class InstaTray implements WindowHost {
         return p.toString();
     }
 
+    // ---------------------------------------------------------------- cookies
+
+    /** The file picked for the site in Ajustes, while it still exists; null otherwise. */
+    private Path chosenCookieFile(Site site) {
+        Path chosen = chosenCookies.get(site);
+        return chosen != null && Files.isRegularFile(chosen) ? chosen : null;
+    }
+
+    /** The site's cookies: the file picked in Ajustes, else the one found in Downloads. Null when none. */
+    private Path cookieFile(Site site) {
+        Path chosen = chosenCookieFile(site);
+        return chosen != null ? chosen : Cookies.find(DOWNLOADS, site);
+    }
+
+    /** Like cookieFile, for a link (catch-all sites go by the link's domain and have no file of their own). */
+    private Path cookieFile(Link link) {
+        Path chosen = link.site().isCatchAll() ? null : chosenCookieFile(link.site());
+        return chosen != null ? chosen : Cookies.forLink(DOWNLOADS, link);
+    }
+
+    @Override
+    public void cookieRows(Consumer<List<CookieRow>> onEdt) {
+        poller.execute(() -> {
+            List<CookieRow> rows = new ArrayList<>();
+            for (Site site : Site.named()) {
+                rows.add(new CookieRow(site, display(site), cookieFile(site), chosenCookieFile(site) != null));
+            }
+            EventQueue.invokeLater(() -> onEdt.accept(rows));
+        });
+    }
+
+    @Override
+    public void chooseCookieFile(Window owner, Site site) {
+        String title = Lang.f("Elige el archivo de cookies de %s", display(site));
+        Path current = chosenCookieFile(site);
+        Path startDir = current != null ? current.getParent() : DOWNLOADS;
+        Path picked;
+        if (Platform.WINDOWS) { // the same chooser as the videos folder
+            javax.swing.JFileChooser fc = new javax.swing.JFileChooser(startDir.toFile());
+            fc.setDialogTitle(title);
+            fc.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("cookies (*.txt)", "txt"));
+            if (fc.showOpenDialog(owner) != javax.swing.JFileChooser.APPROVE_OPTION) return;
+            picked = fc.getSelectedFile().toPath();
+        } else {
+            FileDialog fd = owner instanceof Dialog d ? new FileDialog(d, title, FileDialog.LOAD)
+                    : new FileDialog(owner instanceof Frame f ? f : null, title, FileDialog.LOAD);
+            fd.setDirectory(startDir.toString());
+            fd.setVisible(true);
+            if (fd.getFile() == null) return;
+            picked = Paths.get(fd.getDirectory(), fd.getFile());
+        }
+        chosenCookies.put(site, picked);
+        saveSetting("cookies." + site.name(), picked.toString());
+        log("Cookies of " + site.name() + " -> " + picked);
+    }
+
+    @Override
+    public void clearCookieFile(Site site) {
+        chosenCookies.remove(site);
+        saveSetting("cookies." + site.name(), null);
+        log("Cookies of " + site.name() + " -> Downloads");
+    }
+
+    /** value null: the setting is removed. */
     private static synchronized void saveSetting(String key, String value) {
         Properties props = loadSettings();
-        props.setProperty(key, value);
+        if (value == null) props.remove(key);
+        else props.setProperty(key, value);
         try (OutputStream out = Files.newOutputStream(SETTINGS)) {
             props.store(out, "InstaTray settings");
         } catch (IOException e) {
@@ -732,7 +803,7 @@ public final class InstaTray implements WindowHost {
     private String cookiesLabel() {
         List<String> with = new ArrayList<>();
         for (Site site : Site.named()) {
-            if (Cookies.find(DOWNLOADS, site) != null) with.add(display(site));
+            if (cookieFile(site) != null) with.add(display(site));
         }
         return with.isEmpty() ? Lang.t("Cookies: ninguna en Descargas")
                 : Lang.f("Cookies: %s (%d de %d sitios)", String.join(", ", with), with.size(), Site.named().size());
@@ -1176,7 +1247,7 @@ public final class InstaTray implements WindowHost {
                 fail(job, name, Lang.f("Falta %s y no se pudo instalar (mira el registro)", tool), true);
                 return;
             }
-            Path cookies = Cookies.forLink(DOWNLOADS, link);
+            Path cookies = cookieFile(link);
             activeSite = site;
             // gallery-dl prints no percentage while it reads the post: until then the site-colored orb shows the arrow
             activePercent = gallery ? -1 : 0;
@@ -1243,6 +1314,8 @@ public final class InstaTray implements WindowHost {
                 case Fetch.LOGIN_NEEDED ->
                         Lang.f("%s pide sesión: exporta cookies nuevas de %s a Descargas", label(link), cookieSource(link));
                 case Fetch.ANTI_BOT -> Lang.t("El sitio bloquea las descargas automáticas (Cloudflare)");
+                case Fetch.JS_SOLVER ->
+                        Lang.t("A yt-dlp le falta su componente para YouTube: pulsa «Instalar o actualizar» en Ajustes y reintenta");
                 // the server refuses anything but its own player: no workaround, the user can still open the page
                 case Fetch.PAGE_ONLY -> Lang.t("El sitio no deja bajar este video fuera de su página (403): usa «Abrir página»");
                 case Fetch.NO_VIDEO_ON_PAGE -> Lang.t("No se encontró ningún video en la página");

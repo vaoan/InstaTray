@@ -44,6 +44,8 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
 function Java-Major($javaw) {
     $java = Join-Path (Split-Path $javaw) 'java.exe'
     if (-not (Test-Path $java)) { return 0 }
+    # java prints its version on stderr: with 'Stop', Windows PowerShell 5.1 turns that line into a terminating error
+    $ErrorActionPreference = 'Continue'
     $out = (& $java -version 2>&1 | Out-String)
     if ($out -match 'version "(\d+)') { return [int]$Matches[1] }
     return 0
@@ -76,8 +78,12 @@ if (-not $javaw) {
 # ---- Python (solo para crear el entorno de yt-dlp y gallery-dl; nunca el atajo de Microsoft Store)
 function Find-Python {
     foreach ($base in @("$env:LOCALAPPDATA\Programs\Python", "$env:ProgramFiles")) {
-        foreach ($minor in 14..9) {
-            $p = Join-Path $base "Python3$minor\python.exe"
+        # Any Python 3.9 or newer, newest first (a fixed list of versions stops finding the next release)
+        $dirs = Get-ChildItem $base -Directory -Filter 'Python3*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^Python3(\d+)$' -and [int]$Matches[1] -ge 9 } |
+            Sort-Object { [int]($_.Name -replace '^Python3', '') } -Descending
+        foreach ($dir in $dirs) {
+            $p = Join-Path $dir.FullName 'python.exe'
             if (Test-Path $p) { return $p }
         }
     }
@@ -101,13 +107,15 @@ if (-not (Test-Path $venvPython)) {
     & $python -m venv $venv
 }
 Say (Msg 'Instalando o actualizando yt-dlp y gallery-dl…' 'Installing or updating yt-dlp and gallery-dl…')
-& $venvPython -m pip install --disable-pip-version-check --quiet --upgrade yt-dlp gallery-dl
+& $venvPython -m pip install --disable-pip-version-check --quiet --upgrade 'yt-dlp[default]' gallery-dl
 
 # ---- ffmpeg y deno
 $links = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'
+# Sin permiso para crear enlaces, winget añade la carpeta de cada herramienta al PATH del usuario: hay que releerlo
+Refresh-Path
 foreach ($tool in @(@{ name = 'ffmpeg'; id = 'Gyan.FFmpeg' }, @{ name = 'deno'; id = 'DenoLand.Deno' })) {
     $there = (Get-Command $tool.name -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $links "$($tool.name).exe"))
-    if (-not $there) { Say (Msg "Instalando $($tool.name)…" "Installing $($tool.name)…"); Winget-Install $tool.id }
+    if (-not $there) { Say (Msg "Instalando $($tool.name)…" "Installing $($tool.name)…"); Winget-Install $tool.id; Refresh-Path }
 }
 
 # ---- la app y su acceso directo

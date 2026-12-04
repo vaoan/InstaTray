@@ -42,6 +42,7 @@ Ese post no tiene video ni animación (solo imágenes)	That post has no video or
 Pixiv pide conectar tu cuenta (solo una vez): sigue los pasos en la Terminal y reintenta	Pixiv needs your account connected (one time only): follow the steps in Terminal and retry
 %s pide sesión: exporta cookies nuevas de %s a Descargas	%s needs you signed in: export fresh cookies from %s to Downloads
 El sitio bloquea las descargas automáticas (Cloudflare)	The site blocks automated downloads (Cloudflare)
+A yt-dlp le falta su componente para YouTube: pulsa «Instalar o actualizar» en Ajustes y reintenta	yt-dlp is missing its YouTube component: press “Install or update” in Settings and retry
 El sitio no deja bajar este video fuera de su página (403): usa «Abrir página»	The site doesn't allow downloading this video outside its page (403): use “Open page”
 No se encontró ningún video en la página	No video found on the page
 No existe, se borró o es privado	It doesn't exist, was deleted or is private
@@ -79,3 +80,4 @@ Instalando Homebrew… macOS te pedirá tu contraseña.	Installing Homebrew… m
 InstaTray — %d en cola, actualizando herramientas	InstaTray — %d queued, updating tools
 Buscando actualizaciones… (la cola sigue)	Checking for updates… (the queue keeps going)
 Bajando actualizaciones de %s… (la cola sigue)	Downloading updates for %s… (the queue keeps going)
+Elige el archivo de cookies de %s	Choose the cookie file of %s

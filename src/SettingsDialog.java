@@ -36,6 +36,10 @@ final class SettingsDialog {
     private final JLabel cookies = new JLabel();
     private final JLabel tools = new JLabel();
     private final DownloadsWindow.PillButton install;
+    private static final String GENERAL = "general", COOKIES = "cookies";
+    private final JPanel pages = new JPanel(new CardLayout());
+    private final JPanel cookieList = new JPanel();
+    private String page = GENERAL;
     private boolean loading;
 
     SettingsDialog(Frame owner, WindowHost host) {
@@ -44,9 +48,19 @@ final class SettingsDialog {
         install = new DownloadsWindow.PillButton(Lang.key("Instalar o actualizar"), null, true, this::installTools);
         dialog.setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
 
-        JPanel root = new JPanel();
-        root.setLayout(new BoxLayout(root, BoxLayout.Y_AXIS));
+        // Two tabs: the options, and one row per site to pick its cookie file
+        JPanel general = new JPanel();
+        general.setLayout(new BoxLayout(general, BoxLayout.Y_AXIS));
+        pages.add(general, GENERAL);
+        pages.add(cookiesPage(), COOKIES);
+        JPanel tabs = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
+        tabs.setBorder(new EmptyBorder(8, 0, 2, 0));
+        tabs.add(new Tab(Lang.key("General"), GENERAL));
+        tabs.add(new Tab(Lang.key("Cookies"), COOKIES));
+        JPanel root = new JPanel(new BorderLayout());
         root.setBorder(new EmptyBorder(6, 20, 20, 20));
+        root.add(tabs, BorderLayout.NORTH);
+        root.add(pages, BorderLayout.CENTER);
 
         DownloadsWindow.PillButton change = new DownloadsWindow.PillButton(Lang.key("Cambiar…"), null, false, () -> {
             host.chooseVideosDir(dialog);
@@ -55,27 +69,27 @@ final class SettingsDialog {
         change.setPreferredSize(new Dimension(CONTROL_W, 28));
         folder.setFont(HELP);
         folder.putClientProperty("role", "help");
-        card(root, Lang.key("Apariencia"),
+        card(general, Lang.key("Apariencia"),
                 option(Lang.key("Tema"), Lang.key("Claro, oscuro o igual que el sistema."), appearance),
                 option(Lang.key("Idioma"), Lang.key("Español, inglés o el del sistema."), language));
-        card(root, Lang.key("Carpeta"),
+        card(general, Lang.key("Carpeta"),
                 option(title(Lang.key("Carpeta de videos")), folder, change),
                 option(Lang.key("Una subcarpeta por red social"), Lang.key("Videos/Instagram, Videos/YouTube…"), subfolders));
-        card(root, Lang.key("Descargas"),
+        card(general, Lang.key("Descargas"),
                 option(Lang.key("Vigilar portapapeles"), Lang.key("Descarga sola cada enlace de video que copies."), watch),
                 option(Lang.key("Buscar video embebido en otras páginas"),
                         Lang.key("Reproductores, HLS y <video> de sitios que no están en la lista."), embeds),
                 option(Lang.key("Si falla, reintentar"), Lang.key("Solo errores temporales: red, servidor, límite de peticiones."), retries),
                 option(Lang.key("Espera entre reintentos"), Lang.key("Cada reintento espera un poco más."), delay));
-        card(root, Lang.key("Avisos"),
+        card(general, Lang.key("Avisos"),
                 option(Lang.key("Avisar si una descarga falla"), Lang.key("Las descargas que salen bien nunca avisan."), notify));
         cookies.setFont(BASE);
         cookies.setText(Lang.t("Buscando cookies…")); // sizes the row before the real summary arrives
-        card(root, Lang.key("Cookies"),
+        card(general, Lang.key("Cookies"),
                 option(cookies, help(Lang.key("Exporta las cookies de cada sitio a Descargas para videos privados.")), null));
         tools.setFont(BASE);
         tools.setText(Lang.t("Revisando…"));
-        card(root, Lang.key("Requisitos"),
+        card(general, Lang.key("Requisitos"),
                 option(tools, help(Platform.WINDOWS ? Lang.key("Instala lo que falte con winget y actualiza yt-dlp, gallery-dl, ffmpeg y deno.")
                         : Lang.key("Instala lo que falte con Homebrew y actualiza yt-dlp, gallery-dl, ffmpeg y deno.")),
                         install));
@@ -113,11 +127,127 @@ final class SettingsDialog {
         Lang.addListener(this::applyLanguage);
     }
 
+    /** The Cookies tab: a line of help over a scrolling card with one row per site (filled by showCookieRows). */
+    private JComponent cookiesPage() {
+        cookieList.setLayout(new BoxLayout(cookieList, BoxLayout.Y_AXIS));
+        JPanel top = new JPanel(new BorderLayout()); // keeps the card at its own height when the list is short
+        top.add(cookieList, BorderLayout.NORTH);
+        JScrollPane scroll = new JScrollPane(top, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setBorder(null);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        scroll.setPreferredSize(new Dimension(WIDTH - 40, 420));
+        JLabel hint = help(Lang.key("Elige el archivo de cookies de cada red social. Sin elegir, se usa el de Descargas."));
+        hint.setBorder(new EmptyBorder(12, PAD, 8, PAD));
+        JPanel page = new JPanel(new BorderLayout());
+        page.add(hint, BorderLayout.NORTH);
+        page.add(scroll, BorderLayout.CENTER);
+        return page;
+    }
+
+    /** One row per site: its name over the file in use, with "Elegir…" (and "Quitar" when the file was picked). */
+    private void showCookieRows(List<WindowHost.CookieRow> rows) {
+        cookieList.removeAll();
+        Card card = new Card();
+        boolean first = true;
+        for (WindowHost.CookieRow row : rows) {
+            JLabel name = new JLabel(row.name());
+            name.setFont(BASE);
+            JLabel file = new JLabel(cookieFileText(row));
+            file.setFont(HELP);
+            file.putClientProperty("role", "help");
+            if (row.file() != null) file.setToolTipText(row.file().toString());
+            JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+            buttons.setOpaque(false);
+            if (row.chosen()) {
+                buttons.add(new DownloadsWindow.PillButton(Lang.key("Quitar"), null, false, () -> {
+                    host.clearCookieFile(row.site());
+                    refreshCookies();
+                }));
+            }
+            buttons.add(new DownloadsWindow.PillButton(Lang.key("Elegir…"), null, false, () -> {
+                host.chooseCookieFile(dialog, row.site());
+                refreshCookies();
+            }));
+            card.add(option(name, file, buttons), first);
+            first = false;
+        }
+        cookieList.add(card);
+        applyTheme();
+        cookieList.revalidate();
+    }
+
+    private static String cookieFileText(WindowHost.CookieRow row) {
+        if (row.file() == null) return Lang.t("Sin cookies");
+        String name = row.file().getFileName().toString();
+        if (name.length() > 44) name = name.substring(0, 43) + "…";
+        return row.chosen() ? name : Lang.f("En Descargas: %s", name);
+    }
+
+    /** The Cookies tab's rows and the summary line of the General tab, again. */
+    private void refreshCookies() {
+        host.cookieRows(this::showCookieRows);
+        host.cookiesSummary(cookies::setText);
+    }
+
+    private void showPage(String which) {
+        page = which;
+        ((CardLayout) pages.getLayout()).show(pages, which);
+        dialog.getContentPane().repaint();
+    }
+
+    /** A tab of the dialog: a pill, filled while its page is the one showing. */
+    private final class Tab extends JComponent {
+        private final String label, shows;
+        private boolean hover;
+
+        /** label: Spanish key. */
+        Tab(String label, String shows) {
+            this.label = label;
+            this.shows = shows;
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new java.awt.event.MouseAdapter() {
+                @Override
+                public void mousePressed(java.awt.event.MouseEvent e) {
+                    showPage(shows);
+                }
+
+                @Override
+                public void mouseEntered(java.awt.event.MouseEvent e) {
+                    hover = true;
+                    repaint();
+                }
+
+                @Override
+                public void mouseExited(java.awt.event.MouseEvent e) {
+                    hover = false;
+                    repaint();
+                }
+            });
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            return new Dimension(getFontMetrics(BASE.deriveFont(Font.BOLD)).stringWidth(Lang.t(label)) + 36, 28);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            DownloadsWindow.paintButton(g, new Rectangle(0, 0, getWidth(), getHeight()), label, null, shows.equals(page), hover,
+                    Theme.current());
+            g.dispose();
+        }
+    }
+
     /** Labels remember their Spanish key; the cookie and tools lines are recomputed. */
     private void applyLanguage() {
         dialog.setTitle(Lang.t("Ajustes"));
         Lang.relabel(dialog.getContentPane());
         load();
+        if (dialog.isVisible()) host.cookieRows(this::showCookieRows);
         if (dialog.isVisible()) host.cookiesSummary(text -> {
             cookies.setText(text);
             dialog.pack();
@@ -134,6 +264,7 @@ final class SettingsDialog {
             cookies.setText(text);
             dialog.pack(); // the summary is usually wider than "Buscando cookies…"
         });
+        host.cookieRows(this::showCookieRows);
         applyTheme();
         dialog.pack();
         dialog.setLocationRelativeTo(dialog.getOwner());
@@ -412,6 +543,14 @@ final class SettingsDialog {
                     cp.printAll(g);
                     g.dispose();
                     ImageIO.write(img, "png", new File(dir, dark ? "settings-dark.png" : "settings-light.png"));
+                    s.showPage(COOKIES);
+                    s.host.cookieRows(s::showCookieRows);
+                    DownloadsWindow.layoutAll(cp);
+                    g = img.createGraphics();
+                    g.scale(2, 2);
+                    cp.printAll(g);
+                    g.dispose();
+                    ImageIO.write(img, "png", new File(dir, dark ? "settings-cookies-dark.png" : "settings-cookies-light.png"));
                     s.dialog.dispose();
                 }
             } catch (Exception e) {
