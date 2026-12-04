@@ -71,7 +71,9 @@ public class PlatformTest {
         T.check("windowsLight", !Platform.parseWindowsDark(regDark.replace("0x0", "0x1")), "");
         T.check("windowsNoValue", !Platform.parseWindowsDark("ERROR: The system was unable to find the specified registry key"), "");
 
-        T.eq("revealWindows", List.of("explorer.exe", "/select,C:\\v\\a.mp4"), Platform.revealCommand(true, "C:\\v\\a.mp4"));
+        // the path alone in quotes: a folder with a space ("My Videos") made Explorer open Documents instead
+        T.eq("revealWindows", List.of("explorer.exe", "/select,", "\"C:\\My Videos\\a, b.mp4\""),
+                Platform.revealCommand(true, "C:\\My Videos/a, b.mp4"));
         T.eq("revealMac", List.of("open", "-R", "/v/a.mp4"), Platform.revealCommand(false, "/v/a.mp4"));
         T.eq("revealLabels", "Mostrar en carpeta|Mostrar en Finder", Platform.revealLabel(true) + "|" + Platform.revealLabel(false));
         T.check("wingetSilent", Platform.wingetInstall("winget", "Gyan.FFmpeg").containsAll(

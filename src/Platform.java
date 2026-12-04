@@ -228,9 +228,15 @@ final class Platform {
 
     // ---------------------------------------------------------------- opening things
 
-    /** Shows the file selected in Finder / Explorer. */
+    /**
+     * Shows the file selected in Finder / Explorer. Explorer wants only the path in quotes, after "/select,". As
+     * one argument Java would quote all of it when the path has a space (a "My Videos" folder), which Explorer
+     * doesn't understand: it opened Documents instead. So the path goes as its own argument, already quoted (Java
+     * leaves those alone; a comma needs the quotes too), with backslashes only.
+     */
     static List<String> revealCommand(boolean windows, String file) {
-        return windows ? List.of("explorer.exe", "/select," + file) : List.of("open", "-R", file);
+        return windows ? List.of("explorer.exe", "/select,", '"' + file.replace('/', '\\') + '"')
+                : List.of("open", "-R", file);
     }
 
     /** Opens a file, a folder or a web address with its default app (macOS; Windows uses java.awt.Desktop). */

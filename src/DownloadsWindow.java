@@ -449,7 +449,13 @@ final class DownloadsWindow {
                 }
             }
             case REVEAL -> {
-                if (!j.files.isEmpty()) host.revealInFinder(Paths.get(j.files.get(0)));
+                if (j.files.isEmpty()) return;
+                if (Files.exists(Paths.get(j.files.get(0)))) {
+                    host.revealInFinder(Paths.get(j.files.get(0)));
+                } else { // Explorer would show an unrelated folder
+                    showFieldMessage(Lang.t("No encuentro el archivo; quizá lo moviste o lo borraste."));
+                    host.openVideosFolder();
+                }
             }
             case OPEN_PAGE -> host.openUrl(j.page.isEmpty() ? j.link.url() : j.page);
             case RETRY -> host.retry(j);
@@ -1377,6 +1383,9 @@ final class DownloadsWindow {
         }
         @Override public void chooseCookieFile(Window owner, Site site) {}
         @Override public void clearCookieFile(Site site) {}
+        Autostart.Status autostart = new Autostart.Status(Autostart.State.ON, "");
+        @Override public void autostart(Consumer<Autostart.Status> onEdt) { onEdt.accept(autostart); }
+        @Override public void setAutostart(boolean on, Consumer<Autostart.Status> onEdt) { onEdt.accept(autostart); }
         List<String> missing = List.of();
         @Override public List<String> missingTools() { return missing; }
         @Override public void installTools(Consumer<String> progress, Runnable done) { done.run(); }

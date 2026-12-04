@@ -1,6 +1,7 @@
-﻿# Quita InstaTray de Windows: cierra la app y borra el programa, sus herramientas y los accesos directos.
-# No toca los videos ni tus cookies. La configuración (%APPDATA%\InstaTray) también se queda, por si vuelves.
-# Java, Python, ffmpeg y deno se quedan instalados (otras apps pueden usarlos): se quitan con "winget uninstall".
+# build.sh puts this script inside "Uninstall InstaTray.cmd" (double-click). Removes InstaTray from Windows: closes
+# the app and deletes the program, its tools and the shortcuts.
+# Videos and cookies are not touched. The settings (%APPDATA%\InstaTray) stay too, in case the app comes back.
+# Java, Python, ffmpeg and deno stay installed (other apps may use them): remove them with "winget uninstall".
 $app = Join-Path $env:LOCALAPPDATA 'InstaTray'
 
 # Messages in the app's language (Ajustes → Idioma): the "language" setting, else Windows' display language
@@ -15,7 +16,7 @@ function Lang-English {
     return (Get-UICulture).TwoLetterISOLanguageName -ne 'es'
 }
 $english = Lang-English
-# Msg 'español' 'English'
+# Msg 'Spanish text' 'English text'
 function Msg($es, $en) { if ($english) { $en } else { $es } }
 Get-CimInstance Win32_Process -Filter "Name = 'javaw.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like '*InstaTray.jar*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }

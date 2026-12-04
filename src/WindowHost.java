@@ -103,6 +103,12 @@ interface WindowHost {
     /** Forgets the chosen file: the site goes back to the cookies found in Downloads. */
     void clearCookieFile(instatray.core.Site site);
 
+    /** Whether the system opens InstaTray at login and from which copy (Autostart), read off the EDT. */
+    void autostart(Consumer<Autostart.Status> onEdt);
+
+    /** On: this copy opens at login and entries of other copies are removed. Off: none does. Then the new status. */
+    void setAutostart(boolean on, Consumer<Autostart.Status> onEdt);
+
     /** Download tools not found (yt-dlp, gallery-dl, ffmpeg, deno), empty when all are there. */
     List<String> missingTools();
 

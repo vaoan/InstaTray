@@ -634,6 +634,23 @@ public final class InstaTray implements WindowHost {
     }
 
     @Override
+    public void autostart(Consumer<Autostart.Status> onEdt) {
+        poller.execute(() -> {
+            Autostart.Status status = Autostart.current();
+            EventQueue.invokeLater(() -> onEdt.accept(status));
+        });
+    }
+
+    @Override
+    public void setAutostart(boolean on, Consumer<Autostart.Status> onEdt) {
+        poller.execute(() -> {
+            Autostart.Status status = Autostart.set(on);
+            log("Open at login " + (on ? "on" : "off") + " -> " + status.state());
+            EventQueue.invokeLater(() -> onEdt.accept(status));
+        });
+    }
+
+    @Override
     public void chooseCookieFile(Window owner, Site site) {
         String title = Lang.f("Elige el archivo de cookies de %s", display(site));
         Path current = chosenCookieFile(site);

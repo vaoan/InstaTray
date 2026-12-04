@@ -25,7 +25,8 @@ La misma app funciona en Windows 10 y 11, en el **área de notificación** (junt
 flecha ^). Todo es igual: ventana, Ajustes, filtros, cookies de Descargas, reintentos y avisos.
 
 **Instalar:** `./build.sh` (en el Mac) deja `dist/InstaTray-Windows.zip`. En Windows, descomprímelo y haz doble clic
-en **`Instalar InstaTray.cmd`**. El instalador:
+en **`Install InstaTray.cmd`**: es lo único que hay junto a la carpeta `files` (ahí van la app, el icono y el
+desinstalador; no hace falta abrirla para instalar). El instalador:
 - instala con **winget** lo que falte: Java 21 (Temurin), Python 3, ffmpeg y deno (winget viene con Windows 10/11;
   si no está, abre la Microsoft Store en "Instalador de aplicación");
 - pone **yt-dlp y gallery-dl** en un entorno de Python propio (`%LOCALAPPDATA%\InstaTray\tools`), que es lo que
@@ -33,7 +34,7 @@ en **`Instalar InstaTray.cmd`**. El instalador:
 - copia la app a `%LOCALAPPDATA%\InstaTray`, crea el acceso directo del **menú Inicio** y pregunta si quieres que
   se abra **al iniciar Windows**; al final la abre.
 
-Volver a abrir el instalador actualiza todo. **`Desinstalar InstaTray.cmd`** quita la app, sus herramientas y los
+Volver a abrir el instalador actualiza todo. **`files\Uninstall InstaTray.cmd`** quita la app, sus herramientas y los
 accesos directos; no toca tus videos.
 
 **Diferencias con macOS:**
@@ -182,6 +183,7 @@ Todas se guardan en `~/Library/Application Support/InstaTray/settings.properties
 | Carpeta de videos (*Cambiar…*) | `Documentos/Videos` | Selector de carpetas nativo de macOS |
 | Una subcarpeta por red social | no | `Videos/Instagram`, `Videos/YouTube`, `Videos/X`, `Videos/Twitch` |
 | Buscar video embebido en otras páginas | no | Las páginas que ningún extractor conoce pasan al extractor genérico de yt-dlp (ver "Video embebido") |
+| Abrir al iniciar sesión (*Inicio*) | según el instalador | Hace que el sistema abra InstaTray al iniciar sesión (ver "Arrancar al iniciar sesión"). Si el inicio automático apunta a **otra copia** de la app, la fila lo dice y un clic lo cambia a esta |
 | Reintentos automáticos | 2 (0–5) | Si falla por algo temporal, reintenta en silencio |
 | Espera entre reintentos | 30 s (10 s, 30 s, 1 min, 5 min) | Crece en cada intento: 1×, 2×, 3×… |
 
@@ -323,13 +325,14 @@ InstaTray/
 │   ├── AeroIcon.java      # dibujo de los íconos por estado (y el .iconset)
 │   ├── NativeBar.java     # maneja el ayudante nativo de la barra de menús
 │   ├── InstaTrayBar.swift # ayudante nativo: el ícono y su menú en la barra (build.sh lo compila con swiftc)
+│   ├── Autostart.java     # abrir al iniciar sesión: acceso directo de Inicio (Windows) o LaunchAgent (macOS)
 │   ├── Platform.java      # lo que cambia entre macOS y Windows: carpetas, herramientas, abrir cosas
 │   ├── launcher.sh        # lanzador del .app: instala lo que falte y arranca Java
 │   └── setup.command      # instalador de Homebrew + requisitos (se abre en Terminal)
 ├── icon.png               # ícono de la app 1024 px (generado)
 ├── icon-states.png        # vista previa de estados (java AeroIcon --preview <png>)
 ├── icon-palettes.png      # color de cada sitio (java AeroIcon --palettes <png>)
-├── windows/               # instalador y desinstalador de Windows (van dentro del zip)
+├── windows/               # instalador y desinstalador de Windows: build.sh mete cada .ps1 dentro de un .cmd
 ├── build/                 # generado
 ├── dist/                  # generado: InstaTray-Windows.zip
 └── InstaTray.app          # generado
@@ -439,4 +442,13 @@ puede ver. Al cancelar desde la cola, InstaTray lo borra.
 
 ## Arrancar al iniciar sesión
 
-Ajustes del Sistema → General → Ítems de inicio → `+` → `InstaTray.app`.
+*Ajustes → Inicio → Abrir al iniciar sesión.* El interruptor muestra lo que el sistema tiene configurado de verdad:
+
+- **Windows:** crea o borra el acceso directo `InstaTray.lnk` de la carpeta *Inicio* (`shell:startup`), el mismo que
+  ofrece el instalador. También revisa los demás accesos de esa carpeta y la clave `Run` del registro del usuario.
+- **macOS:** crea o borra `~/Library/LaunchAgents/local.instatray.plist`, que abre `InstaTray.app` al iniciar sesión.
+  Un ítem añadido a mano en *Ajustes del Sistema → General → Ítems de inicio* no se ve desde la app: quítalo ahí.
+
+Si el inicio automático abre **otra copia** (por ejemplo, moviste la app o instalaste una versión en otra carpeta), la
+fila dice cuál y un clic la cambia: se borran las entradas viejas y queda una sola, la de la copia que está abierta.
+Apagarlo borra todas. Solo funciona con la app instalada (el `.jar` en Windows, `InstaTray.app` en macOS).

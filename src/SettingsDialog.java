@@ -33,6 +33,9 @@ final class SettingsDialog {
     private final Choice<Theme.Mode> appearance = new Choice<>(Theme.Mode.values(), m -> Lang.t(m.label));
     private final Choice<Lang.Choice> language = new Choice<>(Lang.Choice.values(), Lang.Choice::display);
     private final DownloadsWindow.Switch notify = new DownloadsWindow.Switch();
+    private final DownloadsWindow.Switch startup = new DownloadsWindow.Switch();
+    private final JLabel startupHelp = new JLabel();
+    private Autostart.Status autostart; // null until the host answers
     private final JLabel cookies = new JLabel();
     private final JLabel tools = new JLabel();
     private final DownloadsWindow.PillButton install;
@@ -81,6 +84,11 @@ final class SettingsDialog {
                         Lang.key("Reproductores, HLS y <video> de sitios que no están en la lista."), embeds),
                 option(Lang.key("Si falla, reintentar"), Lang.key("Solo errores temporales: red, servidor, límite de peticiones."), retries),
                 option(Lang.key("Espera entre reintentos"), Lang.key("Cada reintento espera un poco más."), delay));
+        startupHelp.setFont(HELP);
+        startupHelp.putClientProperty("role", "help");
+        startupHelp.setText(Lang.t("Revisando…"));
+        card(general, Lang.key("Inicio"),
+                option(title(Lang.key("Abrir al iniciar sesión")), startupHelp, startup));
         card(general, Lang.key("Avisos"),
                 option(Lang.key("Avisar si una descarga falla"), Lang.key("Las descargas que salen bien nunca avisan."), notify));
         cookies.setFont(BASE);
@@ -98,6 +106,7 @@ final class SettingsDialog {
         watch.onToggle = () -> flip(watch, host::setWatching);
         embeds.onToggle = () -> flip(embeds, host::setEmbeds);
         notify.onToggle = () -> flip(notify, host::setNotifications);
+        startup.onToggle = this::flipAutostart;
         retries.onChange = n -> {
             if (!loading) host.setMaxRetries(n);
         };
@@ -190,6 +199,31 @@ final class SettingsDialog {
         host.cookiesSummary(cookies::setText);
     }
 
+    /**
+     * The switch is on whenever the system opens InstaTray at login, also when it opens another copy: the help line
+     * then names that copy, and a click makes it this one (the other entries are removed).
+     */
+    private void showAutostart(Autostart.Status status) {
+        autostart = status;
+        startup.setOn(status.state() == Autostart.State.ON || status.state() == Autostart.State.OTHER);
+        String other = status.other().length() > 52 ? "…" + status.other().substring(status.other().length() - 51) : status.other();
+        startupHelp.setText(switch (status.state()) {
+            case OTHER -> Lang.f("Ahora abre otra copia: %s. Pulsa para que abra esta.", other);
+            case UNAVAILABLE -> Lang.t("Solo con la app instalada.");
+            default -> Lang.t("InstaTray se abre sola cuando inicias sesión.");
+        });
+        startupHelp.setToolTipText(status.state() == Autostart.State.OTHER ? status.other() : null);
+        if (dialog.isVisible()) dialog.pack();
+    }
+
+    private void flipAutostart() {
+        if (autostart == null || autostart.state() == Autostart.State.UNAVAILABLE) return;
+        boolean on = autostart.state() != Autostart.State.ON; // OFF -> on; OTHER -> on, for this copy
+        autostart = null; // ignores clicks until the answer
+        startup.setOn(on);
+        host.setAutostart(on, this::showAutostart);
+    }
+
     private void showPage(String which) {
         page = which;
         ((CardLayout) pages.getLayout()).show(pages, which);
@@ -248,6 +282,7 @@ final class SettingsDialog {
         Lang.relabel(dialog.getContentPane());
         load();
         if (dialog.isVisible()) host.cookieRows(this::showCookieRows);
+        if (autostart != null) showAutostart(autostart);
         if (dialog.isVisible()) host.cookiesSummary(text -> {
             cookies.setText(text);
             dialog.pack();
@@ -265,6 +300,7 @@ final class SettingsDialog {
             dialog.pack(); // the summary is usually wider than "Buscando cookies…"
         });
         host.cookieRows(this::showCookieRows);
+        host.autostart(this::showAutostart);
         applyTheme();
         dialog.pack();
         dialog.setLocationRelativeTo(dialog.getOwner());
@@ -533,6 +569,7 @@ final class SettingsDialog {
                     SettingsDialog s = new SettingsDialog(null, new DownloadsWindow.PreviewHost(false));
                     s.load();
                     s.host.cookiesSummary(s.cookies::setText);
+                    s.host.autostart(s::showAutostart);
                     s.applyTheme();
                     s.dialog.pack();
                     Container cp = s.dialog.getContentPane();

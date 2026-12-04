@@ -60,12 +60,17 @@ EOF
 
 echo "Built $(pwd)/InstaTray.app"
 
-# Windows package: the same jar + an .ico + the installer scripts (windows/), zipped
+# Windows package, zipped. At the top only "Install InstaTray.cmd" (user asked: obvious what to click, and no
+# .ps1 files, which nobody knows how to open); the jar, the .ico and the uninstaller go in files/. Names in English (user asked).
+# Each .cmd = windows/header.cmd + its PowerShell script, with CRLF line ends (cmd needs them).
 WIN=dist/InstaTray-Windows
 rm -rf dist
-mkdir -p "$WIN"
-cp build/InstaTray.jar windows/* "$WIN/"
-"$JAVA" -cp build/classes -Djava.awt.headless=true AeroIcon --ico "$WIN/InstaTray.ico"
+mkdir -p "$WIN/files"
+windows_cmd() { cat windows/header.cmd "$1" | awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' > "$2"; }
+windows_cmd windows/install.ps1 "$WIN/Install InstaTray.cmd"
+windows_cmd windows/uninstall.ps1 "$WIN/files/Uninstall InstaTray.cmd"
+cp build/InstaTray.jar "$WIN/files/"
+"$JAVA" -cp build/classes -Djava.awt.headless=true AeroIcon --ico "$WIN/files/InstaTray.ico"
 (cd dist && zip -qr InstaTray-Windows.zip InstaTray-Windows)
 echo "Built $(pwd)/dist/InstaTray-Windows.zip"
 

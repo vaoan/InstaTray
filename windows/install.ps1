@@ -1,9 +1,11 @@
-﻿# InstaTray para Windows: instala lo que hace falta y crea el acceso directo del menú Inicio.
-# Lo abre "Instalar InstaTray.cmd" (doble clic). Se puede volver a abrir: actualiza lo que ya está.
-#   Java 21+ (Temurin), Python 3, ffmpeg y deno con winget; yt-dlp y gallery-dl en un entorno de Python propio
-#   (%LOCALAPPDATA%\InstaTray\tools), que es donde la app los busca.
+# InstaTray for Windows: installs what the app needs and creates the Start menu shortcut.
+# build.sh puts this script inside "Install InstaTray.cmd" (double-click), which runs it: it is never opened as a
+# .ps1. It can be opened again: it updates what is already there.
+#   Java 21+ (Temurin), Python 3, ffmpeg and deno with winget; yt-dlp and gallery-dl in the app's own Python
+#   environment (%LOCALAPPDATA%\InstaTray\tools), which is where the app looks for them.
 $ErrorActionPreference = 'Stop'
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+# INSTATRAY_CMD: the .cmd that was opened (set by its first lines); the app and the icon are in "files", next to it
+$here = Join-Path (Split-Path -Parent $env:INSTATRAY_CMD) 'files'
 $app = Join-Path $env:LOCALAPPDATA 'InstaTray'
 $venv = Join-Path $app 'tools'
 
@@ -19,7 +21,7 @@ function Lang-English {
     return (Get-UICulture).TwoLetterISOLanguageName -ne 'es'
 }
 $english = Lang-English
-# Msg 'español' 'English'
+# Msg 'Spanish text' 'English text'
 function Msg($es, $en) { if ($english) { $en } else { $es } }
 
 function Say($text) { Write-Host "InstaTray: $text" }
@@ -33,6 +35,13 @@ function Refresh-Path {
     $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 }
 
+if (-not (Test-Path (Join-Path $here 'InstaTray.jar'))) {
+    # opened from inside the zip: Windows only extracts the file that was double-clicked
+    Say (Msg 'Primero descomprime el zip: clic derecho sobre el .zip, "Extraer todo", y abre el instalador desde la carpeta extraída.' `
+        'Unzip first: right-click the .zip, "Extract All", then open the installer from the extracted folder.')
+    Quit 1
+}
+
 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     Say (Msg 'Falta winget ("Instalador de aplicación" de Microsoft Store). Instálalo y vuelve a abrir este instalador.' `
         'winget is missing ("App Installer" from the Microsoft Store). Install it and open this installer again.')
@@ -40,7 +49,7 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     Quit 1
 }
 
-# ---- Java 21 o más nuevo (javaw.exe: sin ventana de consola)
+# ---- Java 21 or newer (javaw.exe: no console window)
 function Java-Major($javaw) {
     $java = Join-Path (Split-Path $javaw) 'java.exe'
     if (-not (Test-Path $java)) { return 0 }
@@ -75,7 +84,7 @@ if (-not $javaw) {
     Quit 1
 }
 
-# ---- Python (solo para crear el entorno de yt-dlp y gallery-dl; nunca el atajo de Microsoft Store)
+# ---- Python (only to create the environment of yt-dlp and gallery-dl; never the Microsoft Store alias)
 function Find-Python {
     foreach ($base in @("$env:LOCALAPPDATA\Programs\Python", "$env:ProgramFiles")) {
         # Any Python 3.9 or newer, newest first (a fixed list of versions stops finding the next release)
@@ -109,16 +118,16 @@ if (-not (Test-Path $venvPython)) {
 Say (Msg 'Instalando o actualizando yt-dlp y gallery-dl…' 'Installing or updating yt-dlp and gallery-dl…')
 & $venvPython -m pip install --disable-pip-version-check --quiet --upgrade 'yt-dlp[default]' gallery-dl
 
-# ---- ffmpeg y deno
+# ---- ffmpeg and deno
 $links = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'
-# Sin permiso para crear enlaces, winget añade la carpeta de cada herramienta al PATH del usuario: hay que releerlo
+# Without permission to create links, winget adds each tool's folder to the user's PATH: it has to be read again
 Refresh-Path
 foreach ($tool in @(@{ name = 'ffmpeg'; id = 'Gyan.FFmpeg' }, @{ name = 'deno'; id = 'DenoLand.Deno' })) {
     $there = (Get-Command $tool.name -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $links "$($tool.name).exe"))
     if (-not $there) { Say (Msg "Instalando $($tool.name)…" "Installing $($tool.name)…"); Winget-Install $tool.id; Refresh-Path }
 }
 
-# ---- la app y su acceso directo
+# ---- the app and its shortcut
 Say (Msg 'Copiando InstaTray…' 'Copying InstaTray…')
 New-Item -ItemType Directory -Force -Path $app | Out-Null
 Get-CimInstance Win32_Process -Filter "Name = 'javaw.exe'" -ErrorAction SilentlyContinue |

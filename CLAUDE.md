@@ -73,13 +73,23 @@ reason constants mapped in `download()`).
   (`click <index>`). Must stay variable-length: a fixed length drew the click highlight off-centre (user noticed). The AWT PopupMenu stays the model,
   mirrored by a 500 ms EDT timer; clicks fire the AWT item's listeners. Helper missing or dead → AWT TrayIcon.
   Icon size unchanged (user: "el icono que se mantenga como estaba").
+- `src/Autostart.java` — Ajustes → Inicio → "Abrir al iniciar sesión" (user asked for it, also to find and remove
+  the login entry of another copy). Windows: `Startup\InstaTray.lnk` (same as install.ps1) + scan of the Startup
+  folder and HKCU `Run` for anything opening an InstaTray.jar, via PowerShell `-EncodedCommand` (Java's quoting
+  breaks scripts with quotes). macOS: `~/Library/LaunchAgents/local.instatray.plist` (`open InstaTray.app`); login
+  items added by hand need Automation permission to read, so they are ignored. The switch is on for ON and OTHER
+  (another copy); a click on OTHER repoints to the running copy. Never rewritten automatically (a dev build would
+  steal it). The macOS half is untested on a real Mac (written on Windows, 2026-12-04).
 - `src/Platform.java` — everything macOS/Windows-specific, pure and tested with the OS as an argument
   (`PlatformTest`): state dir, default videos dir, tool lookup dirs + exe names, PATH for tools, absolute-path
   detection in tool output (`C:\`, UNC), Windows dark mode from the registry, reveal/open/console commands,
   winget ids and pip commands.
-- `windows/` — `install.ps1` / `uninstall.ps1` (UTF-8 **with BOM**: PowerShell 5.1 reads BOM-less files as ANSI)
-  + `.cmd` double-click wrappers; build.sh zips them with the jar and `AeroIcon --ico` into
-  `dist/InstaTray-Windows.zip` (git-ignored). Parse-check: `pwsh` is installed via Homebrew.
+- `windows/` — sources of the Windows package: `header.cmd` + `install.ps1` / `uninstall.ps1` (UTF-8, no BOM).
+  build.sh glues header + script into one `.cmd` each (user asked: no .ps1 in the zip, nobody knows how to open
+  them): the header runs the rest of its own file as PowerShell, read as UTF-8; `$env:INSTATRAY_CMD` = the .cmd.
+  Zip layout: only `Install InstaTray.cmd` at the top (obvious what to click; it says to unzip first when run from
+  inside the zip), `files/` = jar, `AeroIcon --ico`, `Uninstall InstaTray.cmd`. File names and script comments in English (user asked); the messages follow the app's language. The scripts are never run as
+  .ps1 files. Result: `dist/InstaTray-Windows.zip` (git-ignored). Parse-check: `pwsh` is installed via Homebrew.
 - `src/launcher.sh` → `Contents/MacOS/InstaTray`: checks Homebrew/openjdk/yt-dlp/ffmpeg/deno, `brew install`s what is
   missing (log: `setup.log`), then starts java detached. No Homebrew → dialog + `setup.command` in Terminal (official
   installer needs the admin password). Test hooks: `INSTATRAY_FORCE_INSTALL="deno"`, `INSTATRAY_FAKE_NO_BREW=1`.
