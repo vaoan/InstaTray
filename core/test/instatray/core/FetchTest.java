@@ -78,6 +78,11 @@ public class FetchTest {
         Check.eq("qualityCap", "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b", after(capped, "-f"));
         Check.eq("qualityNullIsBest", Quality.BEST, new Fetch.Request(YT, dir, null, null, null, null).quality());
         Check.eq("qualityParse", Quality.P1080, Quality.parse("P1080"));
+        Check.that("oneFragmentByDefault", !plain.contains("--concurrent-fragments"), plain.toString());
+        List<String> fast = Fetch.command(new Fetch.Request(YT, dir, null, null, null, null, Fetch.FAST_FRAGMENTS), tools, null);
+        Check.eq("fastFragments", String.valueOf(Fetch.FAST_FRAGMENTS), after(fast, "--concurrent-fragments"));
+        Check.that("galleryNoFragments", !Fetch.command(new Fetch.Request(PIXIV, dir, null, null, null, null, 8), tools, null)
+                .contains("--concurrent-fragments"), "gallery-dl has no such option");
         Check.eq("qualityParseUnknown", Quality.BEST, Quality.parse("8K"));
 
         List<String> tagged = Fetch.command(new Fetch.Request(YT, dir, "chat 5%", null, null), tools, Path.of("/c.txt"));

@@ -70,6 +70,11 @@ interface WindowHost {
 
     void setEmbeds(boolean on);
 
+    /** Descarga rápida: the pieces of a fragmented video (Twitch, Kick…) download in parallel. */
+    boolean fast();
+
+    void setFast(boolean on);
+
     boolean notifications();
 
     void setNotifications(boolean on);

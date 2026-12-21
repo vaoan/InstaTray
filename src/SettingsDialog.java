@@ -30,6 +30,7 @@ final class SettingsDialog {
     private final DownloadsWindow.Switch subfolders = new DownloadsWindow.Switch();
     private final DownloadsWindow.Switch watch = new DownloadsWindow.Switch();
     private final DownloadsWindow.Switch embeds = new DownloadsWindow.Switch();
+    private final DownloadsWindow.Switch fast = new DownloadsWindow.Switch();
     private final Choice<Integer> retries = new Choice<>(RETRIES, n -> n == 1 ? Lang.t("1 vez") : Lang.f("%d veces", n));
     private final Choice<Integer> delay = new Choice<>(DELAYS, sec -> sec < 60 ? sec + " s" : sec / 60 + " min");
     private final Choice<Theme.Mode> appearance = new Choice<>(Theme.Mode.values(), m -> Lang.t(m.label));
@@ -90,6 +91,8 @@ final class SettingsDialog {
                 option(Lang.key("Vigilar portapapeles"), Lang.key("Descarga sola cada enlace de video que copies."), watch),
                 option(Lang.key("Buscar video embebido en otras páginas"),
                         Lang.key("Reproductores, HLS y <video> de sitios que no están en la lista."), embeds),
+                option(Lang.key("Descarga rápida"),
+                        Lang.key("Baja en paralelo los pedazos de los videos largos (Twitch, Kick…)."), fast),
                 option(Lang.key("Si falla, reintentar"), Lang.key("Solo errores temporales: red, servidor, límite de peticiones."), retries),
                 option(Lang.key("Espera entre reintentos"), Lang.key("Cada reintento espera un poco más."), delay));
         startupHelp.setFont(HELP);
@@ -113,6 +116,7 @@ final class SettingsDialog {
         subfolders.onToggle = () -> flip(subfolders, host::setSubfolders);
         watch.onToggle = () -> flip(watch, host::setWatching);
         embeds.onToggle = () -> flip(embeds, host::setEmbeds);
+        fast.onToggle = () -> flip(fast, host::setFast);
         notify.onToggle = () -> flip(notify, host::setNotifications);
         startup.onToggle = this::flipAutostart;
         retries.onChange = n -> {
@@ -429,6 +433,7 @@ final class SettingsDialog {
         subfolders.setOn(host.subfolders());
         watch.setOn(host.isWatching());
         embeds.setOn(host.embeds());
+        fast.setOn(host.fast());
         notify.setOn(host.notifications());
         retries.set(host.maxRetries());
         delay.set(host.retryDelaySec());

@@ -34,6 +34,9 @@ reason constants mapped in `download()`).
 - `Quality` — resolution cap (BEST, P2160…P360): `ytDlpFormat()` = `bv*[height<=N]+ba/b[height<=N]/bv*+ba/b` (within
   the cap, else anything; the `-S` H.264-first sort is unchanged). `Request` has a 6th component `quality` (null =
   BEST); the 5-argument constructor stays (Unichat). gallery-dl ignores it (original files).
+  7th component `fragments` (added after core-1.0.3): `--concurrent-fragments N` when > 1, yt-dlp only; the 5/6-arg constructors keep 1.
+  The app's Ajustes → Descargas → "Descarga rápida" (setting `fast`, default on, user asked) passes
+  `Fetch.FAST_FRAGMENTS` = 8 (measured on a Twitch VOD: 649 → 1031 MB in 25 s).
 - `Progress` — yt-dlp `PROG` lines (90/10 video+audio weighting), gallery-dl percent lines, `percent()`, speed/eta format.
 - Published: root `pom.xml` builds ONLY `core/src` as `com.github.vaoan:InstaTray` (no deps, release 21),
   `jitpack.yml` (openjdk21). A release = annotated tag `core-X.Y.Z` pushed to GitHub; JitPack builds it on first

@@ -122,6 +122,8 @@ public final class InstaTray implements WindowHost {
     private CheckboxMenuItem pauseItem;
     /** Opt-in: pages no extractor knows go to yt-dlp's Generic extractor (embedded players, HLS, <video>). */
     private volatile boolean embeds = false;
+    /** Ajustes → Descarga rápida: fragments in parallel (Fetch.FAST_FRAGMENTS). */
+    private volatile boolean fast = true;
     private CheckboxMenuItem embedsItem;
     private volatile int maxRetries = 2;
     private volatile int retryDelaySec = 30;
@@ -170,6 +172,7 @@ public final class InstaTray implements WindowHost {
         notifications = Boolean.parseBoolean(settings.getProperty("notifications", "true"));
         subfolders = Boolean.parseBoolean(settings.getProperty("subfolders", "false"));
         embeds = Boolean.parseBoolean(settings.getProperty("embeds", "false"));
+        fast = Boolean.parseBoolean(settings.getProperty("fast", "true"));
         detailsOpen = Boolean.parseBoolean(settings.getProperty("details", "false"));
         maxRetries = Integer.parseInt(settings.getProperty("maxRetries", "2"));
         retryDelaySec = Integer.parseInt(settings.getProperty("retryDelaySec", "30"));
@@ -474,6 +477,17 @@ public final class InstaTray implements WindowHost {
     @Override
     public boolean embeds() {
         return embeds;
+    }
+
+    @Override
+    public boolean fast() {
+        return fast;
+    }
+
+    @Override
+    public void setFast(boolean on) {
+        fast = on;
+        saveSetting("fast", String.valueOf(on));
     }
 
     @Override
@@ -1335,7 +1349,8 @@ public final class InstaTray implements WindowHost {
                 result = new Fetch.Result(Fetch.Outcome.CANCELLED, Fetch.CANCELLED, List.of(), "");
             } else {
                 try {
-                    result = Fetch.run(new Fetch.Request(link, outDir, null, cookies, null, cap), tools, listener(job, name));
+                    result = Fetch.run(new Fetch.Request(link, outDir, null, cookies, null, cap,
+                            fast ? Fetch.FAST_FRAGMENTS : 1), tools, listener(job, name));
                 } finally {
                     synchronized (fetchLock) {
                         fetching = null;

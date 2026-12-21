@@ -51,3 +51,5 @@ Calidad predeterminada	Default quality
 La usan todas las redes sin una propia.	Used by every site without one of its own.
 Por red social	Per site
 Predeterminada (%s)	Default (%s)
+Descarga rápida	Fast download
+Baja en paralelo los pedazos de los videos largos (Twitch, Kick…).	Downloads the pieces of long videos in parallel (Twitch, Kick…).

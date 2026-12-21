@@ -184,6 +184,7 @@ Todas se guardan en `~/Library/Application Support/InstaTray/settings.properties
 | Avisar si una descarga falla | sí | Notificación **solo** cuando algo falla definitivamente. Lo que sale bien nunca notifica |
 | Carpeta de videos (*Cambiar…*) | `Documentos/Videos` | Selector de carpetas nativo de macOS |
 | Una subcarpeta por red social | no | `Videos/Instagram`, `Videos/YouTube`, `Videos/X`, `Videos/Twitch` |
+| Descarga rápida | sí | Baja en paralelo (8 a la vez) los pedazos de los videos que vienen en pedazos: Twitch, Kick, videos largos. En un VOD de Twitch fue ~60 % más rápido. En videos de un solo archivo (Instagram, TikTok) no cambia nada. Apágala si algún sitio empieza a fallar por demasiadas conexiones |
 | Buscar video embebido en otras páginas | no | Las páginas que ningún extractor conoce pasan al extractor genérico de yt-dlp (ver "Video embebido") |
 | Abrir al iniciar sesión (*Inicio*) | según el instalador | Hace que el sistema abra InstaTray al iniciar sesión (ver "Arrancar al iniciar sesión"). Si el inicio automático apunta a **otra copia** de la app, la fila lo dice y un clic lo cambia a esta |
 | Reintentos automáticos | 2 (0–5) | Si falla por algo temporal, reintenta en silencio |
@@ -363,7 +364,7 @@ Lo que reconoce enlaces, elige cookies y baja **un** video con yt-dlp o gallery-
 
 - `Links.find(texto)`: los enlaces de video de los sitios conocidos.
 - `Cookies.find(carpeta, sitio)`: el archivo de cookies del sitio en la carpeta que elijas.
-- `Fetch.run(pedido, herramientas, oyente)`: baja el enlace y avisa el progreso. El pedido puede llevar una `Quality` (tope de resolución; sin ella, la máxima). Para cancelar, se interrumpe el hilo que lo llamó.
+- `Fetch.run(pedido, herramientas, oyente)`: baja el enlace y avisa el progreso. El pedido puede llevar una `Quality` (tope de resolución; sin ella, la máxima) y cuántos pedazos bajar a la vez (`Fetch.FAST_FRAGMENTS` = modo rápido; sin indicarlo, uno). Para cancelar, se interrumpe el hilo que lo llamó.
 - La biblioteca **no instala nada**: quien la usa le dice dónde están yt-dlp, gallery-dl y ffmpeg (`Tools`).
 
 Cada versión es una etiqueta `core-X.Y.Z` del repositorio. Licencia: BSD Zero Clause (`LICENSE`).

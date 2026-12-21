@@ -1364,6 +1364,8 @@ final class DownloadsWindow {
         @Override public void setSubfolders(boolean on) {}
         @Override public boolean embeds() { return false; }
         @Override public void setEmbeds(boolean on) {}
+        @Override public boolean fast() { return true; }
+        @Override public void setFast(boolean on) {}
         @Override public boolean notifications() { return true; }
         @Override public void setNotifications(boolean on) {}
         @Override public Lang.Choice language() { return Lang.Choice.SYSTEM; }
