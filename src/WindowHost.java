@@ -101,6 +101,39 @@ interface WindowHost {
     /** q null: back to the general one. */
     void setSiteQuality(instatray.core.Site site, instatray.core.Quality q);
 
+    /**
+     * What the Acciones window shows of a download. file: its first file (null when it has none); exists: still at
+     * that path; fileHeight: the file's video height (0 unknown); setting: the cap Ajustes gives its site now
+     * (ownSetting: the site has its own, else the general one); plannedHeight: what a download today would get, -1
+     * while still asking the site, 0 unknown; original: gallery-dl site (always the original file, no quality).
+     */
+    record Inspection(Path file, boolean exists, int fileHeight, instatray.core.Quality setting, boolean ownSetting,
+                      int plannedHeight, boolean original) {
+        /**
+         * Downloading again would give another quality: compared with what the site offers today when known,
+         * otherwise only a file above the cap counts (whether the site has more than the file is unknown).
+         */
+        boolean differs() {
+            if (original || fileHeight <= 0) return false;
+            if (plannedHeight > 0) return plannedHeight != fileHeight;
+            return setting.height() > 0 && fileHeight > setting.height();
+        }
+
+        /** Both conditions for "Borrar y volver a bajar": the file is there and its quality differs. */
+        boolean canRedownload() {
+            return exists && differs();
+        }
+    }
+
+    /**
+     * Reads the download's file and qualities off the EDT. onEdt runs twice: first with plannedHeight -1 (the file
+     * is known), then with the site's answer.
+     */
+    void inspect(Job job, Consumer<Inspection> onEdt);
+
+    /** Deletes the download's files and downloads the link again with the current settings (quality included). */
+    void redownload(Job job);
+
     /** The site's name as a Spanish Lang key (catch-alls are translated where shown). */
     String siteName(instatray.core.Site site);
 

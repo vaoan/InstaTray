@@ -19,9 +19,9 @@ final class SettingsDialog {
 
     private static final Integer[] RETRIES = {0, 1, 2, 3, 4, 5};
     private static final Integer[] DELAYS = {10, 30, 60, 300};
-    private static final Font BASE = new Font(Font.SANS_SERIF, Font.PLAIN, 13);
-    private static final Font HELP = BASE.deriveFont(11f);
-    private static final Font HEADER = BASE.deriveFont(Font.BOLD, 11f);
+    static final Font BASE = new Font(Font.SANS_SERIF, Font.PLAIN, 13);
+    static final Font HELP = BASE.deriveFont(11f);
+    static final Font HEADER = BASE.deriveFont(Font.BOLD, 11f);
     private static final int WIDTH = 520, PAD = 14, CONTROL_W = 120; // menus and "Cambiar…" share one width
 
     private final WindowHost host;
@@ -162,7 +162,7 @@ final class SettingsDialog {
             java.util.Arrays.stream(Quality.values()).map(SitePick::new)).toArray(SitePick[]::new);
 
     /** "Máxima", "1080p", "2160p (4K)". */
-    private static String qualityText(Quality q) {
+    static String qualityText(Quality q) {
         return switch (q) {
             case BEST -> Lang.t("Máxima");
             case P2160 -> "2160p (4K)";
@@ -227,7 +227,7 @@ final class SettingsDialog {
     }
 
     /** Vertical scroll only when needed; with room to spare it looks like the bare panel. */
-    private static JScrollPane scrolling(JComponent view) {
+    static JScrollPane scrolling(JComponent view) {
         JScrollPane scroll = new JScrollPane(view, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
                 ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.setBorder(null);
@@ -450,7 +450,7 @@ final class SettingsDialog {
         dialog.getContentPane().repaint();
     }
 
-    private static void paint(Component c, Theme.Palette p) {
+    static void paint(Component c, Theme.Palette p) {
         if (c instanceof JPanel || c instanceof JViewport) c.setBackground(p.window());
         if (c instanceof JLabel l) {
             Object role = l.getClientProperty("role");
@@ -468,7 +468,7 @@ final class SettingsDialog {
     // ---------------------------------------------------------------- layout helpers
 
     /** Grey caps header, then a rounded card holding the rows, separated by inset hairlines. */
-    private static void card(JPanel root, String title, JComponent... rows) {
+    static void card(JPanel root, String title, JComponent... rows) {
         JLabel h = Lang.upper(new JLabel(), title);
         h.setFont(HEADER);
         h.putClientProperty("role", "header");
@@ -483,12 +483,12 @@ final class SettingsDialog {
         root.add(card);
     }
 
-    private static JComponent option(String title, String helpText, JComponent control) {
+    static JComponent option(String title, String helpText, JComponent control) {
         return option(title(title), help(helpText), control);
     }
 
     /** One row: title over help on the left, the control right-aligned and vertically centred. */
-    private static JComponent option(JLabel title, JLabel help, JComponent control) {
+    static JComponent option(JLabel title, JLabel help, JComponent control) {
         JPanel text = new JPanel();
         text.setOpaque(false);
         text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
@@ -516,13 +516,13 @@ final class SettingsDialog {
     }
 
     /** text: Spanish key. */
-    private static JLabel title(String text) {
+    static JLabel title(String text) {
         JLabel l = Lang.text(new JLabel(), text);
         l.setFont(BASE);
         return l;
     }
 
-    private static JLabel help(String text) {
+    static JLabel help(String text) {
         JLabel l = Lang.text(new JLabel(), text);
         l.setFont(HELP);
         l.putClientProperty("role", "help");

@@ -102,10 +102,21 @@ public class JobViewTest {
         T.check("orderedQueueThenNewest", ordered.size() == 4 && ordered.get(0) == cur && ordered.get(1) == wait
                 && ordered.get(2) == mid && ordered.get(3) == old, ordered.toString());
 
+        // Inspection: when "Borrar y volver a bajar" is offered
+        instatray.core.Quality q720 = instatray.core.Quality.P720, best = instatray.core.Quality.BEST;
+        T.check("inspectPlannedDiffers", new WindowHost.Inspection(null, true, 1080, q720, true, 720, false).canRedownload(), "");
+        T.check("inspectSame", !new WindowHost.Inspection(null, true, 720, q720, true, 720, false).differs(), "");
+        T.check("inspectGone", !new WindowHost.Inspection(null, false, 1080, q720, true, 720, false).canRedownload(), "");
+        T.check("inspectOriginal", !new WindowHost.Inspection(null, true, 1080, q720, true, 720, true).differs(), "");
+        T.check("inspectUnknownFile", !new WindowHost.Inspection(null, true, 0, q720, true, 720, false).differs(), "");
+        T.check("inspectAboveCapWhileAsking", new WindowHost.Inspection(null, true, 1080, q720, false, -1, false).differs(), "");
+        T.check("inspectBestWhileAsking", !new WindowHost.Inspection(null, true, 720, best, false, -1, false).differs(), "");
+        T.check("inspectBestPlannedHigher", new WindowHost.Inspection(null, true, 480, best, false, 1080, false).differs(), "");
         // buttonBoundsAligned / buttonBoundsIgnoreText
         for (int w : new int[]{600, 900}) {
             Rectangle[] b = JobView.buttonBounds(w, 52);
-            T.check("buttonBoundsAligned " + w, b.length == 3 && b[0].width == b[1].width && b[0].width == 150
+            T.check("buttonBoundsAligned " + w, b.length == 4 && b[3].x + b[3].width + 6 == b[2].x && b[3].y == b[2].y
+                    && b[3].width == b[2].width && b[0].width == b[1].width && b[0].width == 150
                     && b[1].x + b[1].width == w - 14 && b[0].y == b[1].y && b[1].y == b[2].y
                     && b[2].x + b[2].width + 6 == b[0].x && b[0].x + b[0].width + 6 == b[1].x
                     && b[0].height == 24 && b[0].y == (52 - 24) / 2, java.util.Arrays.toString(b));

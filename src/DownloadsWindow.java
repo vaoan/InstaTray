@@ -427,11 +427,29 @@ final class DownloadsWindow {
         if (confirm(Lang.f(question, n))) host.removeFinished(which);
     }
 
-    /** Yes/No in the app's language (JOptionPane's own buttons follow the system's). */
     private boolean confirm(String question) {
+        return confirm(frame, question, true);
+    }
+
+    /**
+     * Yes/No in the app's language (JOptionPane's own buttons follow the system's), with the app's icon instead of
+     * Java's generic one, like a macOS alert. yesByDefault false: Enter answers No (for questions that delete files).
+     */
+    static boolean confirm(Component parent, String question, boolean yesByDefault) {
         Object[] options = {Lang.t("Sí"), Lang.t("No")};
-        return JOptionPane.showOptionDialog(frame, question, "InstaTray", JOptionPane.YES_NO_OPTION,
-                JOptionPane.QUESTION_MESSAGE, null, options, options[0]) == 0;
+        return JOptionPane.showOptionDialog(parent, question, "InstaTray", JOptionPane.YES_NO_OPTION,
+                JOptionPane.QUESTION_MESSAGE, appIcon(), options, yesByDefault ? options[0] : options[1]) == 0;
+    }
+
+    private static Icon appIcon;
+
+    /** The app's icon at the size of a macOS alert's (64 pt), sharp on Retina screens. */
+    static synchronized Icon appIcon() {
+        if (appIcon == null) {
+            appIcon = new ImageIcon(new java.awt.image.BaseMultiResolutionImage(
+                    AeroIcon.render(64), AeroIcon.render(128), AeroIcon.render(192)));
+        }
+        return appIcon;
     }
 
     private void run(JobView.Action a, Job j) {
@@ -460,6 +478,7 @@ final class DownloadsWindow {
             case OPEN_PAGE -> host.openUrl(j.page.isEmpty() ? j.link.url() : j.page);
             case RETRY -> host.retry(j);
             case DELETE -> host.remove(j);
+            case ACTIONS -> new ActionsDialog(frame, host, j).open();
         }
         reload();
     }
@@ -469,6 +488,7 @@ final class DownloadsWindow {
         for (JobView.Action a : new JobView.Action[]{JobView.primary(j), JobView.secondary(j), JobView.dismiss(j)}) {
             if (a != null) menu.add(item(a.text(), () -> run(a, j)));
         }
+        menu.add(item(Lang.t("Acciones…"), () -> run(JobView.Action.ACTIONS, j)));
         menu.addSeparator();
         menu.add(item(Lang.t("Copiar enlace"), () -> host.copyToClipboardSilently(j.link.url())));
         menu.add(item(Lang.t("Detalles"), () -> {
@@ -715,8 +735,9 @@ final class DownloadsWindow {
                 r.hoverRow = row;
                 r.hoverButton = button;
                 rows.list.setCursor(button >= 0 ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
-                // the last column is icon-only: its tooltip names the action
-                rows.list.setToolTipText(button == 2 ? JobView.dismiss(rows.model.get(row)).text() : null);
+                // the icon-only columns: the tooltip names the action
+                rows.list.setToolTipText(button == 2 ? JobView.dismiss(rows.model.get(row)).text()
+                        : button == 3 ? JobView.Action.ACTIONS.text() : null);
                 rows.list.repaint();
             }
         }
@@ -743,7 +764,12 @@ final class DownloadsWindow {
             int[] hit = hit(e);
             if (hit == null || hit[1] < 0 || !SwingUtilities.isLeftMouseButton(e)) return;
             Job j = rows.model.get(hit[0]);
-            JobView.Action a = hit[1] == 0 ? JobView.primary(j) : hit[1] == 1 ? JobView.secondary(j) : JobView.dismiss(j);
+            JobView.Action a = switch (hit[1]) {
+                case 0 -> JobView.primary(j);
+                case 1 -> JobView.secondary(j);
+                case 2 -> JobView.dismiss(j);
+                default -> JobView.Action.ACTIONS;
+            };
             if (a != null) run(a, j);
         }
 
@@ -776,6 +802,7 @@ final class DownloadsWindow {
             if (JobView.primary(j) != null && b[0].contains(p)) return new int[]{row, 0};
             if (JobView.secondary(j) != null && b[1].contains(p)) return new int[]{row, 1};
             if (b[2].contains(p)) return new int[]{row, 2};
+            if (b[3].contains(p)) return new int[]{row, 3};
             return new int[]{row, -1};
         }
     }
@@ -815,8 +842,8 @@ final class DownloadsWindow {
 
             Rectangle[] b = JobView.buttonBounds(w, h);
             int textX = 14 + 28 + 12;
-            // text and progress bar end before the icon button, the leftmost column
-            int textW = b[2].x - 12 - textX;
+            // text and progress bar end before the ⋯ button, the leftmost column
+            int textW = b[3].x - 12 - textX;
             g.setFont(BOLD);
             g.setColor(p.text());
             JobView.Bar barMode = JobView.barMode(job);
@@ -848,6 +875,13 @@ final class DownloadsWindow {
             }
             Glyph.of(JobView.dismiss(job)).paint(g, b[2].x + (b[2].width - 12) / 2.0, b[2].y + (b[2].height - 12) / 2.0,
                     hover ? p.bad() : p.secondary());
+            boolean hoverMore = hoverRow == index && hoverButton == 3;
+            if (hoverMore) {
+                g.setColor(p.button());
+                g.fill(new RoundRectangle2D.Double(b[3].x, b[3].y, b[3].width, b[3].height, b[3].height, b[3].height));
+            }
+            Glyph.MORE.paint(g, b[3].x + (b[3].width - 12) / 2.0, b[3].y + (b[3].height - 12) / 2.0,
+                    hoverMore ? p.text() : p.secondary());
             g.dispose();
         }
 
@@ -892,7 +926,7 @@ final class DownloadsWindow {
 
     /** 12×12 vector icons for the buttons (emoji render unreliably in Swing). */
     enum Glyph {
-        CROSS, UP, PLAY, MAGNIFIER, GLOBE, RETRY, TRASH, GEAR;
+        CROSS, UP, PLAY, MAGNIFIER, GLOBE, RETRY, TRASH, GEAR, MORE;
 
         static Glyph of(JobView.Action a) {
             return switch (a) {
@@ -903,6 +937,7 @@ final class DownloadsWindow {
                 case OPEN_PAGE -> GLOBE;
                 case RETRY -> RETRY;
                 case DELETE -> TRASH;
+                case ACTIONS -> MORE;
             };
         }
 
@@ -947,6 +982,9 @@ final class DownloadsWindow {
                     head.lineTo(9.6, 3.4);
                     head.lineTo(6.4, 3.8);
                     g.draw(head);
+                }
+                case MORE -> { // ⋯
+                    for (double cx : new double[]{2, 6, 10}) g.fill(new Ellipse2D.Double(cx - 1.4, 4.6, 2.8, 2.8));
                 }
                 case TRASH -> {
                     g.draw(new Line2D.Double(1.5, 3, 10.5, 3));
@@ -1384,6 +1422,12 @@ final class DownloadsWindow {
         }
         @Override public void setSiteQuality(Site site, instatray.core.Quality q) {}
         @Override public String siteName(Site site) { return site.label(); }
+        /** The preview's Acciones window: a 1080p file that would now come at 720p. */
+        @Override public void inspect(Job job, Consumer<Inspection> onEdt) {
+            onEdt.accept(new Inspection(job.files.isEmpty() ? null : Paths.get(job.files.get(0)), true, 1080,
+                    instatray.core.Quality.P720, true, 720, false));
+        }
+        @Override public void redownload(Job job) {}
         @Override public void setRetryDelaySec(int sec) {}
         @Override public void chooseVideosDir(Window owner) {}
         @Override public void cookiesSummary(Consumer<String> onEdt) { onEdt.accept("Cookies: Instagram, YouTube (2 de 26 sitios)"); }

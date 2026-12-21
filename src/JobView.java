@@ -34,7 +34,7 @@ final class JobView {
     enum Action {
         CANCEL(Lang.key("Cancelar")), TOP(Lang.key("Poner primero")), REMOVE(Lang.key("Quitar")), PLAY(Lang.key("Ver")),
         REVEAL(Platform.revealLabel(Platform.WINDOWS)), OPEN_PAGE(Lang.key("Abrir página")), RETRY(Lang.key("Reintentar")),
-        DELETE(Lang.key("Borrar de la lista"));
+        DELETE(Lang.key("Borrar de la lista")), ACTIONS(Lang.key("Acciones"));
 
         final String label; // Spanish key: paintButton translates it
 
@@ -220,17 +220,20 @@ final class JobView {
     static final int RIGHT_INSET = 14, BUTTON_W = 150, BUTTON_H = 24, GAP = 6, TRASH_W = 26;
 
     /**
-     * [primary, secondary, trash] in a row of this size: the same column for every row. Left to right: icon, blue,
-     * plain, so the two wide buttons end flush with the window edge like the toolbar's (user asked for it).
+     * [primary, secondary, trash, actions] in a row of this size: the same column for every row. Left to right: ⋯
+     * (Acciones, every row), icon, blue, plain, so the two wide buttons end flush with the window edge like the
+     * toolbar's (user asked for it).
      */
     static Rectangle[] buttonBounds(int rowWidth, int rowHeight) {
         int y = (rowHeight - BUTTON_H) / 2;
         int secondX = rowWidth - RIGHT_INSET - BUTTON_W;
         int firstX = secondX - GAP - BUTTON_W;
         int trashX = firstX - GAP - TRASH_W;
+        int actionsX = trashX - GAP - TRASH_W;
         return new Rectangle[]{
                 new Rectangle(firstX, y, BUTTON_W, BUTTON_H),
                 new Rectangle(secondX, y, BUTTON_W, BUTTON_H),
-                new Rectangle(trashX, y, TRASH_W, BUTTON_H)};
+                new Rectangle(trashX, y, TRASH_W, BUTTON_H),
+                new Rectangle(actionsX, y, TRASH_W, BUTTON_H)};
     }
 }

@@ -64,6 +64,12 @@ reason constants mapped in `download()`).
   runInstall waits for the running download, which may call ensureTools). No Homebrew → the button installs it too
   (user request): latest release's `Homebrew.pkg` (`homebrewPkgUrl`, github.com only) via `osascript … installer -pkg
   … with administrator privileges` (native password dialog); setup.command in Terminal only if that fails.
+- `src/ActionsDialog.java` — "Acciones" of one row (⋯ column = `JobView.Action.ACTIONS`, `buttonBounds()[3]`, left of
+  ✕/🗑; also the context menu), user asked for it: watch/reveal, file still at its path, quality of the file
+  (`Fetch.videoHeight`: ffprobe next to ffmpeg) vs Ajustes vs today (`Fetch.plannedHeight`: same -f/-S with `--print
+  %(height)s`, no download) → "Borrar y volver a bajar" only when `Inspection.canRedownload()` (file exists AND
+  differs; rule tested in JobViewTest), confirm, `WindowHost.redownload` deletes `job.files` and enqueues. Reuses
+  SettingsDialog's package-private card/option/help helpers. `ActionsDialog --preview DIR`.
 - `src/JobView.java` — pure presentation rules (filters, row actions, grey status line, footer, empty texts); tested.
 - `src/WindowHost.java` — what the windows need from the app; `DownloadsWindow.PreviewHost` is the stub for previews.
 - `src/Theme.java` — light/dark palettes; `Mode` = Ajustes "Tema" (Sistema/Claro/Oscuro, setting `appearance`, user
@@ -181,7 +187,7 @@ reason constants mapped in `download()`).
 - The window opens only on explicit request: tray menu, or a second launch of the app.
 - Links the watcher skips stay silent but not invisible: `JobView.Notice` is one line above the filter chips (in history → "Bajar de nuevo"; on the clipboard at startup → "Descargar"), until answered or another link arrives. Nothing is ever overwritten: a re-download with the files present ends as "Ya estaba en la carpeta" (`JobView.ALREADY_THERE`, no announced destination). A new download of a link replaces its finished rows.
 - One window only (user chose it): rows with text+icon buttons of equal width in a fixed column, filter chips,
-  every row fills the same grid (user asked for it to "feel complete"), left to right: icon-only `dismiss`
+  every row fills the same grid (user asked for it to "feel complete"), left to right: icon-only ⋯ (Acciones), icon-only `dismiss`
   (✕ cancel/remove, 🗑 delete; tooltip names it), blue `primary` (none while downloading), plain `secondary` flush
   with the window edge (user moved the icon column left for that); the toolbar's Descargar/Ajustes sit exactly over
   the blue/plain columns. Also:

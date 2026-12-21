@@ -572,6 +572,51 @@ public final class InstaTray implements WindowHost {
         return folderName(site);
     }
 
+    @Override
+    public void inspect(Job job, Consumer<Inspection> onEdt) {
+        Thread t = new Thread(() -> {
+            Site site = job.link.site();
+            List<String> files = job.files;
+            Path file = files.isEmpty() ? null : Paths.get(files.get(0));
+            boolean exists = file != null && Files.isRegularFile(file);
+            String ffmpeg = findBin("ffmpeg");
+            boolean original = site.engine() == Engine.GALLERY_DL;
+            Quality setting = qualityFor(site);
+            boolean own = siteQualities.containsKey(site);
+            try {
+                int fileHeight = exists ? Fetch.videoHeight(file, ffmpeg) : 0;
+                EventQueue.invokeLater(() -> onEdt.accept(new Inspection(file, exists, fileHeight, setting, own,
+                        original ? 0 : -1, original)));
+                if (original) return;
+                // what a download today would get: asks the site (cookies too, or private videos answer nothing)
+                int planned = Fetch.plannedHeight(new Fetch.Request(job.link, videosDir, null, cookieFile(job.link),
+                        Duration.ofSeconds(60), setting), new ToolPaths(findBin("yt-dlp"), findBin("gallery-dl"), ffmpeg));
+                log("Inspect " + job.link.key() + ": file " + fileHeight + "p, setting " + setting.label()
+                        + ", today " + planned + "p");
+                EventQueue.invokeLater(() -> onEdt.accept(new Inspection(file, exists, fileHeight, setting, own,
+                        planned, false)));
+            } catch (InterruptedException ignored) {
+            }
+        }, "inspect");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    @Override
+    public void redownload(Job job) {
+        if (!job.isFinished() || queued.contains(job.link.key())) return;
+        for (String f : job.files) {
+            try {
+                if (Files.deleteIfExists(Paths.get(f))) log("Deleted for a new download " + f);
+            } catch (IOException e) {
+                log("ERROR deleting " + f + ": " + e);
+            }
+        }
+        job.files = List.of();
+        log("Download again " + job.link.url() + " (quality " + qualityFor(job.link.site()).label() + ")");
+        enqueue(job);
+    }
+
     /** The cap a download of this site uses: its own, else the general one. */
     private Quality qualityFor(Site site) {
         return siteQualities.getOrDefault(site, quality);

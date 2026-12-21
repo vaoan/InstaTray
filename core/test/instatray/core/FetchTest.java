@@ -58,6 +58,7 @@ public class FetchTest {
         galleryDone(dir);
         failures(dir);
         cancel(dir);
+        queries(dir);
         timeout(dir);
         Check.done();
     }
@@ -261,6 +262,30 @@ public class FetchTest {
     static String after(List<String> cmd, String option) {
         int i = cmd.indexOf(option);
         return i < 0 || i + 1 >= cmd.size() ? null : cmd.get(i + 1);
+    }
+
+    /** plannedHeight / videoHeight: what yt-dlp would download, and what a file is. */
+    static void queries(Path dir) throws Exception {
+        Check.eq("lastNumber", 720, Fetch.lastNumber("[youtube] x: Downloading\n1080\n720\n"));
+        Check.eq("lastNumberNA", 0, Fetch.lastNumber("NA\nERROR: nope\n"));
+        Tools fake = new FakeTools("/bin/yt-dlp", null, null, Map.of());
+        List<String> cmd = Fetch.plannedHeightCommand(new Fetch.Request(YT, dir, null, null, null, Quality.P480), fake, null);
+        Check.eq("plannedFormat", Quality.P480.ytDlpFormat(), after(cmd, "-f"));
+        Check.eq("plannedPrint", "%(height)s", after(cmd, "--print"));
+        Check.that("plannedNoDownload", !cmd.contains("--no-simulate"), cmd.toString());
+        Check.eq("plannedUrlLast", "--", cmd.get(cmd.size() - 2));
+        Path yt = script(dir, "yt-dlp-height", "echo 'WARNING: x'\necho 480\n");
+        Check.eq("plannedHeight", 480, Fetch.plannedHeight(new Fetch.Request(YT, dir, null, null, null, Quality.P480),
+                new FakeTools(yt.toString(), null, null, Map.of())));
+        Check.eq("plannedGallery", 0, Fetch.plannedHeight(new Fetch.Request(PIXIV, dir, null, null, null), fake));
+        // ffprobe is looked up next to ffmpeg
+        Path ffmpeg = script(dir, "ffmpeg", "exit 0\n");
+        script(dir, "ffprobe", "echo 1080\n");
+        Path video = dir.resolve("v.mp4");
+        Files.writeString(video, "x");
+        Check.eq("videoHeight", 1080, Fetch.videoHeight(video, ffmpeg.toString()));
+        Check.eq("videoHeightMissing", 0, Fetch.videoHeight(dir.resolve("gone.mp4"), ffmpeg.toString()));
+        Check.eq("videoHeightNoFfmpeg", 0, Fetch.videoHeight(video, null));
     }
 
     static Path script(Path dir, String name, String body) throws Exception {

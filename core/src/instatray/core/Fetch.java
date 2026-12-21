@@ -1,5 +1,6 @@
 package instatray.core;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
@@ -274,6 +275,109 @@ public final class Fetch {
         cmd.add("--");
         cmd.add(r.link().url());
         return cmd;
+    }
+
+    /**
+     * The video height yt-dlp would download for this request today (same format choice as {@link #run}), asking the
+     * site without downloading anything. 0 when unknown: gallery-dl sites, no yt-dlp, a failure or no answer within
+     * the limit (60 s when the request has none). Blocking.
+     */
+    public static int plannedHeight(Request r, Tools tools) throws InterruptedException {
+        if (r.link().site().engine() == Engine.GALLERY_DL || tools.ytDlp() == null) return 0;
+        Path cookieCopy = null;
+        try {
+            if (r.cookies() != null) {
+                cookieCopy = Files.createTempFile("instatray-cookies-", ".txt");
+                Cookies.writeDomain(r.cookies(), cookieCopy, Cookies.domainsFor(r.link()));
+            }
+            ProcessBuilder pb = new ProcessBuilder(plannedHeightCommand(r, tools, cookieCopy)).redirectErrorStream(true);
+            pb.environment().putAll(tools.environment());
+            return lastNumber(runQuietly(pb, r.limit() == null ? Duration.ofSeconds(60) : r.limit()));
+        } catch (IOException e) {
+            return 0;
+        } finally {
+            if (cookieCopy != null) {
+                try {
+                    Files.deleteIfExists(cookieCopy);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    /** The command line of {@link #plannedHeight}: the download's format choice, printing only the height. */
+    public static List<String> plannedHeightCommand(Request r, Tools tools, Path cookiesCopy) {
+        List<String> cmd = new ArrayList<>(List.of(tools.ytDlp(), "--no-warnings", "--no-playlist",
+                "-f", r.quality().ytDlpFormat(), "-S", "vcodec:h264,res,acodec:aac",
+                "--print", "%(height)s"));
+        if (r.link().site() == Site.OTHER || r.link().site() == Site.EMBED) {
+            cmd.addAll(List.of("--playlist-items", "1"));
+        }
+        if (cookiesCopy != null) cmd.addAll(List.of("--cookies", cookiesCopy.toString()));
+        cmd.add("--");
+        cmd.add(r.link().url());
+        return cmd;
+    }
+
+    /**
+     * Height in pixels of a video file's first video stream, read with ffprobe (next to ffmpeg). 0 when unknown:
+     * no ffmpeg, no file, not a video.
+     */
+    public static int videoHeight(Path file, String ffmpeg) throws InterruptedException {
+        if (ffmpeg == null || file == null || !Files.isRegularFile(file)) return 0;
+        Path ff = Path.of(ffmpeg);
+        String probeName = ff.getFileName().toString().replace("ffmpeg", "ffprobe");
+        Path ffprobe = ff.resolveSibling(probeName);
+        if (!Files.isExecutable(ffprobe)) return 0;
+        try {
+            return lastNumber(runQuietly(new ProcessBuilder(ffprobe.toString(), "-v", "error", "-select_streams", "v:0",
+                    "-show_entries", "stream=height", "-of", "csv=p=0", file.toString()).redirectErrorStream(true),
+                    Duration.ofSeconds(20)));
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    /** The output of a short command, or "" when it ran past the limit (it is killed). */
+    private static String runQuietly(ProcessBuilder pb, Duration limit) throws IOException, InterruptedException {
+        Process p = pb.start();
+        StringBuilder out = new StringBuilder();
+        Thread reader = new Thread(() -> {
+            try (BufferedReader in = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = in.readLine()) != null) {
+                    synchronized (out) {
+                        out.append(line).append('\n');
+                    }
+                }
+            } catch (IOException ignored) {
+            }
+        }, "fetch-query");
+        reader.setDaemon(true);
+        reader.start();
+        try {
+            if (!p.waitFor(limit.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                killAndWait(p);
+                return "";
+            }
+            reader.join(2000);
+        } catch (InterruptedException e) {
+            killAndWait(p);
+            throw e;
+        }
+        synchronized (out) {
+            return out.toString();
+        }
+    }
+
+    /** The last line that is a whole number ("720"), 0 when none ("NA", errors). */
+    static int lastNumber(String output) {
+        int found = 0;
+        for (String line : output.split("\\R")) {
+            String t = line.trim();
+            if (t.matches("\\d{1,5}")) found = Integer.parseInt(t);
+        }
+        return found;
     }
 
     /** "name.%(ext)s" → "name [tag].%(ext)s". */

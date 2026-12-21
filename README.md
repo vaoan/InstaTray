@@ -231,10 +231,19 @@ botones (el azul es el principal):
 | Lista sin archivo de video | *Abrir página* · *Reintentar* · 🗑 | ✓ Listo |
 | Fallida o cancelada | *Abrir página* · *Reintentar* · 🗑 | ✕ motivo del fallo |
 
-Todas las filas llenan las mismas tres columnas (ícono, azul y normal), así que los botones forman una cuadrícula
+Todas las filas llenan las mismas cuatro columnas (⋯, ícono, azul y normal), así que los botones forman una cuadrícula
 pareja que termina justo en el borde de la ventana, igual que *Descargar* y *Ajustes* arriba; la que está bajando no
-tiene botón azul. La primera columna es solo un ícono (al pasar el mouse dice qué hace): ✕ saca de la cola, 🗑 saca
-de la lista.
+tiene botón azul. Las dos primeras columnas son solo un ícono (al pasar el mouse dicen qué hacen): **⋯** abre
+*Acciones*; ✕ saca de la cola, 🗑 saca de la lista.
+
+**Acciones** (⋯ en cada fila, o clic derecho → *Acciones…*): una ventana con el estilo de Ajustes que muestra
+- **Video:** *Ver* lo abre y *Mostrar en Finder* lo señala.
+- **Archivo:** si sigue en la ruta donde se bajó (o si ya no está) y la ruta.
+- **Calidad:** la del archivo (leída del video con ffprobe), la que da Ajustes a esa red (la propia o la general) y
+  la que se bajaría hoy (yt-dlp le pregunta al sitio sin bajar nada; tarda unos segundos).
+- **Borrar y volver a bajar:** solo se activa si el archivo **está** y su calidad **es distinta** de la que se
+  bajaría hoy. Pide confirmación, borra el archivo y lo pone en la cola con la calidad de Ajustes. En redes de
+  gallery-dl no aplica (siempre bajan el original).
 
 - **Doble clic** o **Enter** = botón azul. **⌫** quita de la lista las seleccionadas (nunca la que está bajando).
   **Clic derecho**: las mismas acciones, *Copiar enlace* (no dispara otra descarga) y *Detalles*.
