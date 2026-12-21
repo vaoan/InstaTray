@@ -25,6 +25,8 @@ public final class Progress {
 
     private int parts = 1;
     private int part = -1;
+    /** Highest fraction of the current file: with fragments downloaded in parallel the readings arrive out of order. */
+    private double best = -1;
 
     /**
      * Turns yt-dlp's per-file byte progress into one overall fraction. A "video+audio" format downloads two files
@@ -40,7 +42,9 @@ public final class Progress {
             if (total <= 0) return -1;
             double frac = Math.min(1, done / total);
             int idx = Math.max(0, part);
-            return parts == 2 ? (idx == 0 ? frac * 0.9 : 0.9 + frac * 0.1) : frac;
+            double overall = parts == 2 ? (idx == 0 ? frac * 0.9 : 0.9 + frac * 0.1) : frac;
+            best = Math.max(best, overall); // never backwards (concurrent fragments report out of order)
+            return best;
         } catch (NumberFormatException e) {
             return -1; // "NA" while the size is unknown
         }
@@ -50,7 +54,10 @@ public final class Progress {
     public void onLine(String line) {
         Matcher m = FORMATS.matcher(line);
         if (m.find()) parts = m.group(1).contains("+") ? 2 : 1;
-        if (line.startsWith("[download] Destination:")) part++;
+        if (line.startsWith("[download] Destination:")) {
+            part++;
+            if (parts == 1) best = -1; // the next item of a list starts from zero; a video's audio part continues
+        }
     }
 
     /** A yt-dlp {@link #PREFIX} line (with the prefix), or null if it isn't one. */

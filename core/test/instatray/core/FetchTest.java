@@ -59,6 +59,7 @@ public class FetchTest {
         failures(dir);
         cancel(dir);
         queries(dir);
+        lowSpace();
         timeout(dir);
         Check.done();
     }
@@ -208,8 +209,11 @@ public class FetchTest {
         Path out = Files.createDirectories(dir.resolve("cancel"));
         Path tool = script(dir, "yt-dlp-sleep", """
                 f="$FAKE_OUT/long.mp4"
+                echo "[hlsnative] Total fragments: 3"
                 echo "[download] Destination: $f"
                 printf x > "$f.part"
+                printf x > "$f.part-Frag1"
+                printf x > "$f.part-Frag3.part"
                 sleep 1000 &
                 echo "CHILD $!"
                 echo "PID $$"
@@ -245,6 +249,9 @@ public class FetchTest {
         Check.eq("cancelOutcome", Fetch.Outcome.CANCELLED, result.get() == null ? null : result.get().outcome());
         Check.that("interruptConsumed", !stillInterrupted.get(), "");
         Check.that("partialDeleted", !Files.exists(out.resolve("long.mp4.part")), "");
+        // concurrent fragments: left behind, the next run (maybe at another quality) reused them
+        Check.that("fragmentsDeleted", !Files.exists(out.resolve("long.mp4.part-Frag1"))
+                && !Files.exists(out.resolve("long.mp4.part-Frag3.part")), "");
         Check.eq("bothPidsSeen", 2, pids.size());
         Check.that("toolAndChildKilled", pids.stream().noneMatch(pid -> ProcessHandle.of(pid).map(ProcessHandle::isAlive)
                 .orElse(false)), pids.toString());
@@ -262,6 +269,15 @@ public class FetchTest {
     static String after(List<String> cmd, String option) {
         int i = cmd.indexOf(option);
         return i < 0 || i + 1 >= cmd.size() ? null : cmd.get(i + 1);
+    }
+
+    /** A failure with the disk (nearly) full is DISK_FULL even when the tool doesn't say so. */
+    static void lowSpace() {
+        long gb = 1024L * 1024 * 1024;
+        Check.that("lowSpaceTiny", Fetch.lowOnSpace(100L * 1024 * 1024, 0), "");
+        Check.that("lowSpaceBiggerFile", Fetch.lowOnSpace(2 * gb, 4 * gb), "a 4 GB file needs 4 GB to be fixed");
+        Check.that("enoughSpace", !Fetch.lowOnSpace(10 * gb, 4 * gb), "");
+        Check.that("unknownSpace", !Fetch.lowOnSpace(-1, 4 * gb), "");
     }
 
     /** plannedHeight / videoHeight: what yt-dlp would download, and what a file is. */

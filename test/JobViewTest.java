@@ -102,6 +102,18 @@ public class JobViewTest {
         T.check("orderedQueueThenNewest", ordered.size() == 4 && ordered.get(0) == cur && ordered.get(1) == wait
                 && ordered.get(2) == mid && ordered.get(3) == old, ordered.toString());
 
+        // a finished download whose file is gone looks like a failure, with Reintentar
+        Job gone = job(Job.Status.DONE);
+        gone.files = List.of("/v/gone.mp4");
+        gone.missing = true;
+        T.check("missingPrimaryOpensPage", JobView.primary(gone) == JobView.Action.OPEN_PAGE, "");
+        T.check("missingSecondaryRetries", JobView.secondary(gone) == JobView.Action.RETRY, "");
+        T.check("missingIsRed", JobView.tone(gone) == JobView.Tone.BAD, "");
+        T.check("missingSays", JobView.subtitle(gone, 0, NOW).startsWith("✕ "), JobView.subtitle(gone, 0, NOW));
+        gone.missing = false;
+        T.check("presentStillPlays", JobView.primary(gone) == JobView.Action.PLAY
+                && JobView.secondary(gone) == JobView.Action.REVEAL && JobView.tone(gone) == JobView.Tone.OK, "");
+
         // Inspection: when "Borrar y volver a bajar" is offered
         instatray.core.Quality q720 = instatray.core.Quality.P720, best = instatray.core.Quality.BEST;
         T.check("inspectPlannedDiffers", new WindowHost.Inspection(null, true, 1080, q720, true, 720, false).canRedownload(), "");

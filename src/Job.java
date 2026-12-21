@@ -37,6 +37,8 @@ final class Job {
     volatile String eta = "";
     /** Size of the first downloaded file in bytes, -1 when unknown or missing (not persisted). */
     volatile long bytes = -1;
+    /** DONE, but its file is no longer where it was saved (checked while the window shows; not persisted). */
+    volatile boolean missing = false;
     /** A waiting automatic retry is not started before this time (epoch ms). */
     volatile long notBefore = 0;
     volatile boolean cancelRequested = false;

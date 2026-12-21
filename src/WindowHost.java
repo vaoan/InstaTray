@@ -131,6 +131,9 @@ interface WindowHost {
      */
     void inspect(Job job, Consumer<Inspection> onEdt);
 
+    /** Re-checks off the EDT whether finished downloads' files are still there (Job.missing, Job.bytes). */
+    void checkFiles();
+
     /** Deletes the download's files and downloads the link again with the current settings (quality included). */
     void redownload(Job job);
 

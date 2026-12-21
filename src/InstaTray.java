@@ -603,6 +603,22 @@ public final class InstaTray implements WindowHost {
     }
 
     @Override
+    public void checkFiles() {
+        poller.execute(() -> {
+            for (Job j : jobsSnapshot()) {
+                List<String> files = j.files;
+                if (j.status != Job.Status.DONE || files.isEmpty()) {
+                    j.missing = false;
+                    continue;
+                }
+                boolean there = Files.isRegularFile(Paths.get(files.get(0)));
+                j.missing = !there;
+                j.bytes = there ? fileSize(files.get(0)) : -1;
+            }
+        });
+    }
+
+    @Override
     public void redownload(Job job) {
         if (!job.isFinished() || queued.contains(job.link.key())) return;
         for (String f : job.files) {
@@ -1311,7 +1327,10 @@ public final class InstaTray implements WindowHost {
             for (String line : Files.readAllLines(JOBS, StandardCharsets.UTF_8)) {
                 Job j = Job.fromLine(line);
                 if (j != null) {
-                    if (j.status == Job.Status.DONE && !j.files.isEmpty()) j.bytes = fileSize(j.files.get(0));
+                    if (j.status == Job.Status.DONE && !j.files.isEmpty()) {
+                        j.bytes = fileSize(j.files.get(0));
+                        j.missing = !Files.isRegularFile(Paths.get(j.files.get(0)));
+                    }
                     jobs.add(j);
                 }
             }

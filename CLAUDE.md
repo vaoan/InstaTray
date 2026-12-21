@@ -35,6 +35,11 @@ reason constants mapped in `download()`).
   the cap, else anything; the `-S` H.264-first sort is unchanged). `Request` has a 6th component `quality` (null =
   BEST); the 5-argument constructor stays (Unichat). gallery-dl ignores it (original files).
   7th component `fragments` (added after core-1.0.3): `--concurrent-fragments N` when > 1, yt-dlp only; the 5/6-arg constructors keep 1.
+ With concurrent fragments each piece is `dest.part-FragN` (`.part` while downloading): `Output.fragments` reads
+  "Total fragments: N" and a cancel deletes them by exact name (they were reused by a retry at another quality →
+  mixed resolutions). A retryable failure with usable space < max(512 MB, biggest file the run touched — announced
+  or "already downloaded"/"[Fixup…] of") becomes `DISK_FULL` (`Fetch.lowOnSpace`; ffmpeg's "Conversion failed!"
+  doesn't always say why). `Progress` never goes backwards within a file (fragments report out of order).
   The app's Ajustes → Descargas → "Descarga rápida" (setting `fast`, default on, user asked) passes
   `Fetch.FAST_FRAGMENTS` = 8 (measured on a Twitch VOD: 649 → 1031 MB in 25 s).
 - `Progress` — yt-dlp `PROG` lines (90/10 video+audio weighting), gallery-dl percent lines, `percent()`, speed/eta format.
@@ -70,6 +75,9 @@ reason constants mapped in `download()`).
   %(height)s`, no download) → "Borrar y volver a bajar" only when `Inspection.canRedownload()` (file exists AND
   differs; rule tested in JobViewTest), confirm, `WindowHost.redownload` deletes `job.files` and enqueues. Reuses
   SettingsDialog's package-private card/option/help helpers. `ActionsDialog --preview DIR`.
+- A DONE row whose file is gone (`Job.missing`, not persisted; `WindowHost.checkFiles()` every 3 s while the window
+  shows, and at load) looks like a failure: red "El video ya no está en la carpeta", Abrir página + Reintentar
+  (user asked).
 - `src/JobView.java` — pure presentation rules (filters, row actions, grey status line, footer, empty texts); tested.
 - `src/WindowHost.java` — what the windows need from the app; `DownloadsWindow.PreviewHost` is the stub for previews.
 - `src/Theme.java` — light/dark palettes; `Mode` = Ajustes "Tema" (Sistema/Claro/Oscuro, setting `appearance`, user

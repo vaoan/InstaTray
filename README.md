@@ -184,7 +184,7 @@ Todas se guardan en `~/Library/Application Support/InstaTray/settings.properties
 | Avisar si una descarga falla | sí | Notificación **solo** cuando algo falla definitivamente. Lo que sale bien nunca notifica |
 | Carpeta de videos (*Cambiar…*) | `Documentos/Videos` | Selector de carpetas nativo de macOS |
 | Una subcarpeta por red social | no | `Videos/Instagram`, `Videos/YouTube`, `Videos/X`, `Videos/Twitch` |
-| Descarga rápida | sí | Baja en paralelo (8 a la vez) los pedazos de los videos que vienen en pedazos: Twitch, Kick, videos largos. En un VOD de Twitch fue ~60 % más rápido. En videos de un solo archivo (Instagram, TikTok) no cambia nada. Apágala si algún sitio empieza a fallar por demasiadas conexiones |
+| Descarga rápida | sí | Baja en paralelo (8 a la vez) los pedazos de los videos que vienen en pedazos: Twitch, Kick, videos largos. En un VOD de Twitch fue ~60 % más rápido. En videos de un solo archivo (Instagram, TikTok) no cambia nada. Apágala si algún sitio empieza a fallar por demasiadas conexiones. Al cancelar se borran también los pedazos sueltos (`….part-Frag12`), para que un reintento en otra calidad no los mezcle |
 | Buscar video embebido en otras páginas | no | Las páginas que ningún extractor conoce pasan al extractor genérico de yt-dlp (ver "Video embebido") |
 | Abrir al iniciar sesión (*Inicio*) | según el instalador | Hace que el sistema abra InstaTray al iniciar sesión (ver "Arrancar al iniciar sesión"). Si el inicio automático apunta a **otra copia** de la app, la fila lo dice y un clic lo cambia a esta |
 | Reintentos automáticos | 2 (0–5) | Si falla por algo temporal, reintenta en silencio |
@@ -204,7 +204,7 @@ eso falla abre el instalador clásico en Terminal.
 
 **Qué se reintenta y qué no:**
 - **Sí se reintenta:** errores de red, límite de peticiones y errores del servidor.
-- **No se reintenta**, porque no se arreglaría: transmisión en vivo, post sin video, disco lleno, falta de sesión (cookies), sitio que bloquea descargas automáticas (desafío anti-bot de Cloudflare), yt-dlp no instalado y yt-dlp sin su componente para YouTube (el aviso dice «pulsa "Instalar o actualizar" en Ajustes»: eso lo instala).
+- **No se reintenta**, porque no se arreglaría: transmisión en vivo, post sin video, disco lleno (también cuando la herramienta no lo dice: si al fallar queda menos espacio libre que el archivo, o menos de 512 MB, cuenta como disco lleno), falta de sesión (cookies), sitio que bloquea descargas automáticas (desafío anti-bot de Cloudflare), yt-dlp no instalado y yt-dlp sin su componente para YouTube (el aviso dice «pulsa "Instalar o actualizar" en Ajustes»: eso lo instala).
 
 ## La ventana
 
@@ -229,6 +229,7 @@ botones (el azul es el principal):
 | En cola | *Poner primero* · *Abrir página* · ✕ (quitar) | sitio · en cola (2.º), o «reintento en 20 s» |
 | Lista | *Ver* · *Mostrar en Finder* · 🗑 | ✓ Listo · hace 5 min · 12.0 MB |
 | Lista sin archivo de video | *Abrir página* · *Reintentar* · 🗑 | ✓ Listo |
+| Lista, pero el video ya no está (lo moviste o borraste) | *Abrir página* · *Reintentar* · 🗑 | ✕ El video ya no está en la carpeta (en rojo, como una fallida). Se revisa cada 3 s mientras la ventana está abierta |
 | Fallida o cancelada | *Abrir página* · *Reintentar* · 🗑 | ✕ motivo del fallo |
 
 Todas las filas llenan las mismas cuatro columnas (⋯, ícono, azul y normal), así que los botones forman una cuadrícula

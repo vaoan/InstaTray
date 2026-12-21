@@ -12,6 +12,15 @@ public class ProgressTest {
         Check.eq("notProgress", null, p.ytDlp("[download] Destination: /tmp/a.mp4"));
 
         Progress two = new Progress();
+        // concurrent fragments report out of order: the bar never goes back
+        Progress frag = new Progress();
+        frag.onLine("[info] abc: Downloading 1 format(s): 480p");
+        frag.onLine("[download] Destination: /v/a.mp4");
+        frag.update("50 100");
+        Check.eq("neverBackwards", 50, Progress.percent(frag.update("40 100")));
+        Check.eq("forwardsAgain", 60, Progress.percent(frag.update("60 100")));
+        frag.onLine("[download] Destination: /v/b.mp4"); // the next item of a list
+        Check.eq("nextItemFromZero", 10, Progress.percent(frag.update("10 100")));
         two.onLine("[info] abc: Downloading 1 format(s): 137+140");
         two.onLine("[download] Destination: /v/a.f137.mp4");
         Check.eq("videoPartWeighs90", 45, Progress.percent(two.update("50 100")));

@@ -93,7 +93,10 @@ final class DownloadsWindow {
         new Timer(500, e -> {
             if (!frame.isVisible()) return;
             reload();
-            if (++ticks % 6 == 0) CompletableFuture.runAsync(Theme::refresh); // dark mode switched while open
+            if (++ticks % 6 == 0) {
+                CompletableFuture.runAsync(Theme::refresh); // dark mode switched while open
+                host.checkFiles(); // a video moved or deleted meanwhile shows as failed, with Reintentar
+            }
         }).start();
         Theme.addListener(this::applyTheme);
         Lang.addListener(this::applyLanguage);
@@ -708,7 +711,7 @@ final class DownloadsWindow {
         private static int signature(List<Job> shown) {
             int h = (int) (System.currentTimeMillis() / 60_000);
             for (Job j : shown) {
-                h = 31 * h + java.util.Objects.hash(j.status, j.percent, j.speed, j.eta, j.title, j.message, j.bytes,
+                h = 31 * h + java.util.Objects.hash(j.status, j.percent, j.speed, j.eta, j.title, j.message, j.bytes, j.missing,
                         j.notBefore > System.currentTimeMillis() ? (j.notBefore - System.currentTimeMillis()) / 1000 : 0);
             }
             return h;
@@ -1428,6 +1431,7 @@ final class DownloadsWindow {
                     instatray.core.Quality.P720, true, 720, false));
         }
         @Override public void redownload(Job job) {}
+        @Override public void checkFiles() {}
         @Override public void setRetryDelaySec(int sec) {}
         @Override public void chooseVideosDir(Window owner) {}
         @Override public void cookiesSummary(Consumer<String> onEdt) { onEdt.accept("Cookies: Instagram, YouTube (2 de 26 sitios)"); }

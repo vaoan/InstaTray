@@ -90,7 +90,7 @@ final class JobView {
         return switch (j.status) {
             case DOWNLOADING -> null;
             case QUEUED -> Action.TOP;
-            case DONE -> j.files.isEmpty() ? Action.OPEN_PAGE : Action.PLAY;
+            case DONE -> j.files.isEmpty() || j.missing ? Action.OPEN_PAGE : Action.PLAY;
             case FAILED, CANCELLED -> Action.OPEN_PAGE;
         };
     }
@@ -99,7 +99,7 @@ final class JobView {
     static Action secondary(Job j) {
         return switch (j.status) {
             case DOWNLOADING, QUEUED -> Action.OPEN_PAGE;
-            case DONE -> j.files.isEmpty() ? Action.RETRY : Action.REVEAL;
+            case DONE -> j.files.isEmpty() || j.missing ? Action.RETRY : Action.REVEAL; // gone: like a failure
             case FAILED, CANCELLED -> Action.RETRY;
         };
     }
@@ -142,7 +142,8 @@ final class JobView {
                     ? site + " · " + Lang.f("reintento en %d s", Math.max(1, (j.notBefore - nowMs) / 1000))
                     : toolsBusy ? site + " · " + Lang.t("actualizando herramientas…")
                     : site + " · " + Lang.f("en cola (%s)", Lang.ordinal(queuePosition));
-            case DONE -> "✓ " + (ALREADY_THERE.equals(j.message) ? Lang.t(ALREADY_THERE) : Lang.t("Listo")) + " · " + ago(j.createdAt, nowMs)
+            case DONE -> j.missing ? "✕ " + Lang.t("El video ya no está en la carpeta") + " · " + ago(j.createdAt, nowMs)
+                    : "✓ " + (ALREADY_THERE.equals(j.message) ? Lang.t(ALREADY_THERE) : Lang.t("Listo")) + " · " + ago(j.createdAt, nowMs)
                     + (j.bytes >= 0 ? " · " + InstaTray.formatBytes(j.bytes) : "");
             // the reason was saved in the language of the moment; t() converts it if it is a whole table entry
             case FAILED -> "✕ " + (j.message.isBlank() ? Lang.t("Falló") : Lang.t(j.message));
@@ -168,7 +169,7 @@ final class JobView {
 
     static Tone tone(Job j) {
         return switch (j.status) {
-            case DONE -> Tone.OK;
+            case DONE -> j.missing ? Tone.BAD : Tone.OK;
             case FAILED -> Tone.BAD;
             case CANCELLED -> Tone.MUTED;
             default -> Tone.NORMAL;

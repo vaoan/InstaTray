@@ -15,6 +15,8 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Downloads one link with yt-dlp or gallery-dl ({@link Site#engine()}) and reports progress while it runs. Blocking;
@@ -197,7 +199,20 @@ public final class Fetch {
             if (exit == 0 && !out.files.isEmpty()) {
                 return new Result(Outcome.DONE, "", out.files.stream().map(Path::of).toList(), out.title);
             }
-            return Failure.classify(r.link().site(), exit, out.tail, String.join("\n", out.all), out.title);
+            Result failed = Failure.classify(r.link().site(), exit, out.tail, String.join("\n", out.all), out.title);
+            // a failure worth retrying, with the disk (nearly) full: retrying would only fill it again
+            List<String> worked;
+            synchronized (out.destinations) {
+                worked = new ArrayList<>(out.destinations);
+            }
+            synchronized (out.mentioned) {
+                worked.addAll(out.mentioned);
+            }
+            if (failed.outcome() == Outcome.FAILED && lowOnSpace(r.outDir(), worked)) {
+                l.log("Little free space in " + r.outDir() + ": the failure counts as a full disk");
+                return new Result(Outcome.FAILED_PERMANENT, DISK_FULL, List.of(), out.title);
+            }
+            return failed;
         } catch (InterruptedException e) {
             stop(p, reader, out, l);
             return new Result(Outcome.CANCELLED, CANCELLED, List.of(), out.title);
@@ -216,7 +231,7 @@ public final class Fetch {
             }
         }
         Thread.interrupted();
-        deletePartials(out.destinations, l);
+        deletePartials(out.destinations, out.fragments, l);
     }
 
     /** The command line of a download: tool, options, cookie copy (nullable), URL. */
@@ -451,6 +466,15 @@ public final class Fetch {
      * the app list the folder, but files can be removed by exact path, so it deletes the paths the tool announced.
      */
     static void deletePartials(List<String> destinations, Listener l) {
+        deletePartials(destinations, 0, l);
+    }
+
+    /**
+     * Also the fragment files of a download with concurrent fragments ("dest.part-Frag7", "dest.part-Frag7.part"),
+     * by exact name (the folder may not be listable): left behind they were reused by the next run, even one at
+     * another quality, which mixed resolutions in one file.
+     */
+    static void deletePartials(List<String> destinations, int fragments, Listener l) {
         List<String> paths;
         synchronized (destinations) {
             paths = new ArrayList<>(destinations);
@@ -463,6 +487,50 @@ public final class Fetch {
                     l.log("ERROR deleting " + candidate + ": " + e);
                 }
             }
+            int deleted = 0;
+            for (int i = 1; i <= fragments; i++) {
+                for (String frag : new String[]{d + ".part-Frag" + i, d + ".part-Frag" + i + ".part"}) {
+                    try {
+                        if (Files.deleteIfExists(Path.of(frag))) deleted++;
+                    } catch (IOException | RuntimeException ignored) {
+                    }
+                }
+            }
+            if (deleted > 0) l.log("Deleted " + deleted + " fragment files of " + d);
+        }
+    }
+
+    /** Free space below this is "the disk is full" for a failure that doesn't say why. */
+    static final long MIN_FREE_BYTES = 512L * 1024 * 1024;
+
+    /**
+     * A failure with this little space left is the disk's: a run needs room for its biggest file again (a fixup or a
+     * merge writes a new copy), and ffmpeg's "Conversion failed!" doesn't always say it ran out.
+     */
+    static boolean lowOnSpace(long usableBytes, long biggestFile) {
+        return usableBytes >= 0 && usableBytes < Math.max(MIN_FREE_BYTES, biggestFile);
+    }
+
+    /** lowOnSpace for the output folder and the files the run announced; false when the space can't be read. */
+    private static boolean lowOnSpace(Path outDir, List<String> destinations) {
+        long biggest = 0;
+        List<String> paths;
+        synchronized (destinations) {
+            paths = new ArrayList<>(destinations);
+        }
+        for (String d : paths) {
+            for (String f : new String[]{d, d + ".part"}) {
+                try {
+                    Path p = Path.of(f);
+                    if (Files.isRegularFile(p)) biggest = Math.max(biggest, Files.size(p));
+                } catch (IOException | RuntimeException ignored) {
+                }
+            }
+        }
+        try {
+            return lowOnSpace(Files.getFileStore(outDir).getUsableSpace(), biggest);
+        } catch (IOException | RuntimeException e) {
+            return false;
         }
     }
 
@@ -478,6 +546,11 @@ public final class Fetch {
     }
 
     /** What one run's output said: files, announced destinations, title, last line, the last lines. */
+    /** "[download] /x.mp4 has already been downloaded" or "[FixupM3u8] Fixing … of \"/x.mp4\"". */
+    private static final Pattern MENTIONED_FILE =
+            Pattern.compile("^\\[download\\] (.+) has already been downloaded$|^\\[Fixup\\w*\\] .* of \"(.+)\"$");
+    private static final Pattern TOTAL_FRAGMENTS = Pattern.compile("^\\[\\w+\\] Total fragments: (\\d{1,6})");
+
     private static final class Output {
         private static final int MAX_LINES = 400;
         private final boolean gallery;
@@ -486,6 +559,10 @@ public final class Fetch {
         final List<String> files = Collections.synchronizedList(new ArrayList<>());
         final List<String> destinations = Collections.synchronizedList(new ArrayList<>());
         final Deque<String> all = new ArrayDeque<>();
+        /** Files the run worked on without announcing them (already there, being fixed): sizes only, never deleted. */
+        final List<String> mentioned = Collections.synchronizedList(new ArrayList<>());
+        /** "[hlsnative] Total fragments: N": with concurrent fragments each one is its own ".part-FragK" file. */
+        volatile int fragments;
         volatile String title = "";
         volatile String tail = "";
         volatile IOException error;
@@ -542,6 +619,10 @@ public final class Fetch {
                 return;
             }
             progress.onLine(line);
+            Matcher fm = TOTAL_FRAGMENTS.matcher(line);
+            if (fm.find()) fragments = Math.max(fragments, Integer.parseInt(fm.group(1)));
+            Matcher mm = MENTIONED_FILE.matcher(line);
+            if (mm.find()) mentioned.add(mm.group(1) != null ? mm.group(1) : mm.group(2));
             if (line.startsWith("[download] Destination: ")) {
                 announce(line.substring("[download] Destination: ".length()).trim());
             }
