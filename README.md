@@ -204,6 +204,9 @@ eso falla abre el instalador clásico en Terminal.
 
 **Qué se reintenta y qué no:**
 - **Sí se reintenta:** errores de red, límite de peticiones y errores del servidor.
+- **X sin cookies:** a un visitante sin sesión, X le esconde el video de los posts marcados como sensibles y yt-dlp
+  dice que el post «no tiene video». Sin cookies de X eso se muestra como «X pide sesión: exporta cookies nuevas…»,
+  no como «Ese post no tiene video».
 - **No se reintenta**, porque no se arreglaría: transmisión en vivo, post sin video, disco lleno (también cuando la herramienta no lo dice: si al fallar queda menos espacio libre que el archivo, o menos de 512 MB, cuenta como disco lleno), falta de sesión (cookies), sitio que bloquea descargas automáticas (desafío anti-bot de Cloudflare), yt-dlp no instalado y yt-dlp sin su componente para YouTube (el aviso dice «pulsa "Instalar o actualizar" en Ajustes»: eso lo instala).
 
 ## La ventana
@@ -248,7 +251,10 @@ tiene botón azul. Las dos primeras columnas son solo un ícono (al pasar el mou
 
 - **Doble clic** o **Enter** = botón azul. **⌫** quita de la lista las seleccionadas (nunca la que está bajando).
   **Clic derecho**: las mismas acciones, *Copiar enlace* (no dispara otra descarga) y *Detalles*.
-- *Ver* abre el video; si lo moviste o borraste, lo avisa y abre la carpeta. *Abrir página* abre el enlace, o la
+- *Ver* abre el video; si lo moviste o borraste, lo avisa y abre la carpeta. En macOS, QuickTime no puede leer
+  videos de Documentos cuando los abre otra app (decía «no es compatible»): *Ver* crea un enlace duro del video en
+  la carpeta oculta `~/Películas/.InstaTray-play` (el mismo archivo con otro nombre, no ocupa espacio) y lo abre
+  desde ahí. Los enlaces se borran al abrir el siguiente; el video original no se toca. *Abrir página* abre el enlace, o la
   página de origen si el video salió de un HTML copiado.
 - ✕ (*Cancelar*) en una descarga en curso borra sus archivos a medio bajar (`.part`). ✕ (*Quitar*) saca de la cola una que
   espera, sin dejarla en Fallidas.

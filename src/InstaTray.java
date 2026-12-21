@@ -2052,8 +2052,46 @@ public final class InstaTray implements WindowHost {
             openWithDesktop(url);
             return;
         }
+        if (Platform.isAbsolutePath(url)) {
+            poller.execute(() -> runOpen(playablePath(Paths.get(url)).toString()));
+            return;
+        }
+        runOpen(url);
+    }
+
+    /** Hidden folder of hard links for "Ver" (see playablePath); emptied on every use. */
+    private static final Path PLAY_DIR = HOME.resolve("Movies").resolve(".InstaTray-play");
+
+    /**
+     * The path to hand the player. QuickTime is sandboxed: it may read ~/Movies on its own, but a file in ~/Documents
+     * only with a permission its opener passes on, and this app can't (TCC), so QuickTime said the video "isn't
+     * compatible" while a double-click in Finder played it (asking Finder via AppleScript was refused too). A hard
+     * link in ~/Movies is the same file under a second name — no copy, no extra space — that QuickTime may read.
+     * Files elsewhere, or when no link can be made (another disk), are opened where they are.
+     */
+    private static Path playablePath(Path file) {
+        Path movies = HOME.resolve("Movies");
+        if (Platform.WINDOWS || !file.startsWith(HOME.resolve("Documents")) && !file.startsWith(HOME.resolve("Desktop"))
+                && !file.startsWith(HOME.resolve("Downloads"))) {
+            return file;
+        }
         try {
-            new ProcessBuilder(Platform.openCommand(url)).start();
+            Files.createDirectories(PLAY_DIR);
+            try (Stream<Path> old = Files.list(PLAY_DIR)) {
+                for (Path p : old.toList()) Files.deleteIfExists(p); // the videos themselves stay: these are links
+            }
+            Path link = PLAY_DIR.resolve(file.getFileName().toString());
+            Files.createLink(link, file);
+            return link;
+        } catch (IOException | UnsupportedOperationException | SecurityException e) {
+            log("No link in " + movies + " for " + file + ": " + e);
+            return file;
+        }
+    }
+
+    private static void runOpen(String target) {
+        try {
+            new ProcessBuilder(Platform.openCommand(target)).start();
         } catch (IOException ignored) {
         }
     }

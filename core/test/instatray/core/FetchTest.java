@@ -60,6 +60,7 @@ public class FetchTest {
         cancel(dir);
         queries(dir);
         lowSpace();
+        xGuest(dir);
         timeout(dir);
         Check.done();
     }
@@ -269,6 +270,18 @@ public class FetchTest {
     static String after(List<String> cmd, String option) {
         int i = cmd.indexOf(option);
         return i < 0 || i + 1 >= cmd.size() ? null : cmd.get(i + 1);
+    }
+
+    /** X hides a sensitive post's video from guests: without cookies "no video" means "log in". */
+    static void xGuest(Path dir) throws Exception {
+        Path tool = script(dir, "yt-dlp-x", "echo \"$FAKE_MSG\"\nexit 1\n");
+        Link x = new Link(Site.X, "x:1", "https://x.com/a/status/1");
+        Tools t = new FakeTools(tool.toString(), null, null,
+                Map.of("FAKE_MSG", "ERROR: [twitter] 1: No video could be found in this tweet"));
+        Check.eq("xGuestNeedsLogin", Fetch.LOGIN_NEEDED, Fetch.run(new Fetch.Request(x, dir, null, null, null), t, new Recorder()).reason());
+        Path cookies = dir.resolve("x.com_cookies.txt");
+        Files.writeString(cookies, "# Netscape HTTP Cookie File\n.x.com\tTRUE\t/\tTRUE\t0\tauth_token\tabc\n");
+        Check.eq("xLoggedInNoVideo", Fetch.NO_VIDEO, Fetch.run(new Fetch.Request(x, dir, null, cookies, null), t, new Recorder()).reason());
     }
 
     /** A failure with the disk (nearly) full is DISK_FULL even when the tool doesn't say so. */

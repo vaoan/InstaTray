@@ -200,6 +200,10 @@ public final class Fetch {
                 return new Result(Outcome.DONE, "", out.files.stream().map(Path::of).toList(), out.title);
             }
             Result failed = Failure.classify(r.link().site(), exit, out.tail, String.join("\n", out.all), out.title);
+            // X shows a sensitive post's video only to a logged-in account: to a guest the post has "no video"
+            if (r.link().site() == Site.X && r.cookies() == null && NO_VIDEO.equals(failed.reason())) {
+                return new Result(Outcome.FAILED_PERMANENT, LOGIN_NEEDED, List.of(), out.title);
+            }
             // a failure worth retrying, with the disk (nearly) full: retrying would only fill it again
             List<String> worked;
             synchronized (out.destinations) {
