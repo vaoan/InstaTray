@@ -14,9 +14,12 @@ arranca sin ventana, no avisa cuando algo sale bien y reintenta sola lo que fall
 2. Copia el enlace de un video y se descarga solo. El ícono muestra el progreso.
 3. Los videos quedan en **`Documentos/Videos`**, o en la carpeta que elijas.
 
-- **Ventana:** una sola, con todas las descargas (ver "La ventana"). Se abre desde el menú de la esfera (*Mostrar ventana* o *Cola e historial…*), o con doble clic en la app cuando ya está abierta (no abre otra copia). Nunca se abre sola.
+- **Ventana:** una sola, con todas las descargas (ver "La ventana"). Se abre desde el menú de la esfera (*Mostrar ventana*), o con doble clic en la app cuando ya está abierta (no abre otra copia). Nunca se abre sola.
 - **Campo "Pega un enlace…":** pega uno o varios enlaces y pulsa Enter o *Descargar*. Es como copiarlos, pero también vuelve a bajar lo ya descargado y prueba el extractor genérico (video embebido) aunque esa opción esté apagada. Si no encuentra un video compatible, lo dice debajo del campo y el texto se queda ahí para corregirlo.
 - **Enlaces que no se bajan solos:** copiar algo que ya bajaste no lo descarga de nuevo, y lo que ya estaba copiado al abrir InstaTray tampoco se baja. Sin notificaciones: al abrir la ventana, una línea arriba de los filtros lo dice y ofrece *Bajar de nuevo* o *Descargar*. Si los archivos siguen en la carpeta no se reemplazan y la fila dice "Ya estaba en la carpeta". Bajar un enlace otra vez reemplaza su fila anterior.
+- **Menú de la esfera:** estado y cookies; *Vigilar portapapeles*, *Avisar si una descarga falla*, *Descargar enlace
+  copiado ahora*, *Mostrar ventana*; *Abrir carpeta de videos*, *Ver registro*; *Salir*. Lo demás (subcarpetas,
+  video embebido, pausa) está en Ajustes o en la ventana.
 - **Cerrar la ventana** no cierra el programa. Para salir del todo usa *Salir* en el menú de la esfera.
 
 ## Windows
@@ -137,7 +140,7 @@ Descargas con un nombre que mencione el sitio (como las exporta la extensión: `
 - Que yt-dlp tenga un extractor no garantiza que funcione: algunos están rotos hasta que yt-dlp los arregla (se actualiza solo cada semana).
 
 **Páginas con video embebido ("Video embebido", opcional, apagado por defecto):**
-- Se activa con **Buscar video embebido en otras páginas** (menú de la esfera o Ajustes). Para una página suelta no hace falta activarlo: basta pegarla en el campo de la ventana o usar *Descargar enlace copiado ahora* del menú de la esfera. Sirve para estudiar cómo se bajan de forma genérica los videos puestos dentro de una página cualquiera (blogs, noticias, documentación).
+- Se activa con **Buscar video embebido en otras páginas** (Ajustes). Para una página suelta no hace falta activarlo: basta pegarla en el campo de la ventana o usar *Descargar enlace copiado ahora* del menú de la esfera. Sirve para estudiar cómo se bajan de forma genérica los videos puestos dentro de una página cualquiera (blogs, noticias, documentación).
 - Si ningún extractor conoce la página, la recibe el **extractor genérico de yt-dlp**, que busca en el HTML: etiquetas `<video>`/`<source>`, manifiestos **HLS** (`.m3u8`) y **DASH** (`.mpd`), metadatos `og:video` y reproductores embebidos conocidos (Vimeo, YouTube, JW Player, Brightcove…). Un enlace directo a `.mp4` o `.m3u8` también sirve.
 - En **Detalles** se ve lo que encontró y cómo lo bajó, por ejemplo: `Encontrado por HTML5MediaEmbed: formato 1, archivo directo por HTTP, …` o `… HLS (fragmentos .ts/.m4s), 1920x1080, 700 MB`, seguido del origen y, en HLS, del número de fragmentos (`Total fragments`). Con videos grandes así se ve si vienen como un solo archivo o en cientos de partes.
 - Como con este modo cualquier página copiada se revisa, **si no tiene video no avisa**: queda en el historial como "No se encontró ningún video en la página".
@@ -196,6 +199,12 @@ Todas se guardan en `~/Library/Application Support/InstaTray/settings.properties
 QuickTime); si el video no tiene ninguna tan baja, se baja igual con la que haya. Solo aplica a los sitios que bajan
 con yt-dlp: los de gallery-dl (Pixiv, FANBOX, Fantia…) siempre bajan el archivo original.
 
+**Limpiar residuos** (*Mantenimiento*): busca lo que las descargas dejan solo mientras trabajan y que quedó suelto
+(una descarga cortada, la app cerrada a la fuerza): archivos `.part`, `.ytdl`, `.temp.mp4`, pedazos `.part-Frag…` en la
+carpeta de videos (y sus subcarpetas por red), copias temporales de cookies y los enlaces de *Ver* en
+`~/Películas/.InstaTray-play`. Primero dice cuántos archivos y cuánto espacio son; al confirmar (Enter = No) los borra
+para siempre. Nunca toca videos terminados ni lo que está bajando en ese momento.
+
 **Requisitos:** muestra «Todo instalado ✓» o qué falta (yt-dlp, gallery-dl, ffmpeg, deno). El botón **Instalar o
 actualizar** instala lo que falte con Homebrew y actualiza los cuatro. La cola sigue mientras se baja la actualización y
 solo espera el momento de reemplazar los archivos (y a que termine la descarga en curso). **Si no hay Homebrew, también lo instala**: baja el instalador oficial (`Homebrew.pkg`
@@ -242,7 +251,10 @@ tiene botón azul. Las dos primeras columnas son solo un ícono (al pasar el mou
 
 **Acciones** (⋯ en cada fila, o clic derecho → *Acciones…*): una ventana con el estilo de Ajustes que muestra
 - **Video:** *Ver* lo abre y *Mostrar en Finder* lo señala.
-- **Archivo:** si sigue en la ruta donde se bajó (o si ya no está) y la ruta.
+- **Archivo:** si sigue en la ruta donde se bajó (o si ya no está) y la ruta. **Borrar archivo** lo borra para
+  siempre (no va a la Papelera) pero deja la descarga en la lista, que pasa a mostrarse como «El video ya no está
+  en la carpeta» con *Reintentar*. También está en el clic derecho de la fila (*Borrar archivo…*). Pide
+  confirmación (Enter = No) y borra también el enlace de *Ver*, para que el espacio se libere de verdad.
 - **Calidad:** la del archivo (leída del video con ffprobe), la que da Ajustes a esa red (la propia o la general) y
   la que se bajaría hoy (yt-dlp le pregunta al sitio sin bajar nada; tarda unos segundos).
 - **Borrar y volver a bajar:** solo se activa si el archivo **está** y su calidad **es distinta** de la que se
@@ -262,7 +274,7 @@ tiene botón azul. Las dos primeras columnas son solo un ícono (al pasar el mou
 
 **Línea de abajo:** a la izquierda, un interruptor **Vigilar portapapeles** (azul = vigilando; apagado = «Portapapeles
 en pausa», igual que en el menú de la esfera y en Ajustes) y la carpeta de videos (clic para abrirla). A la derecha, según el filtro:
-- *Todas*: *Pausar* (lo que se está bajando termina, pero no empieza nada nuevo; también en el menú de la esfera).
+- *Todas*: *Pausar* (lo que se está bajando termina, pero no empieza nada nuevo).
 - *Descargando* / *En cola*: *Pausar* y *Cancelar todas* (cancela la actual y quita las que esperan; pregunta antes).
 - *Fallidas*: *Reintentar todas* y *Borrar todas* (pregunta antes).
 - *Listas*: *Quitar todas de la lista* (pregunta antes; los videos se quedan en la carpeta).

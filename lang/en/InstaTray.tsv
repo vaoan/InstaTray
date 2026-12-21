@@ -4,8 +4,6 @@ Video embebido	Embedded video
 Listo — copia un enlace de video	Ready — copy a video link
 Cookies: buscando en Descargas…	Cookies: looking in Downloads…
 Descargar enlace copiado ahora	Download copied link now
-Cola e historial…	Queue and history…
-Pausar cola	Pause queue
 Mostrar ventana	Show window
 Abrir carpeta de videos	Open videos folder
 Ver registro	Show log
@@ -82,3 +80,5 @@ Buscando actualizaciones… (la cola sigue)	Checking for updates… (the queue k
 Bajando actualizaciones de %s… (la cola sigue)	Downloading updates for %s… (the queue keeps going)
 Elige el archivo de cookies de %s	Choose the cookie file of %s
 El disco está lleno: libera espacio y reintenta	The disk is full: free up space and retry
+Se borró 1 archivo (%s).	1 file deleted (%s).
+Se borraron %d archivos (%s).	%d files deleted (%s).

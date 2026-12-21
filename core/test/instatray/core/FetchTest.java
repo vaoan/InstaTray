@@ -51,7 +51,7 @@ public class FetchTest {
     static final Link PIXIV = new Link(Site.PIXIV, "px:1", "https://www.pixiv.net/artworks/1");
 
     public static void main(String[] args) throws Exception {
-        Path dir = Files.createTempDirectory("instatray-fetch-test");
+        Path dir = Check.tempDir("instatray-fetch-test");
         commands(dir);
         segments();
         done(dir);
@@ -60,6 +60,7 @@ public class FetchTest {
         cancel(dir);
         queries(dir);
         lowSpace();
+        leftovers();
         xGuest(dir);
         timeout(dir);
         Check.done();
@@ -282,6 +283,19 @@ public class FetchTest {
         Path cookies = dir.resolve("x.com_cookies.txt");
         Files.writeString(cookies, "# Netscape HTTP Cookie File\n.x.com\tTRUE\t/\tTRUE\t0\tauth_token\tabc\n");
         Check.eq("xLoggedInNoVideo", Fetch.NO_VIDEO, Fetch.run(new Fetch.Request(x, dir, null, cookies, null), t, new Recorder()).reason());
+    }
+
+    /** What "Limpiar residuos" may delete: only what the tools leave while working. */
+    static void leftovers() {
+        for (String yes : new String[]{"a [x].mp4.part", "a.mp4.ytdl", "a.mp4.part-Frag12", "a.mp4.part-Frag3.part",
+                "a.temp.mp4", "a.mp4.part.ytdl"}) {
+            Check.that("leftover " + yes, Fetch.isLeftover(yes), "");
+        }
+        for (String no : new String[]{"a.mp4", "a.f137.mp4", "party.mp4", "a.part.mp4", "temp.mp4", "a.ytdl.mp4"}) {
+            Check.that("notLeftover " + no, !Fetch.isLeftover(no), "");
+        }
+        Check.that("cookieCopy", Fetch.isCookieCopy("instatray-cookies-9575153311296723921.txt"), "");
+        Check.that("notCookieCopy", !Fetch.isCookieCopy("instatray-cookies-test123") && !Fetch.isCookieCopy("x.com_cookies.txt"), "");
     }
 
     /** A failure with the disk (nearly) full is DISK_FULL even when the tool doesn't say so. */

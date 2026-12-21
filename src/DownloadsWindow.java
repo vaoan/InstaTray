@@ -444,6 +444,13 @@ final class DownloadsWindow {
                 JOptionPane.QUESTION_MESSAGE, appIcon(), options, yesByDefault ? options[0] : options[1]) == 0;
     }
 
+    /** "Delete the file for good?" naming it; No by default. */
+    static boolean confirmDeleteFile(Component parent, Job j) {
+        String name = Paths.get(j.files.get(0)).getFileName().toString();
+        return confirm(parent, Lang.f("Se borrará %s para siempre (no va a la Papelera). La descarga queda en la lista. ¿Seguir?",
+                name), false);
+    }
+
     private static Icon appIcon;
 
     /** The app's icon at the size of a macOS alert's (64 pt), sharp on Retina screens. */
@@ -492,6 +499,14 @@ final class DownloadsWindow {
             if (a != null) menu.add(item(a.text(), () -> run(a, j)));
         }
         menu.add(item(Lang.t("Acciones…"), () -> run(JobView.Action.ACTIONS, j)));
+        if (JobView.canDeleteFile(j)) {
+            menu.add(item(Lang.t("Borrar archivo…"), () -> {
+                if (confirmDeleteFile(frame, j)) {
+                    host.deleteFiles(j);
+                    reload();
+                }
+            }));
+        }
         menu.addSeparator();
         menu.add(item(Lang.t("Copiar enlace"), () -> host.copyToClipboardSilently(j.link.url())));
         menu.add(item(Lang.t("Detalles"), () -> {
@@ -1432,6 +1447,9 @@ final class DownloadsWindow {
         }
         @Override public void redownload(Job job) {}
         @Override public void checkFiles() {}
+        @Override public void deleteFiles(Job job) {}
+        @Override public void findResidue(Consumer<Residue> onEdt) { onEdt.accept(new Residue(List.of(), 0, false)); }
+        @Override public void deleteResidue(Residue residue, Consumer<String> onEdt) {}
         @Override public void setRetryDelaySec(int sec) {}
         @Override public void chooseVideosDir(Window owner) {}
         @Override public void cookiesSummary(Consumer<String> onEdt) { onEdt.accept("Cookies: Instagram, YouTube (2 de 26 sitios)"); }

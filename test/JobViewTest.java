@@ -110,7 +110,11 @@ public class JobViewTest {
         T.check("missingSecondaryRetries", JobView.secondary(gone) == JobView.Action.RETRY, "");
         T.check("missingIsRed", JobView.tone(gone) == JobView.Tone.BAD, "");
         T.check("missingSays", JobView.subtitle(gone, 0, NOW).startsWith("✕ "), JobView.subtitle(gone, 0, NOW));
+        T.check("cannotDeleteGoneFile", !JobView.canDeleteFile(gone), "");
         gone.missing = false;
+        T.check("canDeleteFile", JobView.canDeleteFile(gone), "");
+        T.check("cannotDeleteWithoutFiles", !JobView.canDeleteFile(job(Job.Status.DONE)), "");
+        T.check("cannotDeleteFailed", !JobView.canDeleteFile(job(Job.Status.FAILED)), "");
         T.check("presentStillPlays", JobView.primary(gone) == JobView.Action.PLAY
                 && JobView.secondary(gone) == JobView.Action.REVEAL && JobView.tone(gone) == JobView.Tone.OK, "");
 

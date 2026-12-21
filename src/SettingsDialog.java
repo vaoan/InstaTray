@@ -31,6 +31,10 @@ final class SettingsDialog {
     private final DownloadsWindow.Switch watch = new DownloadsWindow.Switch();
     private final DownloadsWindow.Switch embeds = new DownloadsWindow.Switch();
     private final DownloadsWindow.Switch fast = new DownloadsWindow.Switch();
+    private static final String CLEAN_HELP = Lang.key("Descargas a medias, pedazos sueltos y copias temporales de cookies.");
+    private final JLabel cleanHelp = new JLabel();
+    private final DownloadsWindow.PillButton clean =
+            new DownloadsWindow.PillButton(Lang.key("Limpiar…"), null, false, this::cleanResidue);
     private final Choice<Integer> retries = new Choice<>(RETRIES, n -> n == 1 ? Lang.t("1 vez") : Lang.f("%d veces", n));
     private final Choice<Integer> delay = new Choice<>(DELAYS, sec -> sec < 60 ? sec + " s" : sec / 60 + " min");
     private final Choice<Theme.Mode> appearance = new Choice<>(Theme.Mode.values(), m -> Lang.t(m.label));
@@ -108,6 +112,12 @@ final class SettingsDialog {
                 option(cookies, help(Lang.key("Exporta las cookies de cada sitio a Descargas para videos privados.")), null));
         tools.setFont(BASE);
         tools.setText(Lang.t("Revisando…"));
+        clean.setPreferredSize(new Dimension(CONTROL_W, 28)); // the same column as "Cambiar…" and the menus
+        cleanHelp.setFont(HELP);
+        cleanHelp.putClientProperty("role", "help");
+        cleanHelp.setText(Lang.t(CLEAN_HELP));
+        card(general, Lang.key("Mantenimiento"),
+                option(title(Lang.key("Limpiar residuos")), cleanHelp, clean));
         card(general, Lang.key("Requisitos"),
                 option(tools, help(Platform.WINDOWS ? Lang.key("Instala lo que falte con winget y actualiza yt-dlp, gallery-dl, ffmpeg y deno.")
                         : Lang.key("Instala lo que falte con Homebrew y actualiza yt-dlp, gallery-dl, ffmpeg y deno.")),
@@ -410,6 +420,35 @@ final class SettingsDialog {
         fit();
         dialog.setLocationRelativeTo(dialog.getOwner());
         dialog.setVisible(true);
+    }
+
+    /** Looks for leftovers, says how much they are, deletes them for good after a Yes (No by default). */
+    private void cleanResidue() {
+        clean.setEnabled(false);
+        cleanHelp.setText(Lang.t("Buscando…"));
+        host.findResidue(r -> {
+            String unreadable = r.folderUnreadable() ? " " + Lang.t("(La carpeta de videos no se revisó: es una carpeta general o macOS no dejó.)") : "";
+            if (r.files().isEmpty()) {
+                cleanHelp.setText(Lang.t("No hay residuos.") + unreadable);
+                clean.setEnabled(true);
+                fit();
+                return;
+            }
+            String size = InstaTray.formatBytes(r.bytes());
+            String question = r.files().size() == 1
+                    ? Lang.f("Se borrará 1 archivo de residuos (%s) para siempre. ¿Seguir?", size)
+                    : Lang.f("Se borrarán %d archivos de residuos (%s) para siempre. ¿Seguir?", r.files().size(), size);
+            if (!DownloadsWindow.confirm(dialog, question, false)) {
+                cleanHelp.setText(Lang.t(CLEAN_HELP));
+                clean.setEnabled(true);
+                return;
+            }
+            host.deleteResidue(r, text -> {
+                cleanHelp.setText(text + unreadable);
+                clean.setEnabled(true);
+                fit();
+            });
+        });
     }
 
     private void installTools() {

@@ -75,9 +75,18 @@ reason constants mapped in `download()`).
   %(height)s`, no download) → "Borrar y volver a bajar" only when `Inspection.canRedownload()` (file exists AND
   differs; rule tested in JobViewTest), confirm, `WindowHost.redownload` deletes `job.files` and enqueues. Reuses
   SettingsDialog's package-private card/option/help helpers. `ActionsDialog --preview DIR`.
+  "Borrar archivo" (also context menu, `JobView.canDeleteFile`; user asked): `WindowHost.deleteFiles` deletes for
+  good (no Trash), keeps the row (→ `missing`), and removes the `.InstaTray-play` hard link (else no space is freed);
+  redownload does the same. Confirm with No by default (`DownloadsWindow.confirmDeleteFile`).
 - A DONE row whose file is gone (`Job.missing`, not persisted; `WindowHost.checkFiles()` every 3 s while the window
   shows, and at load) looks like a failure: red "El video ya no está en la carpeta", Abrir página + Reintentar
   (user asked).
+- Ajustes → Mantenimiento → "Limpiar residuos" (user asked): `findResidue` → confirm (No default) →
+  `deleteResidue`. Residue = `Fetch.isLeftover` names (.part/.ytdl/.part-FragN(.part)/.temp.ext; never .fNNN
+  intermediates) in videosDir (depth 2), `Fetch.isCookieCopy` in java.io.tmpdir (older than the running fetch,
+  `fetchStartedAt`), everything in `.InstaTray-play`. While downloading: skips the running job's destinations and
+  files modified < 10 min ago. Space counts 0 for hard links whose video remains. If TCC refuses listing the videos
+  folder, `folderUnreadable` says so. Tests clean their temp dirs (`Check.tempDir`).
 - `src/JobView.java` — pure presentation rules (filters, row actions, grey status line, footer, empty texts); tested.
 - `src/WindowHost.java` — what the windows need from the app; `DownloadsWindow.PreviewHost` is the stub for previews.
 - `src/Theme.java` — light/dark palettes; `Mode` = Ajustes "Tema" (Sistema/Claro/Oscuro, setting `appearance`, user

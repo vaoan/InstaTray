@@ -118,13 +118,10 @@ public final class InstaTray implements WindowHost {
     private volatile Path videosDir = DEFAULT_VIDEOS_DIR;
     /** One subfolder per site (Videos/Instagram, Videos/YouTube…) instead of everything together. */
     private volatile boolean subfolders = false;
-    private CheckboxMenuItem subfoldersItem;
-    private CheckboxMenuItem pauseItem;
     /** Opt-in: pages no extractor knows go to yt-dlp's Generic extractor (embedded players, HLS, <video>). */
     private volatile boolean embeds = false;
     /** Ajustes → Descarga rápida: fragments in parallel (Fetch.FAST_FRAGMENTS). */
     private volatile boolean fast = true;
-    private CheckboxMenuItem embedsItem;
     private volatile int maxRetries = 2;
     private volatile int retryDelaySec = 30;
     /** Downloads window: the "Detalles" panel is open. */
@@ -254,26 +251,6 @@ public final class InstaTray implements WindowHost {
         Lang.item(now, "Descargar enlace copiado ahora");
         now.addActionListener(e -> downloadClipboardNow());
         menu.add(now);
-
-        subfoldersItem = new CheckboxMenuItem("", subfolders);
-        Lang.item(subfoldersItem, "Una subcarpeta por red social");
-        subfoldersItem.addItemListener(e -> setSubfolders(subfoldersItem.getState()));
-        menu.add(subfoldersItem);
-
-        embedsItem = new CheckboxMenuItem("", embeds);
-        Lang.item(embedsItem, "Buscar video embebido en otras páginas");
-        embedsItem.addItemListener(e -> setEmbeds(embedsItem.getState()));
-        menu.add(embedsItem);
-
-        MenuItem hist = new MenuItem();
-        Lang.item(hist, "Cola e historial…");
-        hist.addActionListener(e -> showWindow());
-        menu.add(hist);
-
-        pauseItem = new CheckboxMenuItem("", false);
-        Lang.item(pauseItem, "Pausar cola");
-        pauseItem.addItemListener(e -> setPaused(pauseItem.getState()));
-        menu.add(pauseItem);
 
         MenuItem show = new MenuItem();
         Lang.item(show, "Mostrar ventana");
@@ -447,9 +424,6 @@ public final class InstaTray implements WindowHost {
     @Override
     public void setSubfolders(boolean on) {
         subfolders = on;
-        EventQueue.invokeLater(() -> {
-            subfoldersItem.setState(on);
-        });
         saveSetting("subfolders", String.valueOf(on));
         log("Subfolders " + (on ? "on" : "off"));
     }
@@ -457,9 +431,6 @@ public final class InstaTray implements WindowHost {
     @Override
     public void setEmbeds(boolean on) {
         embeds = on;
-        EventQueue.invokeLater(() -> {
-            embedsItem.setState(on);
-        });
         saveSetting("embeds", String.valueOf(on));
         log("Embedded-video pages " + (on ? "on" : "off"));
     }
@@ -619,15 +590,69 @@ public final class InstaTray implements WindowHost {
     }
 
     @Override
-    public void redownload(Job job) {
-        if (!job.isFinished() || queued.contains(job.link.key())) return;
+    public void deleteFiles(Job job) {
+        if (!job.isFinished()) return;
+        deleteDownloadFiles(job, "Deleted at the user's request ");
+        job.missing = !job.files.isEmpty();
+        job.bytes = -1;
+    }
+
+    /** The job's files, permanently, and their "Ver" hard links (a link alone keeps the data on disk). */
+    private static void deleteDownloadFiles(Job job, String logPrefix) {
         for (String f : job.files) {
+            Path file = Paths.get(f);
             try {
-                if (Files.deleteIfExists(Paths.get(f))) log("Deleted for a new download " + f);
-            } catch (IOException e) {
+                if (Files.deleteIfExists(file)) log(logPrefix + f);
+                Path link = PLAY_DIR.resolve(file.getFileName().toString());
+                Files.deleteIfExists(link);
+            } catch (IOException | RuntimeException e) {
                 log("ERROR deleting " + f + ": " + e);
             }
         }
+    }
+
+    @Override
+    public void findResidue(Consumer<Residue> onEdt) {
+        poller.execute(() -> {
+            Residues.Found f = Residues.find(residueContext());
+            log("Residue: " + f.files().size() + " files, " + formatBytes(f.bytes())
+                    + (f.videosSkipped() ? ", videos folder not searched" : ""));
+            Residue r = new Residue(f.files(), f.bytes(), f.videosSkipped());
+            EventQueue.invokeLater(() -> onEdt.accept(r));
+        });
+    }
+
+    @Override
+    public void deleteResidue(Residue residue, Consumer<String> onEdt) {
+        poller.execute(() -> {
+            // checked again file by file: one may have become the running download's since the search
+            long[] done = Residues.delete(residue.files(), residueContext(), InstaTray::log);
+            String text = done[0] == 1 ? Lang.f("Se borró 1 archivo (%s).", formatBytes(done[1]))
+                    : Lang.f("Se borraron %d archivos (%s).", done[0], formatBytes(done[1]));
+            EventQueue.invokeLater(() -> onEdt.accept(text));
+        });
+    }
+
+    /** What Residues needs to know now: folders, the per-site subfolders, the running download and its files. */
+    private Residues.Context residueContext() {
+        Set<String> siteFolders = new HashSet<>();
+        for (Site site : Site.values()) siteFolders.add(folderName(site));
+        List<String> busy = new ArrayList<>();
+        for (Job j : jobsSnapshot()) {
+            if (j.status != Job.Status.DOWNLOADING) continue;
+            synchronized (j.destinations) {
+                busy.addAll(j.destinations);
+            }
+        }
+        boolean running = fetching != null || !busy.isEmpty();
+        return new Residues.Context(videosDir, HOME, siteFolders, Paths.get(System.getProperty("java.io.tmpdir")),
+                PLAY_DIR, running, fetchStartedAt, busy, System.currentTimeMillis());
+    }
+
+    @Override
+    public void redownload(Job job) {
+        if (!job.isFinished() || queued.contains(job.link.key())) return;
+        deleteDownloadFiles(job, "Deleted for a new download ");
         job.files = List.of();
         log("Download again " + job.link.url() + " (quality " + qualityFor(job.link.site()).label() + ")");
         enqueue(job);
@@ -1256,7 +1281,6 @@ public final class InstaTray implements WindowHost {
         synchronized (pending) {
             pending.notifyAll();
         }
-        EventQueue.invokeLater(() -> pauseItem.setState(on));
         log("Queue " + (on ? "paused" : "resumed"));
         poller.execute(() -> setStatus(on ? Lang.key("Cola en pausa (lo que se está bajando termina)") : Lang.key("Vigilando portapapeles")));
         updateTrayIcon();
@@ -1407,7 +1431,10 @@ public final class InstaTray implements WindowHost {
             boolean cancelledBefore;
             synchronized (fetchLock) {
                 cancelledBefore = job.cancelRequested; // e.g. while the tools were being installed
-                if (!cancelledBefore) fetching = Thread.currentThread();
+                if (!cancelledBefore) {
+                    fetching = Thread.currentThread();
+                    fetchStartedAt = System.currentTimeMillis() - 1000;
+                }
             }
             if (cancelledBefore) {
                 result = new Fetch.Result(Fetch.Outcome.CANCELLED, Fetch.CANCELLED, List.of(), "");
@@ -1489,6 +1516,8 @@ public final class InstaTray implements WindowHost {
     private final Object fetchLock = new Object();
     /** The worker thread while it runs Fetch.run; null otherwise. */
     private Thread fetching;
+    /** When the running download started (its temporary cookie copy is newer): Limpiar residuos leaves it. */
+    private volatile long fetchStartedAt;
 
     /** Where the tools are (for Fetch), with the app's tool environment. */
     record ToolPaths(String ytDlp, String galleryDl, String ffmpeg) implements Tools {

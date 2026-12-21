@@ -27,7 +27,7 @@ final class ActionsDialog {
     private final JLabel settingQuality = value(SettingsDialog.BASE.deriveFont(Font.BOLD)), settingHelp = help();
     private final JLabel plannedQuality = value(SettingsDialog.BASE.deriveFont(Font.BOLD));
     private final JLabel redownloadHelp = help();
-    private final DownloadsWindow.PillButton watch, reveal, redownload;
+    private final DownloadsWindow.PillButton watch, reveal, redownload, deleteFile;
     private WindowHost.Inspection shown;
 
     ActionsDialog(Window owner, WindowHost host, Job job) {
@@ -40,6 +40,9 @@ final class ActionsDialog {
                 false, this::reveal);
         redownload = new DownloadsWindow.PillButton(Lang.key("Volver a bajar"), DownloadsWindow.Glyph.RETRY, true,
                 this::redownload);
+        deleteFile = new DownloadsWindow.PillButton(Lang.key("Borrar archivo"), DownloadsWindow.Glyph.TRASH, false,
+                this::deleteFile);
+        deleteFile.setEnabled(false);
         watch.setEnabled(false);
         reveal.setEnabled(false);
         redownload.setEnabled(false);
@@ -56,7 +59,7 @@ final class ActionsDialog {
         buttons.add(reveal);
         buttons.add(watch);
         SettingsDialog.card(content, Lang.key("Video"), SettingsDialog.option(name, site, buttons));
-        SettingsDialog.card(content, Lang.key("Archivo"), SettingsDialog.option(fileState, filePath, null));
+        SettingsDialog.card(content, Lang.key("Archivo"), SettingsDialog.option(fileState, filePath, deleteFile));
         SettingsDialog.card(content, Lang.key("Calidad"),
                 SettingsDialog.option(SettingsDialog.title(Lang.key("Del archivo")),
                         SettingsDialog.help(Lang.key("La resolución del video que está en la carpeta.")), fileQuality),
@@ -113,6 +116,7 @@ final class ActionsDialog {
         fileState.setForeground(i != null && i.file() != null && !exists ? Theme.current().bad() : Theme.current().text());
         watch.setEnabled(exists);
         reveal.setEnabled(exists);
+        deleteFile.setEnabled(exists && job.isFinished());
 
         if (i == null) {
             fileQuality.setText("…");
@@ -172,6 +176,13 @@ final class ActionsDialog {
         if (!DownloadsWindow.confirm(dialog, question, false)) return;
         host.redownload(job);
         dialog.dispose();
+    }
+
+    /** For good, not to the Trash; the row stays in the list (shown as gone). The window then shows the file gone. */
+    private void deleteFile() {
+        if (shown == null || !shown.exists() || !DownloadsWindow.confirmDeleteFile(dialog, job)) return;
+        host.deleteFiles(job);
+        host.inspect(job, this::show);
     }
 
     /** pack(), never taller than the screen. */

@@ -53,3 +53,12 @@ Por red social	Per site
 Predeterminada (%s)	Default (%s)
 Descarga rápida	Fast download
 Baja en paralelo los pedazos de los videos largos (Twitch, Kick…).	Downloads the pieces of long videos in parallel (Twitch, Kick…).
+Mantenimiento	Maintenance
+Limpiar residuos	Clean up leftovers
+Descargas a medias, pedazos sueltos y copias temporales de cookies.	Half-done downloads, loose pieces and temporary cookie copies.
+Limpiar…	Clean up…
+Buscando…	Looking…
+(La carpeta de videos no se revisó: es una carpeta general o macOS no dejó.)	(The videos folder was not checked: it is a general folder or macOS did not allow it.)
+No hay residuos.	No leftovers.
+Se borrará 1 archivo de residuos (%s) para siempre. ¿Seguir?	1 leftover file (%s) will be deleted for good. Continue?
+Se borrarán %d archivos de residuos (%s) para siempre. ¿Seguir?	%d leftover files (%s) will be deleted for good. Continue?

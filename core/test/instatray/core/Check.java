@@ -9,6 +9,25 @@ final class Check {
     private Check() {
     }
 
+    /** A temporary folder deleted with everything in it when the test ends (tests used to leave them behind). */
+    static java.nio.file.Path tempDir(String prefix) throws java.io.IOException {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory(prefix);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> deleteTree(dir)));
+        return dir;
+    }
+
+    static void deleteTree(java.nio.file.Path dir) {
+        try (java.util.stream.Stream<java.nio.file.Path> s = java.nio.file.Files.walk(dir)) {
+            s.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    java.nio.file.Files.deleteIfExists(p);
+                } catch (java.io.IOException ignored) {
+                }
+            });
+        } catch (java.io.IOException ignored) {
+        }
+    }
+
     static void that(String name, boolean ok, String detail) {
         if (ok) {
             System.out.println("PASS " + name);

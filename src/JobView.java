@@ -113,6 +113,11 @@ final class JobView {
         };
     }
 
+    /** "Borrar archivo" (Acciones, context menu): a finished download whose file is still there. */
+    static boolean canDeleteFile(Job j) {
+        return j.status == Job.Status.DONE && !j.files.isEmpty() && !j.missing;
+    }
+
     /** Rows the Delete key may take out of the list: everything but the download in progress. */
     static boolean removableByKey(Job j) {
         return j.status != Job.Status.DOWNLOADING;

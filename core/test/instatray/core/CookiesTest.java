@@ -11,7 +11,7 @@ public class CookiesTest {
     static final String NICO = ".nicovideo.jp\tTRUE\t/\tTRUE\t0\tuser_session\tnico-secret";
 
     public static void main(String[] args) throws Exception {
-        Path dir = Files.createTempDirectory("instatray-cookies-test");
+        Path dir = Check.tempDir("instatray-cookies-test");
         Path yt = write(dir.resolve("www.youtube.com_cookies.txt"), 1, YT);
         Path general = write(dir.resolve("cookies.txt"), 2, "# Netscape HTTP Cookie File", YT, VIMEO, NICO);
         write(dir.resolve("netflix.com_cookies.txt"), 3, ".netflix.com\tTRUE\t/\tTRUE\t0\tNID\tn");

@@ -504,6 +504,23 @@ public final class Fetch {
         }
     }
 
+    /**
+     * A file the tools leave only while working, so one found when nothing runs is a leftover: "x.mp4.part",
+     * "x.mp4.ytdl", "x.mp4.part-Frag12", "x.mp4.part-Frag12.part", "x.temp.mp4" (yt-dlp's fixup), "x.mp4.part.ytdl".
+     * Finished videos and yt-dlp's per-format intermediates ("x.f137.mp4") are never counted: those may be wanted.
+     */
+    public static boolean isLeftover(String fileName) {
+        return LEFTOVER.matcher(fileName).find();
+    }
+
+    private static final Pattern LEFTOVER =
+            Pattern.compile("(\\.part|\\.ytdl|\\.part-Frag\\d+(\\.part)?|\\.temp\\.[A-Za-z0-9]{2,4})$");
+
+    /** The temporary cookie copies {@link #run} writes ("instatray-cookies-123.txt"), deleted when a run ends. */
+    public static boolean isCookieCopy(String fileName) {
+        return fileName.matches("instatray-cookies-\\d+\\.txt");
+    }
+
     /** Free space below this is "the disk is full" for a failure that doesn't say why. */
     static final long MIN_FREE_BYTES = 512L * 1024 * 1024;
 

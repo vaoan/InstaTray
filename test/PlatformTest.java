@@ -39,6 +39,12 @@ public class PlatformTest {
 
         // winget without symbolic links: the tools are only in their package folders
         Path packages = Files.createTempDirectory("instatray-winget");
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try (java.util.stream.Stream<Path> s = Files.walk(packages)) {
+                s.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+            } catch (java.io.IOException ignored) {
+            }
+        }));
         Path ffmpegBin = Files.createDirectories(packages.resolve("Gyan.FFmpeg_x/ffmpeg-9-full_build/bin"));
         Path denoDir = Files.createDirectories(packages.resolve("DenoLand.Deno_x"));
         Files.createFile(ffmpegBin.resolve("ffmpeg.exe"));
@@ -87,6 +93,7 @@ public class PlatformTest {
 
         // the Windows .ico: header + one PNG per size
         Path ico = Files.createTempFile("instatray", ".ico");
+        ico.toFile().deleteOnExit();
         AeroIcon.writeIco(ico.toFile(), 16, 32, 256);
         byte[] b = Files.readAllBytes(ico);
         int count = (b[4] & 255) | (b[5] & 255) << 8;

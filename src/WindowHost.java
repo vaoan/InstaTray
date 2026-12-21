@@ -134,6 +134,26 @@ interface WindowHost {
     /** Re-checks off the EDT whether finished downloads' files are still there (Job.missing, Job.bytes). */
     void checkFiles();
 
+    /**
+     * Deletes the download's files for good (not to the Trash), and the "Ver" link to them, so the space is freed.
+     * The row stays in the list, shown as gone (Reintentar downloads it again).
+     */
+    void deleteFiles(Job job);
+
+    /**
+     * Ajustes → Limpiar residuos. files: leftovers of downloads that are not running (partial files, fragments,
+     * temporary cookie copies, "Ver" links); bytes: the space deleting them frees; folderUnreadable: the videos folder was not searched (a general folder, or macOS did not let
+     * the app list the videos folder, so its partial files were not looked for.
+     */
+    record Residue(List<Path> files, long bytes, boolean folderUnreadable) {
+    }
+
+    /** Looks for leftovers off the EDT. */
+    void findResidue(Consumer<Residue> onEdt);
+
+    /** Deletes them for good (still leftovers by then; never the running download's) and says what was freed. */
+    void deleteResidue(Residue residue, Consumer<String> onEdt);
+
     /** Deletes the download's files and downloads the link again with the current settings (quality included). */
     void redownload(Job job);
 

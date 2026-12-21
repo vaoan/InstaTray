@@ -8,7 +8,7 @@ import java.util.Map;
 /** Probe without real libraries: no Python means no answers, and the shebang reader. */
 public class ProbeTest {
     public static void main(String[] args) throws Exception {
-        Path dir = Files.createTempDirectory("instatray-probe-test");
+        Path dir = Check.tempDir("instatray-probe-test");
         Path tool = Files.writeString(dir.resolve("yt-dlp"), "#!/bin/sh\necho hi\n");
         Path plain = Files.writeString(dir.resolve("plain"), "no shebang\n");
         Check.eq("shebang", "/bin/sh", Probe.shebangPython(tool.toString()));
