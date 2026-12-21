@@ -87,6 +87,14 @@ reason constants mapped in `download()`).
   `fetchStartedAt`), everything in `.InstaTray-play`. While downloading: skips the running job's destinations and
   files modified < 10 min ago. Space counts 0 for hard links whose video remains. If TCC refuses listing the videos
   folder, `folderUnreadable` says so. Tests clean their temp dirs (`Check.tempDir`).
+- Ajustes → Cookies: each row also has a switch to turn the site off (user asked; with or without cookies): setting
+  `site.<SITE>=off`, `sitesOff`; `handleText` skips their links unless `force` (window field, "Descargar enlace
+  copiado ahora", control `get`), and the startup notice leaves them out. Named sites only (catch-alls keep their
+  own switches).
+- Tray menu (user trimmed it): status line, Vigilar portapapeles, Avisar si falla, Descargar enlace copiado ahora,
+  Mostrar ventana / Abrir carpeta, Ver registro / Salir. No cookies line, no duplicates of Ajustes or window
+  controls; the idle status is "Listo — copia un enlace de video" (not "Vigilando portapapeles", which repeated
+  the switch under it).
 - `src/JobView.java` — pure presentation rules (filters, row actions, grey status line, footer, empty texts); tested.
 - `src/WindowHost.java` — what the windows need from the app; `DownloadsWindow.PreviewHost` is the stub for previews.
 - `src/Theme.java` — light/dark palettes; `Mode` = Ajustes "Tema" (Sistema/Claro/Oscuro, setting `appearance`, user
@@ -202,7 +210,9 @@ reason constants mapped in `download()`).
   (toggle "Avisar si una descarga falla"); transient failures are retried silently (configurable 0–5 times, delay
   10s/30s/1m/5m growing linearly). Permanent failures (live, no video, login/cookies, no yt-dlp) are not retried.
 - The window opens only on explicit request: tray menu, or a second launch of the app.
-- Links the watcher skips stay silent but not invisible: `JobView.Notice` is one line above the filter chips (in history → "Bajar de nuevo"; on the clipboard at startup → "Descargar"), until answered or another link arrives. Nothing is ever overwritten: a re-download with the files present ends as "Ya estaba en la carpeta" (`JobView.ALREADY_THERE`, no announced destination). A new download of a link replaces its finished rows.
+- Links the watcher skips stay silent but not invisible: `JobView.Notice` is a card above the filter chips
+  (`NoticeBanner`: site tile, bold `headline()`, grey `detail()` = site · earlier download's title, else id; plain
+  pill action + quiet ✕; the old bare text line with a blue link looked ugly, user said) (in history → "Bajar de nuevo"; on the clipboard at startup → "Descargar"), until answered or another link arrives. Nothing is ever overwritten: a re-download with the files present ends as "Ya estaba en la carpeta" (`JobView.ALREADY_THERE`, no announced destination). A new download of a link replaces its finished rows.
 - One window only (user chose it): rows with text+icon buttons of equal width in a fixed column, filter chips,
   every row fills the same grid (user asked for it to "feel complete"), left to right: icon-only ⋯ (Acciones), icon-only `dismiss`
   (✕ cancel/remove, 🗑 delete; tooltip names it), blue `primary` (none while downloading), plain `secondary` flush

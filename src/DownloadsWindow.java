@@ -40,8 +40,7 @@ final class DownloadsWindow {
     private final PlaceholderField field = new PlaceholderField(Lang.key("Pega un enlace…"));
     private final JLabel fieldMessage = new JLabel(" ");
     private final JPanel noticeRow = new JPanel();
-    private final JLabel noticeLabel = new JLabel();
-    private final JLabel noticeAction = new JLabel();
+    private final NoticeBanner banner = new NoticeBanner();
     private JobView.Notice shownNotice;
     private final JPanel chips = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
     private final Map<JobView.Filter, Chip> chipFor = new EnumMap<>(JobView.Filter.class);
@@ -238,6 +237,7 @@ final class DownloadsWindow {
         details.add(scroll, BorderLayout.CENTER);
         JPanel bar = panel(new FlowLayout(FlowLayout.RIGHT, 8, 4));
         bar.add(new PillButton(Lang.key("Copiar"), null, false, () -> host.copyToClipboardSilently(output.getText())));
+        bar.add(new PillButton(Lang.key("Cerrar"), Glyph.CROSS, false, () -> footerAction(JobView.FooterAction.DETAILS)));
         details.add(bar, BorderLayout.SOUTH);
         themed.add(details);
         themed.add(scroll);
@@ -246,47 +246,122 @@ final class DownloadsWindow {
 
     /** Stays until answered or until another link arrives: the user may open the window long after copying. */
     private JComponent noticeRow() {
-        noticeRow.setLayout(new BoxLayout(noticeRow, BoxLayout.X_AXIS));
+        noticeRow.setLayout(new BorderLayout());
         noticeRow.setOpaque(false);
-        noticeRow.setBorder(new EmptyBorder(0, 6 + 2, 6, 0));
-        noticeLabel.setFont(SMALL);
-        noticeLabel.setMinimumSize(new Dimension(0, 0)); // the text gives way, never the buttons
-        link(noticeAction, () -> {
-            host.acceptNotice();
-            reload();
-        });
-        JLabel dismiss = new JLabel("✕");
-        link(dismiss, () -> {
-            host.dismissNotice();
-            reload();
-        });
-        Lang.tip(dismiss, "Descartar");
-        dismiss.putClientProperty("secondary", true);
-        noticeRow.add(noticeLabel);
-        noticeRow.add(Box.createHorizontalStrut(10));
-        noticeRow.add(noticeAction);
-        noticeRow.add(Box.createHorizontalStrut(10));
-        noticeRow.add(dismiss);
-        noticeRow.add(Box.createHorizontalGlue());
+        noticeRow.setBorder(new EmptyBorder(0, 6, 8, 0)); // lines up with the link field above
+        noticeRow.add(banner, BorderLayout.CENTER);
         noticeRow.setVisible(false);
         return noticeRow;
     }
 
     private void refreshNotice() {
-        noticeLabel.setForeground(Theme.current().text());
-        noticeAction.setForeground(Theme.current().accent());
         JobView.Notice n = host.notice();
-        if (n == shownNotice && (n == null || n.action().equals(noticeAction.getText()))) return;
+        String lang = n == null ? "" : n.action();
+        if (n == shownNotice && lang.equals(banner.shownAction)) return;
         shownNotice = n;
         noticeRow.setVisible(n != null);
         if (n != null) {
-            noticeLabel.setText(n.text());
-            noticeLabel.setMaximumSize(null);
-            noticeAction.setText(n.action());
-            noticeAction.setMaximumSize(noticeAction.getPreferredSize());
-            noticeAction.setMinimumSize(noticeAction.getPreferredSize());
+            Map<String, String> titles = new HashMap<>();
+            for (Job j : host.finishedSnapshot()) if (j.title != null) titles.putIfAbsent(j.link.key(), j.title);
+            banner.show(n, n.headline(), n.detail(titles::get), n.links().get(0).site());
         }
         noticeRow.getParent().revalidate();
+        noticeRow.repaint();
+    }
+
+    /**
+     * The notice as a card: the site's tile, a bold line over a grey one (the video's title when known), the action
+     * as a real button and a quiet ✕. Replaces a bare line of text with a blue link (user: "se ve feo").
+     */
+    private final class NoticeBanner extends JComponent {
+        private final PillButton action = new PillButton(Lang.key("Bajar de nuevo"), null, false, () -> {
+            host.acceptNotice();
+            reload();
+        });
+        private final JComponent close = new JComponent() {
+            @Override protected void paintComponent(Graphics g0) {
+                Graphics2D g = (Graphics2D) g0.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Theme.Palette p = Theme.current();
+                if (hoverClose) {
+                    g.setColor(p.button());
+                    g.fill(new java.awt.geom.Ellipse2D.Double(0, 0, getWidth(), getHeight()));
+                }
+                Glyph.CROSS.paint(g, (getWidth() - 12) / 2.0, (getHeight() - 12) / 2.0, hoverClose ? p.text() : p.secondary());
+                g.dispose();
+            }
+        };
+        String shownAction = "";
+        private String headline = "", detail = "";
+        private Site site;
+        private boolean hoverClose;
+        private final Map<Site, Image> orbs = new EnumMap<>(Site.class);
+
+        NoticeBanner() {
+            setLayout(null);
+            add(action);
+            add(close);
+            close.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            Lang.tip(close, "Descartar");
+            close.addMouseListener(new MouseAdapter() {
+                @Override public void mouseEntered(MouseEvent e) { hoverClose = true; close.repaint(); }
+                @Override public void mouseExited(MouseEvent e) { hoverClose = false; close.repaint(); }
+                @Override public void mouseClicked(MouseEvent e) {
+                    host.dismissNotice();
+                    reload();
+                }
+            });
+        }
+
+        void show(JobView.Notice n, String headline, String detail, Site site) {
+            this.headline = headline;
+            this.detail = detail;
+            this.site = site;
+            action.setLabel(n.kind() == JobView.Notice.Kind.ALREADY_DONE ? Lang.key("Bajar de nuevo") : Lang.key("Descargar"));
+            this.shownAction = n.action();
+            setToolTipText(detail);
+            revalidate();
+            repaint();
+        }
+
+        @Override public Dimension getPreferredSize() {
+            return new Dimension(200, 52);
+        }
+
+        @Override public void doLayout() {
+            Dimension a = action.getPreferredSize();
+            int h = getHeight();
+            close.setBounds(getWidth() - 12 - 24, (h - 24) / 2, 24, 24);
+            action.setBounds(close.getX() - 8 - a.width, (h - a.height) / 2, a.width, a.height);
+        }
+
+        @Override protected void paintComponent(Graphics g0) {
+            Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            Theme.Palette p = Theme.current();
+            java.awt.geom.RoundRectangle2D card = new java.awt.geom.RoundRectangle2D.Double(0.5, 0.5, getWidth() - 1, getHeight() - 1, 14, 14);
+            g.setColor(p.row());
+            g.fill(card);
+            g.setColor(p.separator());
+            g.draw(card);
+            int x = 12;
+            if (site != null) {
+                g.drawImage(orbs.computeIfAbsent(site, st -> AeroIcon.render(56, AeroIcon.palette(st), "")), x, (getHeight() - 28) / 2, 28, 28, null);
+                x += 28 + 12;
+            }
+            int textW = action.getX() - 12 - x;
+            g.setFont(BOLD.deriveFont(12.5f));
+            FontMetrics fb = g.getFontMetrics();
+            g.setColor(p.text());
+            g.drawString(ellipsize(headline, fb, textW), x, getHeight() / 2 - 3);
+            g.setFont(SMALL);
+            FontMetrics fs = g.getFontMetrics();
+            g.setColor(p.secondary());
+            g.drawString(ellipsize(detail, fs, textW), x, getHeight() / 2 + fs.getAscent() - 1);
+            g.dispose();
+        }
     }
 
     private JComponent footer() {
@@ -1037,7 +1112,7 @@ final class DownloadsWindow {
 
     /** A painted button that sizes itself to its label. */
     static final class PillButton extends JComponent {
-        private final String label;
+        private String label;
         private final Glyph glyph;
         private final boolean primary;
         private boolean hover;
@@ -1066,6 +1141,13 @@ final class DownloadsWindow {
                     if (isEnabled()) action.run();
                 }
             });
+        }
+
+        /** A new Spanish key (Lang.key), e.g. the notice's action. */
+        void setLabel(String label) {
+            this.label = label;
+            revalidate();
+            repaint();
         }
 
         @Override
@@ -1310,7 +1392,7 @@ final class DownloadsWindow {
                 PreviewHost notice = new PreviewHost(true);
                 notice.busy = true;
                 notice.shownNotice = new JobView.Notice(JobView.Notice.Kind.ALREADY_DONE, List.of(
-                        new Link(Site.X, "x:2117965355423531406", "https://x.com/a/status/2117965355423531406")));
+                        new Link(Site.TIKTOK, "tt:3", "https://www.tiktok.com/@a/video/3")));
                 render(notice, false, JobView.Filter.ALL, false, new File(dir, "downloads-notice-light.png"));
                 render(notice, true, JobView.Filter.ALL, false, 560, new File(dir, "downloads-notice-narrow-dark.png"));
             } catch (Exception e) {
@@ -1452,11 +1534,14 @@ final class DownloadsWindow {
         @Override public void deleteResidue(Residue residue, Consumer<String> onEdt) {}
         @Override public void setRetryDelaySec(int sec) {}
         @Override public void chooseVideosDir(Window owner) {}
-        @Override public void cookiesSummary(Consumer<String> onEdt) { onEdt.accept("Cookies: Instagram, YouTube (2 de 26 sitios)"); }
+        @Override public void cookiesSummary(Consumer<String> onEdt) { onEdt.accept("Cookies: Instagram, YouTube"); }
         @Override public void cookieRows(Consumer<List<CookieRow>> onEdt) {
-            onEdt.accept(List.of(new CookieRow(Site.INSTAGRAM, "Instagram", Paths.get("/tmp/www.instagram.com_cookies.txt"), false),
-                    new CookieRow(Site.YOUTUBE, "YouTube", Paths.get("/tmp/youtube.txt"), true),
-                    new CookieRow(Site.TIKTOK, "TikTok", null, false)));
+            onEdt.accept(List.of(new CookieRow(Site.INSTAGRAM, "Instagram", Paths.get("/tmp/www.instagram.com_cookies.txt"), false, true),
+                    new CookieRow(Site.YOUTUBE, "YouTube", Paths.get("/tmp/youtube.txt"), true, true),
+                    new CookieRow(Site.TIKTOK, "TikTok", null, false, false),
+                    new CookieRow(Site.X, "X", null, false, true)));
+        }
+        @Override public void setSiteOn(Site site, boolean on) {
         }
         @Override public void chooseCookieFile(Window owner, Site site) {}
         @Override public void clearCookieFile(Site site) {}

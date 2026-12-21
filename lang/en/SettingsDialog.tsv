@@ -35,7 +35,8 @@ Instala lo que falte con Homebrew y actualiza yt-dlp, gallery-dl, ffmpeg y deno.
 Todo instalado ✓	Everything installed ✓
 Falta: %s	Missing: %s
 General	General
-Elige el archivo de cookies de cada red social. Sin elegir, se usa el de Descargas.	Choose each site's cookie file. With none chosen, the one in Downloads is used.
+Elige el archivo de cookies de cada red social. Sin elegir, se usa el de Descargas.	Pick each site's cookie file. Without one picked, the one in Downloads is used.
+Apaga una red para que sus enlaces copiados no se bajen.	Turn a site off so its copied links are not downloaded.
 Elegir…	Choose…
 Sin cookies	No cookies
 En Descargas: %s	In Downloads: %s
@@ -62,3 +63,5 @@ Buscando…	Looking…
 No hay residuos.	No leftovers.
 Se borrará 1 archivo de residuos (%s) para siempre. ¿Seguir?	1 leftover file (%s) will be deleted for good. Continue?
 Se borrarán %d archivos de residuos (%s) para siempre. ¿Seguir?	%d leftover files (%s) will be deleted for good. Continue?
+Apagada: sus enlaces copiados no se bajan	Off: its copied links are not downloaded
+Bajar los enlaces de esta red social	Download this site's links

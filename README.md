@@ -16,8 +16,8 @@ arranca sin ventana, no avisa cuando algo sale bien y reintenta sola lo que fall
 
 - **Ventana:** una sola, con todas las descargas (ver "La ventana"). Se abre desde el menú de la esfera (*Mostrar ventana*), o con doble clic en la app cuando ya está abierta (no abre otra copia). Nunca se abre sola.
 - **Campo "Pega un enlace…":** pega uno o varios enlaces y pulsa Enter o *Descargar*. Es como copiarlos, pero también vuelve a bajar lo ya descargado y prueba el extractor genérico (video embebido) aunque esa opción esté apagada. Si no encuentra un video compatible, lo dice debajo del campo y el texto se queda ahí para corregirlo.
-- **Enlaces que no se bajan solos:** copiar algo que ya bajaste no lo descarga de nuevo, y lo que ya estaba copiado al abrir InstaTray tampoco se baja. Sin notificaciones: al abrir la ventana, una línea arriba de los filtros lo dice y ofrece *Bajar de nuevo* o *Descargar*. Si los archivos siguen en la carpeta no se reemplazan y la fila dice "Ya estaba en la carpeta". Bajar un enlace otra vez reemplaza su fila anterior.
-- **Menú de la esfera:** estado y cookies; *Vigilar portapapeles*, *Avisar si una descarga falla*, *Descargar enlace
+- **Enlaces que no se bajan solos:** copiar algo que ya bajaste no lo descarga de nuevo, y lo que ya estaba copiado al abrir InstaTray tampoco se baja. Sin notificaciones: al abrir la ventana, un aviso arriba de los filtros lo dice («Ya lo habías descargado», con el icono de la red y el título del video que ya tienes) y ofrece *Bajar de nuevo* o *Descargar*; la ✕ lo descarta. Si los archivos siguen en la carpeta no se reemplazan y la fila dice "Ya estaba en la carpeta". Bajar un enlace otra vez reemplaza su fila anterior.
+- **Menú de la esfera:** una línea de estado (qué se está bajando, qué falló o «Listo — copia un enlace de video»); *Vigilar portapapeles*, *Avisar si una descarga falla*, *Descargar enlace
   copiado ahora*, *Mostrar ventana*; *Abrir carpeta de videos*, *Ver registro*; *Salir*. Lo demás (subcarpetas,
   video embebido, pausa) está en Ajustes o en la ventana.
 - **Cerrar la ventana** no cierra el programa. Para salir del todo usa *Salir* en el menú de la esfera.
@@ -279,7 +279,7 @@ en pausa», igual que en el menú de la esfera y en Ajustes) y la carpeta de vid
 - *Fallidas*: *Reintentar todas* y *Borrar todas* (pregunta antes).
 - *Listas*: *Quitar todas de la lista* (pregunta antes; los videos se quedan en la carpeta).
 - Siempre: **Detalles**, un panel plegable con la salida de yt-dlp de la fila seleccionada, en vivo mientras baja,
-  y un botón *Copiar*. Recuerda si lo dejaste abierto.
+  y los botones *Copiar* y *Cerrar* (lo mismo que volver a pulsar *Detalles*). Recuerda si lo dejaste abierto.
 
 Si cierras el programa con descargas pendientes, **las retoma al volver a abrirlo**. Guarda las últimas 200
 descargas (con su título); la salida de yt-dlp solo se conserva durante la sesión.
@@ -300,6 +300,9 @@ En `~/Library/Application Support/InstaTray/`:
 - yt-dlp siempre recibe una **copia filtrada** con solo las cookies de ese sitio (un archivo temporal que se borra al terminar la descarga), y el original no se modifica.
 - *Ajustes* muestra para qué sitios hay cookies en Descargas.
 - *Ajustes → Cookies* tiene una fila por red social: muestra qué archivo se usa y, con **Elegir…**, deja indicar otro que esté en cualquier carpeta (**Quitar** vuelve al de Descargas). El archivo elegido gana sobre el de Descargas.
+- Cada fila tiene además un interruptor para **apagar esa red social**, tenga o no cookies: sus enlaces copiados se
+  ignoran (en silencio, solo queda en el registro). Pegar el enlace en el campo de la ventana lo baja igual, porque
+  ahí lo pides explícitamente. Encendidas por defecto; se guarda como `site.<RED>=off` en `settings.properties`.
 - En Windows, Descargas es la carpeta que Windows tenga configurada (aunque se haya movido a otra unidad), no siempre `C:\Users\<tú>\Downloads`.
 - Cuando un sitio pida sesión, exporta de nuevo **solo las cookies de ese sitio**. No conviene dejar en Descargas un export de todo el navegador.
 

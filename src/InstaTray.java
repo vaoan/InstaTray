@@ -63,6 +63,8 @@ public final class InstaTray implements WindowHost {
     private static final Path DOWNLOADS = Platform.downloadsDir();
     /** Cookie files picked in Ajustes → Cookies (setting "cookies.<SITE>"); they win over the ones in Downloads. */
     private final Map<Site, Path> chosenCookies = new ConcurrentHashMap<>();
+    /** Sites turned off in Ajustes → Cookies (setting "site.<SITE>=off"): the watcher ignores their links. */
+    private final Set<Site> sitesOff = ConcurrentHashMap.newKeySet();
     /** Ajustes → Calidad: the general cap, and the sites that have their own (absent = the general one). */
     private volatile Quality quality = Quality.BEST;
     private final Map<Site, Quality> siteQualities = new ConcurrentHashMap<>();
@@ -110,7 +112,6 @@ public final class InstaTray implements WindowHost {
     /** The native menu-bar item (narrower than TrayIcon); null when the helper is missing or died: then trayIcon shows. */
     private volatile NativeBar bar;
     private MenuItem statusItem;
-    private MenuItem cookiesItem;
     private CheckboxMenuItem watchItem;
     private CheckboxMenuItem notifyItem;
     private volatile boolean notifications = true;
@@ -175,6 +176,7 @@ public final class InstaTray implements WindowHost {
         retryDelaySec = Integer.parseInt(settings.getProperty("retryDelaySec", "30"));
         videosDir = Paths.get(settings.getProperty("videosDir", DEFAULT_VIDEOS_DIR.toString()));
         for (Site site : Site.named()) {
+            if ("off".equals(settings.getProperty("site." + site.name()))) sitesOff.add(site);
             String file = settings.getProperty("cookies." + site.name(), "");
             if (!file.isBlank()) chosenCookies.put(site, Paths.get(file));
         }
@@ -216,9 +218,9 @@ public final class InstaTray implements WindowHost {
         // Ignore whatever is already in the clipboard at startup, but the window offers it
         lastClip = readClipboard();
         List<Link> copiedBefore = Links.find(lastClip).stream()
-                .filter(l -> !done.contains(l.key()) && !queued.contains(l.key())).toList();
+                .filter(l -> !done.contains(l.key()) && !queued.contains(l.key()) && !sitesOff.contains(l.site())).toList();
         if (!copiedBefore.isEmpty()) notice = new JobView.Notice(JobView.Notice.Kind.COPIED_BEFORE, copiedBefore);
-        poller.execute(() -> setStatus(Lang.key("Vigilando portapapeles")));
+        poller.execute(() -> setStatus(idleStatus()));
         poller.scheduleWithFixedDelay(this::pollClipboard, 1, 1, TimeUnit.SECONDS);
         log("InstaTray started. Output: " + videosDir + (subfolders ? "/<Site>" : ""));
     }
@@ -232,9 +234,6 @@ public final class InstaTray implements WindowHost {
         statusItem.setEnabled(false);
         menu.add(statusItem);
 
-        cookiesItem = new MenuItem(Lang.t("Cookies: buscando en Descargas…"));
-        cookiesItem.setEnabled(false);
-        menu.add(cookiesItem);
         menu.addSeparator();
 
         watchItem = new CheckboxMenuItem("", true);
@@ -408,7 +407,7 @@ public final class InstaTray implements WindowHost {
         EventQueue.invokeLater(() -> {
             watchItem.setState(on);
         });
-        poller.execute(() -> setStatus(on ? Lang.key("Vigilando portapapeles") : Lang.key("En pausa")));
+        poller.execute(() -> setStatus(on ? Lang.key("Listo — copia un enlace de video") : Lang.key("Listo — pega un enlace en la ventana")));
     }
 
     @Override
@@ -774,10 +773,19 @@ public final class InstaTray implements WindowHost {
         poller.execute(() -> {
             List<CookieRow> rows = new ArrayList<>();
             for (Site site : Site.named()) {
-                rows.add(new CookieRow(site, display(site), cookieFile(site), chosenCookieFile(site) != null));
+                rows.add(new CookieRow(site, display(site), cookieFile(site), chosenCookieFile(site) != null,
+                        !sitesOff.contains(site)));
             }
             EventQueue.invokeLater(() -> onEdt.accept(rows));
         });
+    }
+
+    @Override
+    public void setSiteOn(Site site, boolean on) {
+        if (on) sitesOff.remove(site);
+        else sitesOff.add(site);
+        saveSetting("site." + site.name(), on ? null : "off");
+        log("Site " + site + (on ? " on" : " off"));
     }
 
     @Override
@@ -952,14 +960,15 @@ public final class InstaTray implements WindowHost {
         statusKey = es;
         statusArgs = args;
         String text = Lang.f(es, args);
-        String cookies = cookiesLabel();
-        EventQueue.invokeLater(() -> {
-            statusItem.setLabel(text);
-            cookiesItem.setLabel(cookies);
-        });
+        EventQueue.invokeLater(() -> statusItem.setLabel(text));
     }
 
-    /** The status and cookies lines again, in the current language (off the EDT). */
+    /** Nothing happening: what to do next (the clipboard switch itself is the menu's next line). */
+    private String idleStatus() {
+        return watching ? Lang.key("Listo — copia un enlace de video") : Lang.key("Listo — pega un enlace en la ventana");
+    }
+
+    /** The status line again, in the current language (off the EDT). */
     private void restatus() {
         setStatus(statusKey, statusArgs);
     }
@@ -969,8 +978,7 @@ public final class InstaTray implements WindowHost {
         for (Site site : Site.named()) {
             if (cookieFile(site) != null) with.add(display(site));
         }
-        return with.isEmpty() ? Lang.t("Cookies: ninguna en Descargas")
-                : Lang.f("Cookies: %s (%d de %d sitios)", String.join(", ", with), with.size(), Site.named().size());
+        return with.isEmpty() ? Lang.t("Cookies: ninguna en Descargas") : Lang.f("Cookies: %s", String.join(", ", with));
     }
 
     // ---------------------------------------------------------------- clipboard
@@ -1030,6 +1038,11 @@ public final class InstaTray implements WindowHost {
         links.addAll(fromPage);
         List<Link> ignored = new ArrayList<>();
         for (Link link : links) {
+            // a site turned off: the watcher leaves its links alone; an explicit request (window field) still works
+            if (!force && sitesOff.contains(link.site())) {
+                log("Ignored (site off) " + link.key());
+                continue;
+            }
             found = true;
             String key = link.key();
             if (queued.contains(key)) continue;
@@ -1282,7 +1295,7 @@ public final class InstaTray implements WindowHost {
             pending.notifyAll();
         }
         log("Queue " + (on ? "paused" : "resumed"));
-        poller.execute(() -> setStatus(on ? Lang.key("Cola en pausa (lo que se está bajando termina)") : Lang.key("Vigilando portapapeles")));
+        poller.execute(() -> setStatus(on ? Lang.key("Cola en pausa (lo que se está bajando termina)") : idleStatus()));
         updateTrayIcon();
     }
 
@@ -1767,7 +1780,7 @@ public final class InstaTray implements WindowHost {
             setStatus(Lang.key("Instalando %s…"), String.join(", ", missing));
             boolean ok = windowsTools(missing, false, line -> {});
             if (!ok) notify("InstaTray", Lang.f("No se pudo instalar %s (mira el registro)", String.join(", ", missing)));
-            setStatus(ok ? Lang.key("Vigilando portapapeles") : Lang.key("Faltan herramientas — mira el registro"));
+            setStatus(ok ? idleStatus() : Lang.key("Faltan herramientas — mira el registro"));
             return findBin("yt-dlp") != null;
         }
         String brew = findBrew();
@@ -1781,7 +1794,7 @@ public final class InstaTray implements WindowHost {
         cmd.addAll(missing);
         boolean ok = runInstall(cmd, "install " + missing);
         if (!ok) notify("InstaTray", Lang.f("No se pudo instalar %s (mira el registro)", String.join(", ", missing)));
-        setStatus(ok ? Lang.key("Vigilando portapapeles") : Lang.key("Faltan herramientas — mira el registro"));
+        setStatus(ok ? idleStatus() : Lang.key("Faltan herramientas — mira el registro"));
         return findBin("yt-dlp") != null;
     }
 

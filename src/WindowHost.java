@@ -167,10 +167,13 @@ interface WindowHost {
 
     /**
      * One site's cookies in Ajustes → Cookies. name: the site as shown; file: the cookie file in use (null when
-     * none); chosen: the user picked it (otherwise it was found in Downloads).
+     * none); chosen: the user picked it (otherwise it was found in Downloads); on: its links are downloaded.
      */
-    record CookieRow(instatray.core.Site site, String name, Path file, boolean chosen) {
+    record CookieRow(instatray.core.Site site, String name, Path file, boolean chosen, boolean on) {
     }
+
+    /** Off: the clipboard watcher ignores the site's links (with or without cookies); the window field still works. */
+    void setSiteOn(instatray.core.Site site, boolean on);
 
     /** Every site with its cookie file, computed off the EDT like cookiesSummary. */
     void cookieRows(Consumer<List<CookieRow>> onEdt);

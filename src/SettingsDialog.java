@@ -229,9 +229,15 @@ final class SettingsDialog {
         JScrollPane scroll = scrolling(top);
         scroll.setPreferredSize(new Dimension(WIDTH - 40, 420));
         JLabel hint = help(Lang.key("Elige el archivo de cookies de cada red social. Sin elegir, se usa el de Descargas."));
-        hint.setBorder(new EmptyBorder(12, PAD, 8, PAD));
+        hint.setBorder(new EmptyBorder(12, PAD, 0, PAD));
+        JLabel hintOff = help(Lang.key("Apaga una red para que sus enlaces copiados no se bajen."));
+        hintOff.setBorder(new EmptyBorder(2, PAD, 8, PAD));
+        JPanel hints = new JPanel(new BorderLayout());
+        hints.setOpaque(false);
+        hints.add(hint, BorderLayout.NORTH);
+        hints.add(hintOff, BorderLayout.SOUTH);
         JPanel page = new JPanel(new BorderLayout());
-        page.add(hint, BorderLayout.NORTH);
+        page.add(hints, BorderLayout.NORTH);
         page.add(scroll, BorderLayout.CENTER);
         return page;
     }
@@ -277,7 +283,7 @@ final class SettingsDialog {
         for (WindowHost.CookieRow row : rows) {
             JLabel name = new JLabel(row.name());
             name.setFont(BASE);
-            JLabel file = new JLabel(cookieFileText(row));
+            JLabel file = new JLabel(row.on() ? cookieFileText(row) : Lang.t("Apagada: sus enlaces copiados no se bajan"));
             file.setFont(HELP);
             file.putClientProperty("role", "help");
             if (row.file() != null) file.setToolTipText(row.file().toString());
@@ -293,6 +299,18 @@ final class SettingsDialog {
                 host.chooseCookieFile(dialog, row.site());
                 refreshCookies();
             }));
+            DownloadsWindow.Switch on = new DownloadsWindow.Switch();
+            on.setOn(row.on());
+            on.setToolTipText(Lang.t("Bajar los enlaces de esta red social"));
+            on.onToggle = () -> {
+                host.setSiteOn(row.site(), !on.isOn());
+                refreshCookies();
+            };
+            JPanel holder = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 5)); // the switch centred on the pills
+            holder.setOpaque(false);
+            holder.add(on);
+            buttons.add(Box.createHorizontalStrut(6));
+            buttons.add(holder);
             card.add(option(name, file, buttons), first);
             first = false;
         }

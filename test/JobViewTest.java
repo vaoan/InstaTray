@@ -168,6 +168,11 @@ public class JobViewTest {
         T.eq("noticeDoneAction", "Bajar de nuevo", new JobView.Notice(JobView.Notice.Kind.ALREADY_DONE, List.of(la)).action());
         T.eq("noticeBeforeOne", "Copiado antes de abrir InstaTray: X 1", new JobView.Notice(JobView.Notice.Kind.COPIED_BEFORE, List.of(la)).text());
         T.eq("noticeBeforeMany", "2 enlaces copiados antes de abrir InstaTray", new JobView.Notice(JobView.Notice.Kind.COPIED_BEFORE, List.of(la, lb)).text());
+        T.eq("noticeHeadlineDone", "Ya lo habías descargado", new JobView.Notice(JobView.Notice.Kind.ALREADY_DONE, List.of(la)).headline());
+        T.eq("noticeHeadlineBefore", "Copiado antes de abrir InstaTray", new JobView.Notice(JobView.Notice.Kind.COPIED_BEFORE, List.of(la)).headline());
+        T.eq("noticeDetailTitle", "X · Mi video", new JobView.Notice(JobView.Notice.Kind.ALREADY_DONE, List.of(la)).detail(k -> "Mi video"));
+        T.eq("noticeDetailId", "X · 1", new JobView.Notice(JobView.Notice.Kind.ALREADY_DONE, List.of(la)).detail(k -> null));
+        T.eq("noticeDetailMany", "X", new JobView.Notice(JobView.Notice.Kind.ALREADY_DONE, List.of(la, lb)).detail(k -> "t"));
         T.eq("noticeBeforeAction", "Descargar", new JobView.Notice(JobView.Notice.Kind.COPIED_BEFORE, List.of(la)).action());
 
         // downloading a link again replaces its finished row instead of piling up copies

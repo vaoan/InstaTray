@@ -67,6 +67,30 @@ final class JobView {
         String action() {
             return kind == Kind.ALREADY_DONE ? Lang.t("Bajar de nuevo") : Lang.t("Descargar");
         }
+
+        /** The banner's bold line. */
+        String headline() {
+            if (kind == Kind.ALREADY_DONE) {
+                return links.size() > 1 ? Lang.f("%d enlaces ya descargados", links.size()) : Lang.t("Ya lo habías descargado");
+            }
+            return links.size() > 1 ? Lang.f("%d enlaces copiados antes de abrir InstaTray", links.size())
+                    : Lang.t("Copiado antes de abrir InstaTray");
+        }
+
+        /**
+         * The banner's grey line: "Site · title" when the earlier download's title is known (titleOf: key → title or
+         * null), else "Site · id"; with several links, their sites.
+         */
+        String detail(java.util.function.Function<String, String> titleOf) {
+            if (links.size() > 1) {
+                java.util.LinkedHashSet<String> sites = new java.util.LinkedHashSet<>();
+                for (Link l : links) sites.add(InstaTray.label(l));
+                return String.join(", ", sites);
+            }
+            Link l = links.get(0);
+            String title = titleOf.apply(l.key());
+            return InstaTray.label(l) + " · " + (title == null || title.isBlank() ? Links.shortKey(l.key()) : title);
+        }
     }
 
     enum Tone { NORMAL, OK, BAD, MUTED }
