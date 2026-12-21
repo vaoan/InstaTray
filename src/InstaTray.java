@@ -190,12 +190,9 @@ public final class InstaTray implements WindowHost {
         Lang.set(Lang.Choice.parse(settings.getProperty("language", "system")));
         Theme.setMode(Theme.Mode.parse(settings.getProperty("appearance", "system"))); // LIGHT/DARK apply at once
         Theme.refresh(); // reads the appearance with a process: never on the EDT
-        EventQueue.invokeAndWait(() -> {
-            buildTray();
-            // stays hidden: the app starts silently in the menu bar
-            downloads = new DownloadsWindow(this, () -> settingsDialog.open());
-            settingsDialog = new SettingsDialog(downloads.frame(), this);
-        });
+        // the windows are built the first time they are opened: the app starts silently in the menu bar, and an
+        // unopened Swing window would only cost memory
+        EventQueue.invokeAndWait(this::buildTray);
         // Double-click on the app while it is already running -> show the window again
         if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_EVENT_REOPENED)) {
             Desktop.getDesktop().addAppEventListener((AppReopenedListener) e -> EventQueue.invokeLater(this::showWindow));
@@ -300,11 +297,18 @@ public final class InstaTray implements WindowHost {
         nb.setIcon(AeroIcon.renderTrayArrow(AeroIcon.TRAY_PX), true);
         nb.setTooltip("InstaTray");
         nb.syncMenu();
-        // the AWT menu stays the model; labels and check marks change in many places, so mirror it on a timer
-        new javax.swing.Timer(500, e -> {
-            NativeBar b = bar;
-            if (b != null) b.syncMenu();
-        }).start();
+        // the AWT menu stays the model, mirrored when it changes (menuChanged); this slow timer only catches a
+        // change made somewhere that forgot to say so
+        javax.swing.Timer safety = new javax.swing.Timer(15_000, e -> menuChanged());
+        safety.start();
+        // the helper watches the pasteboard's change count (nearly free); Java reads the clipboard only then
+        nb.onClipboardChange(() -> poller.execute(this::pollClipboard));
+    }
+
+    /** The menu's labels or check marks changed: mirror them to the native item (cheap when nothing did). EDT. */
+    private void menuChanged() {
+        NativeBar b = bar;
+        if (b != null) b.syncMenu();
     }
 
     private void addAwtTray() {
@@ -354,7 +358,9 @@ public final class InstaTray implements WindowHost {
                 }
             }
         }, "instance");
-        t.setDaemon(true);
+        // not a daemon: it is what keeps the app alive. Nothing else would: the windows are built only when opened,
+        // and the native menu-bar item (unlike AWT's TrayIcon) holds no AWT resource, so AWT would shut the JVM down
+        t.setDaemon(false);
         t.start();
     }
 
@@ -398,6 +404,11 @@ public final class InstaTray implements WindowHost {
     }
 
     private void showWindow() {
+        if (downloads == null) {
+            downloads = new DownloadsWindow(this, () -> settingsDialog.open());
+            settingsDialog = new SettingsDialog(downloads.frame(), this);
+            log("Window built");
+        }
         downloads.show(JobView.Filter.ALL);
     }
 
@@ -406,6 +417,7 @@ public final class InstaTray implements WindowHost {
         watching = on;
         EventQueue.invokeLater(() -> {
             watchItem.setState(on);
+            menuChanged();
         });
         poller.execute(() -> setStatus(on ? Lang.key("Listo — copia un enlace de video") : Lang.key("Listo — pega un enlace en la ventana")));
     }
@@ -415,6 +427,7 @@ public final class InstaTray implements WindowHost {
         notifications = on;
         EventQueue.invokeLater(() -> {
             notifyItem.setState(on);
+            menuChanged();
         });
         saveSetting("notifications", String.valueOf(on));
         log("Notifications " + (on ? "on" : "off"));
@@ -960,7 +973,10 @@ public final class InstaTray implements WindowHost {
         statusKey = es;
         statusArgs = args;
         String text = Lang.f(es, args);
-        EventQueue.invokeLater(() -> statusItem.setLabel(text));
+        EventQueue.invokeLater(() -> {
+            statusItem.setLabel(text);
+            menuChanged();
+        });
     }
 
     /** Nothing happening: what to do next (the clipboard switch itself is the menu's next line). */
@@ -1011,6 +1027,9 @@ public final class InstaTray implements WindowHost {
 
     private void pollClipboard() {
         if (!watching) return;
+        NativeBar b = bar;
+        // the helper reports pasteboard changes: the 1 s timer then only runs if it died or is an old build
+        if (b != null && b.watchesClipboard() && !b.takeClipboardChange()) return;
         String clip = readClipboard();
         if (clip.equals(lastClip)) return;
         lastClip = clip;
@@ -1164,8 +1183,17 @@ public final class InstaTray implements WindowHost {
                     }
                 }
                 if (next == null) {
+                    // sleeps until something changes (enqueue, resume, tools done: they all notify) or the next retry
+                    // is due; never on a fixed tick, so an idle queue costs no wakeups
+                    long wait = 0;
+                    if (!paused && !toolsBusy) {
+                        for (Job j : pending) {
+                            long in = Math.max(1, j.notBefore - now);
+                            wait = wait == 0 ? in : Math.min(wait, in);
+                        }
+                    }
                     try {
-                        pending.wait(500); // wakes on enqueue / resume, or re-checks waiting retries
+                        pending.wait(wait);
                     } catch (InterruptedException e) {
                         return;
                     }

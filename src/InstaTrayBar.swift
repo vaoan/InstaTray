@@ -4,7 +4,9 @@
 //   tip <text>            tooltip
 //   menu <n>              followed by n lines, each "item <tag> <enabled 0|1> <checked -1|0|1> <label>" or "sep"
 //   open                  opens the menu as a click would, or closes it if it is open (for tests)
-// It writes "click <tag>" to stdout when a menu item is chosen, and exits when stdin closes (the app quit or died).
+// It writes "click <tag>" to stdout when a menu item is chosen, and "clip" when the pasteboard changes (and once at
+// start): checking the change count is nearly free, so the app reads the clipboard only when there is something new.
+// It exits when stdin closes (the app quit or died).
 import AppKit
 
 final class Bar: NSObject, NSMenuDelegate {
@@ -81,6 +83,20 @@ final class Bar: NSObject, NSMenuDelegate {
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let bar = Bar()
+
+var clipCount = NSPasteboard.general.changeCount
+print("clip")
+fflush(stdout)
+let clipTimer = Timer(timeInterval: 1.0, repeats: true) { _ in
+    let n = NSPasteboard.general.changeCount
+    if n != clipCount {
+        clipCount = n
+        print("clip")
+        fflush(stdout)
+    }
+}
+clipTimer.tolerance = 0.3 // lets macOS group the wakeup with others
+RunLoop.main.add(clipTimer, forMode: .common)
 Thread {
     while let line = readLine() {
         // not DispatchQueue.main: it waits while the menu is open; these modes also run during menu tracking

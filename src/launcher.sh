@@ -76,12 +76,19 @@ if [ ${#missing[@]} -gt 0 ]; then
   echo "$(date '+%F %T') installed ${missing[*]}" >>"$LOG"
 fi
 
+# Light on memory and CPU (it mostly waits): one-thread serial GC, a small heap handed back to macOS when idle, only
+# the quick C1 compiler, and a class-data archive of the app (made on the first run, rebuilt if Java changes) that
+# makes later starts cheaper.
+STATE="$HOME/Library/Application Support/InstaTray"
+JVM_OPTS=(-XX:+UseSerialGC -Xmx256m -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -XX:TieredStopAtLevel=1
+  -XX:+AutoCreateSharedArchive "-XX:SharedArchiveFile=$STATE/instatray.jsa")
+
 # Java must run detached from the bundle process, otherwise macOS 26 never shows its menu-bar item
 JAVA="$PREFIX/opt/openjdk/bin/java"
 if [ "$PREFIX" = /opt/homebrew ] && [ "$(uname -m)" = x86_64 ]; then
-  nohup arch -arm64 "$JAVA" -Dapple.awt.UIElement=true -Xdock:name=InstaTray \
+  nohup arch -arm64 "$JAVA" "${JVM_OPTS[@]}" -Dapple.awt.UIElement=true -Xdock:name=InstaTray \
     -jar "$RES/InstaTray.jar" >/dev/null 2>&1 &
 else
-  nohup "$JAVA" -Dapple.awt.UIElement=true -Xdock:name=InstaTray \
+  nohup "$JAVA" "${JVM_OPTS[@]}" -Dapple.awt.UIElement=true -Xdock:name=InstaTray \
     -jar "$RES/InstaTray.jar" >/dev/null 2>&1 &
 fi

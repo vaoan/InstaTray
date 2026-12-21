@@ -32,6 +32,10 @@ final class NativeBar {
     private String lastMenu = "";
     private BufferedImage lastIcon;
     private volatile boolean alive = true;
+    private volatile Runnable onClip = () -> {};
+    /** The helper reports pasteboard changes (it says "clip" once at start, so an older helper is noticed). */
+    private volatile boolean clipWatched;
+    private final java.util.concurrent.atomic.AtomicBoolean clipChanged = new java.util.concurrent.atomic.AtomicBoolean(true);
 
     private NativeBar(Process process, PopupMenu menu) {
         this.process = process;
@@ -52,6 +56,20 @@ final class NativeBar {
         } catch (IOException e) {
             return null;
         }
+    }
+
+    /** Runs (on the reader thread) each time the helper sees the pasteboard change. */
+    void onClipboardChange(Runnable r) {
+        onClip = r;
+    }
+
+    boolean watchesClipboard() {
+        return clipWatched && alive;
+    }
+
+    /** True once per pasteboard change the helper reported. */
+    boolean takeClipboardChange() {
+        return clipChanged.getAndSet(false);
     }
 
     boolean isAlive() {
@@ -126,6 +144,12 @@ final class NativeBar {
         try (BufferedReader in = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = in.readLine()) != null) {
+                if (line.equals("clip")) {
+                    clipWatched = true;
+                    clipChanged.set(true);
+                    onClip.run();
+                    continue;
+                }
                 if (!line.startsWith("click\t")) continue;
                 int index;
                 try {

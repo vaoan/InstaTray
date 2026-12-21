@@ -169,6 +169,17 @@ Descargas con un nombre que mencione el sitio (como las exporta la extensión: `
 - Se prefiere H.264. Si un sitio solo ofrece webm (VP8/VP9, como 9GAG), se convierte a mp4 solo.
 - Los parámetros de compartir (`?igsh=`, `?si=`, `?s=46`, `&t=…`) se quitan, y cada enlace pasa a su forma original.
 
+## Consumo
+
+Está hecha para casi no notarse mientras espera. Medido en reposo, en macOS, con la ventana cerrada: unos **33 MB** de
+RAM (más ~18 MB del pequeño ayudante nativo de la barra de menú) y alrededor de **0,1 % de CPU**. Para eso:
+- La ventana y Ajustes se construyen la primera vez que los abres, no al arrancar.
+- El portapapeles lo vigila el ayudante nativo mirando solo el contador de cambios de macOS; el contenido se lee
+  únicamente cuando cambió.
+- Nada se repite en reposo: la ventana deja de actualizarse cuando está cerrada y la cola duerme hasta que llega algo.
+- Java corre con un recolector de memoria de un hilo, un heap pequeño que se devuelve al sistema y un archivo de
+  clases precargadas (`instatray.jsa` en la carpeta de estado) que abarata los arranques siguientes.
+
 ## Ajustes
 
 Botón **Ajustes** de la ventana (o ⌘,). Los cambios se aplican al momento. Está ordenada como los Ajustes del

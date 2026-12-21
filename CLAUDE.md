@@ -232,6 +232,20 @@ reason constants mapped in `download()`).
   icon). Busy = active site's palette. Instagram (multicolor, yellow-orange bottom → violet-blue top) and YouTube
   (flat single-tone red) must stay clearly distinct at 22pt. Site colors only, never logos.
 
+## Idle cost (user: "que apenas se sienta en RAM y CPU")
+Measured idle, window closed (2026-12-21): ~33 MB RSS, ~0.1 % CPU, ~3 wakeups/s, 21 threads, ~1.3 s CPU to start
+(was 55–62 MB growing, 0.3 %, 21 wakeups/s, 42 threads, 24 s). Keep it so:
+- launcher.sh JVM flags: SerialGC, -Xmx256m, Min/MaxHeapFreeRatio 10/30 (heap given back), TieredStopAtLevel=1,
+  AutoCreateSharedArchive in the state dir (`instatray.jsa`). Not on Windows (untested there).
+- Windows (DownloadsWindow + SettingsDialog) are built on first `showWindow()`, not at startup. Consequence: the
+  "instance" control thread is NOT a daemon — it is what keeps the JVM alive (the native bar holds no AWT resource;
+  with only daemon threads AWT shut the app down after a few seconds).
+- Clipboard: the Swift helper checks `NSPasteboard.changeCount` each second and prints `clip` (once at start too);
+  `pollClipboard` reads the clipboard only after one (`NativeBar.takeClipboardChange`). No helper → 1 s polling.
+- Native menu mirrored on change (`menuChanged()` after setLabel/setState) + 15 s safety timer, not every 500 ms.
+- The window's 500 ms poll stops when hidden, restarts in `show()`. The worker waits on `pending` with no tick:
+  until notified (enqueue/resume/tools done) or the next retry's `notBefore`.
+
 ## Hard-won constraints (do not regress)
 - **Launcher must detach java** (`nohup java … &`), never `exec`. On macOS 26 a java process that *is* the bundle
   process never gets its NSStatusItem shown; detached it works.

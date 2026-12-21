@@ -58,6 +58,8 @@ final class DownloadsWindow {
     private String footerKey = "";
     private int ticks;
     private Timer animation;
+    /** Reloads the rows every 500 ms, only while the window is visible. */
+    private Timer poll;
 
     DownloadsWindow(WindowHost host, Runnable openSettings) {
         this.host = host;
@@ -89,14 +91,18 @@ final class DownloadsWindow {
         reload();
 
         // Poll while visible: cheap, and avoids wiring listeners through the worker thread
-        new Timer(500, e -> {
-            if (!frame.isVisible()) return;
+        poll = new Timer(500, e -> {
+            if (!frame.isVisible()) {
+                poll.stop(); // show() starts it again: a hidden window costs no wakeups
+                return;
+            }
             reload();
             if (++ticks % 6 == 0) {
                 CompletableFuture.runAsync(Theme::refresh); // dark mode switched while open
                 host.checkFiles(); // a video moved or deleted meanwhile shows as failed, with Reintentar
             }
-        }).start();
+        });
+        poll.start();
         Theme.addListener(this::applyTheme);
         Lang.addListener(this::applyLanguage);
 
@@ -137,6 +143,7 @@ final class DownloadsWindow {
         CompletableFuture.runAsync(Theme::refresh);
         setFilter(f);
         frame.setVisible(true);
+        if (!poll.isRunning()) poll.start();
         frame.setState(Frame.NORMAL);
         frame.toFront();
         try {
