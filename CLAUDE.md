@@ -31,6 +31,9 @@ reason constants mapped in `download()`).
   consumed. `nameTag` adds " [tag]" before the extension (InstaTray passes null: names unchanged). The tool gets a
   temporary filtered cookie copy, deleted afterwards. `Failure` classifies failures (permanent vs retry).
   `toPlayableMp4` (gallery-dl results; the app calls it).
+- `Quality` — resolution cap (BEST, P2160…P360): `ytDlpFormat()` = `bv*[height<=N]+ba/b[height<=N]/bv*+ba/b` (within
+  the cap, else anything; the `-S` H.264-first sort is unchanged). `Request` has a 6th component `quality` (null =
+  BEST); the 5-argument constructor stays (Unichat). gallery-dl ignores it (original files).
 - `Progress` — yt-dlp `PROG` lines (90/10 video+audio weighting), gallery-dl percent lines, `percent()`, speed/eta format.
 - Published: root `pom.xml` builds ONLY `core/src` as `com.github.vaoan:InstaTray` (no deps, release 21),
   `jitpack.yml` (openjdk21). A release = annotated tag `core-X.Y.Z` pushed to GitHub; JitPack builds it on first
@@ -48,7 +51,10 @@ reason constants mapped in `download()`).
 - `src/DownloadsWindow.java` — the only window: link field, filter chips, one painted row per job (buttons in a fixed
   column from `JobView.buttonBounds`), contextual footer, collapsible "Detalles" (yt-dlp output); polls every 500 ms;
   selection follows `Job` objects. Talks to the app only through `WindowHost`.
-- `src/SettingsDialog.java` — "Ajustes" (⌘,), System Settings layout: a rounded `Card` per section (Apariencia, Carpeta, …), one `option()`
+- `src/SettingsDialog.java` — "Ajustes" (⌘,), tabs General / Calidad / Cookies; each page scrolls
+  (`scrolling()`, `GlassScrollBar`) and `fit()` = pack capped at the screen height (user asked for scroll when
+  needed). Calidad (user asked): general cap (setting `quality`) + one menu per yt-dlp site (`quality.<SITE>`, absent =
+  "Predeterminada (…)"). System Settings layout: a rounded `Card` per section (Apariencia, Carpeta, …), one `option()`
   row each (title + grey help left, control right: `DownloadsWindow.Switch`, `Choice` pill menu, `PillButton`;
   menus and "Cambiar…" share `CONTROL_W`). Folder, clipboard, embeds, retries, notifications, cookie status,
   "Instalar o actualizar" (`installTools`: brew install missing + brew upgrade the four tools; no lock —

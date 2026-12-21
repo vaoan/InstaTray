@@ -7,6 +7,8 @@ import java.util.List;
 import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
+import instatray.core.Quality;
+import instatray.core.Site;
 
 /**
  * "Ajustes": the options that are set once (folder, clipboard, retries, notifications) and the cookie status.
@@ -39,7 +41,11 @@ final class SettingsDialog {
     private final JLabel cookies = new JLabel();
     private final JLabel tools = new JLabel();
     private final DownloadsWindow.PillButton install;
-    private static final String GENERAL = "general", COOKIES = "cookies";
+    private static final String GENERAL = "general", QUALITY = "quality", COOKIES = "cookies";
+    private final Choice<Quality> quality = new Choice<>(Quality.values(), SettingsDialog::qualityText);
+    /** One menu per site: "Predeterminada (…)" (null) or a cap of its own. */
+    private final java.util.Map<Site, Choice<SitePick>> siteQualities = new java.util.LinkedHashMap<>();
+    private final JPanel qualityList = new JPanel();
     private final JPanel pages = new JPanel(new CardLayout());
     private final JPanel cookieList = new JPanel();
     private String page = GENERAL;
@@ -54,11 +60,13 @@ final class SettingsDialog {
         // Two tabs: the options, and one row per site to pick its cookie file
         JPanel general = new JPanel();
         general.setLayout(new BoxLayout(general, BoxLayout.Y_AXIS));
-        pages.add(general, GENERAL);
+        pages.add(scrolling(general), GENERAL);
+        pages.add(qualityPage(), QUALITY);
         pages.add(cookiesPage(), COOKIES);
         JPanel tabs = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
         tabs.setBorder(new EmptyBorder(8, 0, 2, 0));
         tabs.add(new Tab(Lang.key("General"), GENERAL));
+        tabs.add(new Tab(Lang.key("Calidad"), QUALITY));
         tabs.add(new Tab(Lang.key("Cookies"), COOKIES));
         JPanel root = new JPanel(new BorderLayout());
         root.setBorder(new EmptyBorder(6, 20, 20, 20));
@@ -119,6 +127,11 @@ final class SettingsDialog {
         delay.onChange = sec -> {
             if (!loading) host.setRetryDelaySec(sec);
         };
+        quality.onChange = q -> {
+            if (loading) return;
+            host.setQuality(q);
+            siteQualities.values().forEach(Component::repaint); // "Predeterminada (…)" names it
+        };
 
         int menu = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
         InputMap im = root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
@@ -136,15 +149,70 @@ final class SettingsDialog {
         Lang.addListener(this::applyLanguage);
     }
 
+    /** A site's pick in the Calidad tab: its own cap, or null to follow the general one. */
+    private record SitePick(Quality quality) {
+    }
+
+    private static final SitePick[] SITE_PICKS = java.util.stream.Stream.concat(
+            java.util.stream.Stream.of(new SitePick(null)),
+            java.util.Arrays.stream(Quality.values()).map(SitePick::new)).toArray(SitePick[]::new);
+
+    /** "Máxima", "1080p", "2160p (4K)". */
+    private static String qualityText(Quality q) {
+        return switch (q) {
+            case BEST -> Lang.t("Máxima");
+            case P2160 -> "2160p (4K)";
+            default -> q.label();
+        };
+    }
+
+    /** The Calidad tab: the general cap, then one menu per yt-dlp site (gallery-dl takes the original file). */
+    private JComponent qualityPage() {
+        JLabel hint = help(Lang.key("La resolución más alta que se descarga. Si el video no la tiene más baja, se baja la que haya."));
+        hint.setBorder(new EmptyBorder(12, PAD, 0, PAD));
+        qualityList.setLayout(new BoxLayout(qualityList, BoxLayout.Y_AXIS));
+        card(qualityList, Lang.key("General"),
+                option(Lang.key("Calidad predeterminada"), Lang.key("La usan todas las redes sin una propia."), quality));
+        Card card = new Card();
+        boolean first = true;
+        for (Site site : host.qualitySites()) {
+            Choice<SitePick> pick = new Choice<>(SITE_PICKS, p -> p.quality() == null
+                    ? Lang.f("Predeterminada (%s)", qualityText(host.quality())) : qualityText(p.quality()));
+            pick.onChange = p -> {
+                if (!loading) host.setSiteQuality(site, p.quality());
+            };
+            siteQualities.put(site, pick);
+            JLabel name = Lang.text(new JLabel(), host.siteName(site));
+            name.setFont(BASE);
+            card.add(option(name, null, pick), first);
+            first = false;
+        }
+        JLabel h = Lang.upper(new JLabel(), Lang.key("Por red social"));
+        h.setFont(HEADER);
+        h.putClientProperty("role", "header");
+        h.setBorder(new EmptyBorder(14, PAD, 6, 0));
+        JPanel hr = new JPanel(new BorderLayout());
+        hr.add(h);
+        hr.setAlignmentX(Component.LEFT_ALIGNMENT);
+        hr.setMaximumSize(new Dimension(Integer.MAX_VALUE, hr.getPreferredSize().height));
+        qualityList.add(hr);
+        qualityList.add(card);
+        JPanel top = new JPanel(new BorderLayout()); // keeps the cards at their own height
+        top.add(qualityList, BorderLayout.NORTH);
+        JScrollPane scroll = scrolling(top);
+        scroll.setPreferredSize(new Dimension(WIDTH - 40, 420));
+        JPanel page = new JPanel(new BorderLayout());
+        page.add(hint, BorderLayout.NORTH);
+        page.add(scroll, BorderLayout.CENTER);
+        return page;
+    }
+
     /** The Cookies tab: a line of help over a scrolling card with one row per site (filled by showCookieRows). */
     private JComponent cookiesPage() {
         cookieList.setLayout(new BoxLayout(cookieList, BoxLayout.Y_AXIS));
         JPanel top = new JPanel(new BorderLayout()); // keeps the card at its own height when the list is short
         top.add(cookieList, BorderLayout.NORTH);
-        JScrollPane scroll = new JScrollPane(top, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
-                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        scroll.setBorder(null);
-        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        JScrollPane scroll = scrolling(top);
         scroll.setPreferredSize(new Dimension(WIDTH - 40, 420));
         JLabel hint = help(Lang.key("Elige el archivo de cookies de cada red social. Sin elegir, se usa el de Descargas."));
         hint.setBorder(new EmptyBorder(12, PAD, 8, PAD));
@@ -152,6 +220,39 @@ final class SettingsDialog {
         page.add(hint, BorderLayout.NORTH);
         page.add(scroll, BorderLayout.CENTER);
         return page;
+    }
+
+    /** Vertical scroll only when needed; with room to spare it looks like the bare panel. */
+    private static JScrollPane scrolling(JComponent view) {
+        JScrollPane scroll = new JScrollPane(view, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setBorder(null);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        scroll.getVerticalScrollBar().setUI(new DownloadsWindow.GlassScrollBar()); // the main window's thin bar
+        scroll.getVerticalScrollBar().setPreferredSize(new Dimension(10, 0));
+        return scroll;
+    }
+
+    /** pack(), but never taller than the screen: the General tab then scrolls (small screens, big text). */
+    private void fit() {
+        dialog.pack();
+        GraphicsConfiguration gc = dialog.getGraphicsConfiguration();
+        if (gc == null) return;
+        Rectangle screen = gc.getBounds();
+        Insets in = Toolkit.getDefaultToolkit().getScreenInsets(gc);
+        fit(screen.height - in.top - in.bottom - 20);
+        if (dialog.isVisible()) { // keep it on screen after growing
+            int top = screen.y + in.top, bottom = screen.y + screen.height - in.bottom;
+            int y = Math.max(top, Math.min(dialog.getY(), bottom - dialog.getHeight()));
+            if (y != dialog.getY()) dialog.setLocation(dialog.getX(), y);
+        }
+    }
+
+    /** Caps the packed height at max, widening by the scroll bar that then shows. */
+    private void fit(int max) {
+        if (dialog.getHeight() <= max) return;
+        dialog.setSize(dialog.getWidth() + 10, max); // GlassScrollBar's width
+        dialog.validate();
     }
 
     /** One row per site: its name over the file in use, with "Elegir…" (and "Quitar" when the file was picked). */
@@ -213,7 +314,7 @@ final class SettingsDialog {
             default -> Lang.t("InstaTray se abre sola cuando inicias sesión.");
         });
         startupHelp.setToolTipText(status.state() == Autostart.State.OTHER ? status.other() : null);
-        if (dialog.isVisible()) dialog.pack();
+        if (dialog.isVisible()) fit();
     }
 
     private void flipAutostart() {
@@ -285,10 +386,10 @@ final class SettingsDialog {
         if (autostart != null) showAutostart(autostart);
         if (dialog.isVisible()) host.cookiesSummary(text -> {
             cookies.setText(text);
-            dialog.pack();
+            fit();
         });
         dialog.getContentPane().repaint();
-        if (dialog.isVisible()) dialog.pack();
+        if (dialog.isVisible()) fit();
     }
 
     /** Re-reads every value, shows the dialog (blocks: it is modal). */
@@ -297,12 +398,12 @@ final class SettingsDialog {
         cookies.setText(Lang.t("Buscando cookies…"));
         host.cookiesSummary(text -> {
             cookies.setText(text);
-            dialog.pack(); // the summary is usually wider than "Buscando cookies…"
+            fit(); // the summary is usually wider than "Buscando cookies…"
         });
         host.cookieRows(this::showCookieRows);
         host.autostart(this::showAutostart);
         applyTheme();
-        dialog.pack();
+        fit();
         dialog.setLocationRelativeTo(dialog.getOwner());
         dialog.setVisible(true);
     }
@@ -311,7 +412,7 @@ final class SettingsDialog {
         install.setEnabled(false);
         host.installTools(text -> {
             tools.setText(text);
-            dialog.pack();
+            fit();
         }, () -> install.setEnabled(true));
     }
 
@@ -333,6 +434,8 @@ final class SettingsDialog {
         delay.set(host.retryDelaySec());
         appearance.set(host.appearance());
         language.set(host.language());
+        quality.set(host.quality());
+        siteQualities.forEach((site, pick) -> pick.set(new SitePick(host.siteQuality(site))));
         loading = false;
     }
 
@@ -343,7 +446,7 @@ final class SettingsDialog {
     }
 
     private static void paint(Component c, Theme.Palette p) {
-        if (c instanceof JPanel) c.setBackground(p.window());
+        if (c instanceof JPanel || c instanceof JViewport) c.setBackground(p.window());
         if (c instanceof JLabel l) {
             Object role = l.getClientProperty("role");
             l.setForeground("help".equals(role) || "header".equals(role) ? p.secondary() : p.text());
@@ -385,8 +488,10 @@ final class SettingsDialog {
         text.setOpaque(false);
         text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
         text.add(title);
-        text.add(Box.createVerticalStrut(2));
-        text.add(help);
+        if (help != null) {
+            text.add(Box.createVerticalStrut(2));
+            text.add(help);
+        }
         JPanel row = new JPanel(new GridBagLayout());
         row.setOpaque(false);
         row.setBorder(new EmptyBorder(10, PAD, 10, PAD));
@@ -580,6 +685,16 @@ final class SettingsDialog {
                     cp.printAll(g);
                     g.dispose();
                     ImageIO.write(img, "png", new File(dir, dark ? "settings-dark.png" : "settings-light.png"));
+                    s.fit(480); // a short screen: the General tab scrolls
+                    DownloadsWindow.layoutAll(cp);
+                    BufferedImage shortImg = new BufferedImage(cp.getWidth() * 2, cp.getHeight() * 2, BufferedImage.TYPE_INT_ARGB);
+                    g = shortImg.createGraphics();
+                    g.scale(2, 2);
+                    cp.printAll(g);
+                    g.dispose();
+                    ImageIO.write(shortImg, "png", new File(dir, dark ? "settings-short-dark.png" : "settings-short-light.png"));
+                    s.dialog.pack();
+                    DownloadsWindow.layoutAll(cp);
                     s.showPage(COOKIES);
                     s.host.cookieRows(s::showCookieRows);
                     DownloadsWindow.layoutAll(cp);
@@ -588,6 +703,13 @@ final class SettingsDialog {
                     cp.printAll(g);
                     g.dispose();
                     ImageIO.write(img, "png", new File(dir, dark ? "settings-cookies-dark.png" : "settings-cookies-light.png"));
+                    s.showPage(QUALITY);
+                    DownloadsWindow.layoutAll(cp);
+                    g = img.createGraphics();
+                    g.scale(2, 2);
+                    cp.printAll(g);
+                    g.dispose();
+                    ImageIO.write(img, "png", new File(dir, dark ? "settings-quality-dark.png" : "settings-quality-light.png"));
                     s.dialog.dispose();
                 }
             } catch (Exception e) {

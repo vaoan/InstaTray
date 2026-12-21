@@ -44,3 +44,10 @@ Abrir al iniciar sesión	Open at login
 Ahora abre otra copia: %s. Pulsa para que abra esta.	It now opens another copy: %s. Click to make it open this one.
 Solo con la app instalada.	Only with the installed app.
 InstaTray se abre sola cuando inicias sesión.	InstaTray opens by itself when you sign in.
+Calidad	Quality
+Máxima	Best
+La resolución más alta que se descarga. Si el video no la tiene más baja, se baja la que haya.	The highest resolution downloaded. If the video has nothing that low, whatever it has is downloaded.
+Calidad predeterminada	Default quality
+La usan todas las redes sin una propia.	Used by every site without one of its own.
+Por red social	Per site
+Predeterminada (%s)	Default (%s)

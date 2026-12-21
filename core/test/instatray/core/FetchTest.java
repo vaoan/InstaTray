@@ -73,6 +73,12 @@ public class FetchTest {
         Check.that("noCookies", !plain.contains("--cookies"), plain.toString());
         // a file left by a run that died in its fixup (disk full) gets fixed when the link is retried
         Check.eq("fixupForce", "force", after(plain, "--fixup"));
+        Check.eq("qualityBest", "bv*+ba/b", after(plain, "-f"));
+        List<String> capped = Fetch.command(new Fetch.Request(YT, dir, null, null, null, Quality.P720), tools, null);
+        Check.eq("qualityCap", "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b", after(capped, "-f"));
+        Check.eq("qualityNullIsBest", Quality.BEST, new Fetch.Request(YT, dir, null, null, null, null).quality());
+        Check.eq("qualityParse", Quality.P1080, Quality.parse("P1080"));
+        Check.eq("qualityParseUnknown", Quality.BEST, Quality.parse("8K"));
 
         List<String> tagged = Fetch.command(new Fetch.Request(YT, dir, "chat 5%", null, null), tools, Path.of("/c.txt"));
         Check.eq("ytDlpNameTag", dir + "/%(title).80B_[%(id)s] [chat 5%%].%(ext)s", after(tagged, "-o"));

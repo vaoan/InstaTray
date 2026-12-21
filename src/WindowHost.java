@@ -82,6 +82,23 @@ interface WindowHost {
 
     void setRetryDelaySec(int sec);
 
+    /** Ajustes → Calidad: the cap every site uses unless it has its own. */
+    instatray.core.Quality quality();
+
+    void setQuality(instatray.core.Quality q);
+
+    /** The sites a quality applies to (yt-dlp's; gallery-dl takes the original file). */
+    List<instatray.core.Site> qualitySites();
+
+    /** The site's own cap, null when it follows the general one. */
+    instatray.core.Quality siteQuality(instatray.core.Site site);
+
+    /** q null: back to the general one. */
+    void setSiteQuality(instatray.core.Site site, instatray.core.Quality q);
+
+    /** The site's name as a Spanish Lang key (catch-alls are translated where shown). */
+    String siteName(instatray.core.Site site);
+
     void chooseVideosDir(java.awt.Window owner);
 
     /** Cookie files found in Downloads, computed off the EDT (it may trigger the privacy prompt). */

@@ -73,7 +73,17 @@ public final class Fetch {
      *                link's cookies, deleted afterwards
      * @param limit   nullable: no time limit; otherwise the download is stopped (and FAILED) after this long
      */
-    public record Request(Link link, Path outDir, String nameTag, Path cookies, Duration limit) {}
+    public record Request(Link link, Path outDir, String nameTag, Path cookies, Duration limit, Quality quality) {
+        /** quality: null means {@link Quality#BEST}. */
+        public Request {
+            if (quality == null) quality = Quality.BEST;
+        }
+
+        /** Best quality (the 1.0 signature). */
+        public Request(Link link, Path outDir, String nameTag, Path cookies, Duration limit) {
+            this(link, outDir, nameTag, cookies, limit, Quality.BEST);
+        }
+    }
 
     /** What a running download reports. Called from a thread {@link #run} starts, one call at a time. */
     public interface Listener {
@@ -220,7 +230,7 @@ public final class Fetch {
                         + " %(progress.speed)s %(progress.eta)s",
                 "--no-playlist",
                 "--match-filter", "!is_live", // never start recording a live stream
-                "-f", "bv*+ba/b",
+                "-f", r.quality().ytDlpFormat(), // within the chosen cap, else whatever there is
                 // H.264 + AAC first: QuickTime on Apple Silicon cannot play AV1/VP9
                 "-S", "vcodec:h264,res,acodec:aac",
                 "--merge-output-format", "mp4",

@@ -1373,6 +1373,15 @@ final class DownloadsWindow {
         @Override public int maxRetries() { return 2; }
         @Override public void setMaxRetries(int n) {}
         @Override public int retryDelaySec() { return 30; }
+        private instatray.core.Quality previewQuality = instatray.core.Quality.P1080;
+        @Override public instatray.core.Quality quality() { return previewQuality; }
+        @Override public void setQuality(instatray.core.Quality q) { previewQuality = q; }
+        @Override public List<Site> qualitySites() { return List.of(Site.INSTAGRAM, Site.YOUTUBE, Site.TIKTOK, Site.TWITCH); }
+        @Override public instatray.core.Quality siteQuality(Site site) {
+            return site == Site.YOUTUBE ? instatray.core.Quality.P720 : null;
+        }
+        @Override public void setSiteQuality(Site site, instatray.core.Quality q) {}
+        @Override public String siteName(Site site) { return site.label(); }
         @Override public void setRetryDelaySec(int sec) {}
         @Override public void chooseVideosDir(Window owner) {}
         @Override public void cookiesSummary(Consumer<String> onEdt) { onEdt.accept("Cookies: Instagram, YouTube (2 de 26 sitios)"); }

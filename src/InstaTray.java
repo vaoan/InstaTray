@@ -28,6 +28,7 @@ import java.util.LinkedList;
 import java.awt.desktop.AppReopenedListener;
 import instatray.core.Cookies;
 import instatray.core.Engine;
+import instatray.core.Quality;
 import instatray.core.Fetch;
 import instatray.core.Link;
 import instatray.core.Links;
@@ -62,6 +63,9 @@ public final class InstaTray implements WindowHost {
     private static final Path DOWNLOADS = Platform.downloadsDir();
     /** Cookie files picked in Ajustes → Cookies (setting "cookies.<SITE>"); they win over the ones in Downloads. */
     private final Map<Site, Path> chosenCookies = new ConcurrentHashMap<>();
+    /** Ajustes → Calidad: the general cap, and the sites that have their own (absent = the general one). */
+    private volatile Quality quality = Quality.BEST;
+    private final Map<Site, Quality> siteQualities = new ConcurrentHashMap<>();
     private static final Path STATE_DIR = Platform.stateDir();
     private static final Path HISTORY = STATE_DIR.resolve("downloaded.txt");
     private static final Path SETTINGS = STATE_DIR.resolve("settings.properties");
@@ -173,6 +177,11 @@ public final class InstaTray implements WindowHost {
         for (Site site : Site.named()) {
             String file = settings.getProperty("cookies." + site.name(), "");
             if (!file.isBlank()) chosenCookies.put(site, Paths.get(file));
+        }
+        quality = Quality.parse(settings.getProperty("quality"));
+        for (Site site : Site.values()) {
+            String q = settings.getProperty("quality." + site.name());
+            if (q != null) siteQualities.put(site, Quality.parse(q));
         }
         loadJobs();
 
@@ -514,6 +523,44 @@ public final class InstaTray implements WindowHost {
     public void setRetryDelaySec(int sec) {
         retryDelaySec = sec;
         saveSetting("retryDelaySec", String.valueOf(sec));
+    }
+
+    @Override
+    public Quality quality() {
+        return quality;
+    }
+
+    @Override
+    public void setQuality(Quality q) {
+        quality = q;
+        saveSetting("quality", q.name());
+    }
+
+    @Override
+    public List<Site> qualitySites() {
+        return Arrays.stream(Site.values()).filter(s -> s.engine() == Engine.YT_DLP).toList();
+    }
+
+    @Override
+    public Quality siteQuality(Site site) {
+        return siteQualities.get(site);
+    }
+
+    @Override
+    public void setSiteQuality(Site site, Quality q) {
+        if (q == null) siteQualities.remove(site);
+        else siteQualities.put(site, q);
+        saveSetting("quality." + site.name(), q == null ? null : q.name());
+    }
+
+    @Override
+    public String siteName(Site site) {
+        return folderName(site);
+    }
+
+    /** The cap a download of this site uses: its own, else the general one. */
+    private Quality qualityFor(Site site) {
+        return siteQualities.getOrDefault(site, quality);
     }
 
     @Override
@@ -1272,7 +1319,9 @@ public final class InstaTray implements WindowHost {
             job.percent = gallery ? -1 : 0;
             updateTrayIcon();
             setStatus(Lang.key("Descargando %s…"), name);
-            log("Downloading " + link.url() + (cookies != null ? " with cookies " + cookies : " without cookies"));
+            Quality cap = gallery ? Quality.BEST : qualityFor(site);
+            log("Downloading " + link.url() + (cookies != null ? " with cookies " + cookies : " without cookies")
+                    + (cap == Quality.BEST ? "" : ", up to " + cap.label()));
 
             String ffmpeg = findBin("ffmpeg");
             ToolPaths tools = new ToolPaths(findBin("yt-dlp"), findBin("gallery-dl"), ffmpeg);
@@ -1286,7 +1335,7 @@ public final class InstaTray implements WindowHost {
                 result = new Fetch.Result(Fetch.Outcome.CANCELLED, Fetch.CANCELLED, List.of(), "");
             } else {
                 try {
-                    result = Fetch.run(new Fetch.Request(link, outDir, null, cookies, null), tools, listener(job, name));
+                    result = Fetch.run(new Fetch.Request(link, outDir, null, cookies, null, cap), tools, listener(job, name));
                 } finally {
                     synchronized (fetchLock) {
                         fetching = null;

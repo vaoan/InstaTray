@@ -170,7 +170,9 @@ Descargas con un nombre que mencione el sitio (como las exporta la extensión: `
 
 Botón **Ajustes** de la ventana (o ⌘,). Los cambios se aplican al momento. Está ordenada como los Ajustes del
 Sistema de macOS: una tarjeta redondeada por sección y una fila por opción, con su nombre y una ayuda gris a la
-izquierda y el control a la derecha (interruptor, menú o botón), todos en la misma columna.
+izquierda y el control a la derecha (interruptor, menú o botón), todos en la misma columna. Tiene tres pestañas:
+*General*, *Calidad* y *Cookies*. Si la pantalla es baja, la ventana no crece más que ella y su contenido se
+desplaza con una barra fina.
 
 Todas se guardan en `~/Library/Application Support/InstaTray/settings.properties`.
 
@@ -186,6 +188,12 @@ Todas se guardan en `~/Library/Application Support/InstaTray/settings.properties
 | Abrir al iniciar sesión (*Inicio*) | según el instalador | Hace que el sistema abra InstaTray al iniciar sesión (ver "Arrancar al iniciar sesión"). Si el inicio automático apunta a **otra copia** de la app, la fila lo dice y un clic lo cambia a esta |
 | Reintentos automáticos | 2 (0–5) | Si falla por algo temporal, reintenta en silencio |
 | Espera entre reintentos | 30 s (10 s, 30 s, 1 min, 5 min) | Crece en cada intento: 1×, 2×, 3×… |
+| Calidad predeterminada (*Calidad*) | Máxima | Resolución más alta que se baja: *Máxima*, 2160p (4K), 1440p, 1080p, 720p, 480p o 360p |
+| Calidad por red social (*Calidad*) | Predeterminada | Cada red puede tener su propia calidad; *Predeterminada (…)* sigue a la general |
+
+**Calidad:** es un tope, no una exigencia. Se baja la mejor versión que no pase de esa resolución (H.264 primero, para
+QuickTime); si el video no tiene ninguna tan baja, se baja igual con la que haya. Solo aplica a los sitios que bajan
+con yt-dlp: los de gallery-dl (Pixiv, FANBOX, Fantia…) siempre bajan el archivo original.
 
 **Requisitos:** muestra «Todo instalado ✓» o qué falta (yt-dlp, gallery-dl, ffmpeg, deno). El botón **Instalar o
 actualizar** instala lo que falte con Homebrew y actualiza los cuatro. La cola sigue mientras se baja la actualización y
@@ -349,13 +357,13 @@ Lo que reconoce enlaces, elige cookies y baja **un** video con yt-dlp o gallery-
 <dependency>
   <groupId>com.github.vaoan</groupId>
   <artifactId>InstaTray</artifactId>
-  <version>core-1.0.0</version>
+  <version>core-1.0.3</version>
 </dependency>
 ```
 
 - `Links.find(texto)`: los enlaces de video de los sitios conocidos.
 - `Cookies.find(carpeta, sitio)`: el archivo de cookies del sitio en la carpeta que elijas.
-- `Fetch.run(pedido, herramientas, oyente)`: baja el enlace y avisa el progreso. Para cancelar, se interrumpe el hilo que lo llamó.
+- `Fetch.run(pedido, herramientas, oyente)`: baja el enlace y avisa el progreso. El pedido puede llevar una `Quality` (tope de resolución; sin ella, la máxima). Para cancelar, se interrumpe el hilo que lo llamó.
 - La biblioteca **no instala nada**: quien la usa le dice dónde están yt-dlp, gallery-dl y ffmpeg (`Tools`).
 
 Cada versión es una etiqueta `core-X.Y.Z` del repositorio. Licencia: BSD Zero Clause (`LICENSE`).
