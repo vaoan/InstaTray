@@ -12,17 +12,17 @@ User-facing docs (Spanish) are in README.md — keep it in sync with every featu
 ## Engine library (`core/`, package `instatray.core`)
 The download engine is a separate library that depends on nothing but the JDK (no AWT/Swing/`Lang`/`AeroIcon`: those
 stay in the app). Unichat (another app of the user's) uses it through JitPack, so its public API is a contract: add,
-don't rename. Texts are English/tool words; the app translates (`InstaTray.display/label/folderName`, the `Fetch.*`
-reason constants mapped in `download()`).
+don't rename. Texts are English/tool words; the app translates (`SiteNames.display/label/folderName`, the `Fetch.*`
+reason constants mapped in `DownloadQueue.reasonText`).
 - `Site` (+ `Engine`): engine, label (catch-alls: "Other sites"/"Embedded video"; the app's Spanish names and
-  subfolders come from `InstaTray.folderName`), yt-dlp template, cookie keys/domains, `Site.named()`.
+  subfolders come from `SiteNames.folderName`), yt-dlp template, cookie keys/domains, `Site.named()`.
 - `Link` (`site, key, url`; `libraryName()` = extractor/category of catch-alls). `Links` — `RULES`, `find`,
   `otherCandidates`, `pageVideos`/`PageVideos`, `bestQualities`, `resolveUrl`, `host`, `baseDomain`, `shortKey`.
 - `Cookies` — `find(dir, site)`, `forDomain(dir, domain)`, `forLink`, `domainsFor`, `writeSite`, `writeDomain`,
   `lineIn`. The folder is a parameter (InstaTray passes `~/Downloads`).
 - `Probe` — the catch-all probes (`links(urls, withEmbeds)`, cached); the app gives it the Python per tool
-  (`libraryPython`: Homebrew shebang via `Probe.shebangPython`, or the Windows venv), its env and its log.
-- `Tools` — paths of yt-dlp / gallery-dl / ffmpeg (null = missing) + `environment()` (the app's: `toolEnvironment()`).
+  (`ToolSetup.libraryPython`: Homebrew shebang via `Probe.shebangPython`, or the Windows venv), its env and its log.
+- `Tools` — paths of yt-dlp / gallery-dl / ffmpeg (null = missing) + `environment()` (the app's: `ToolSetup.toolEnvironment()`).
   The library never installs anything.
 - `Fetch` — `run(Request(link, outDir, nameTag, cookies, limit), tools, listener)` → `Result(outcome, reason, files,
   title)`; `command(...)` builds the command line (public for tests); `Listener` gets progress/title/raw lines (+
@@ -31,6 +31,10 @@ reason constants mapped in `download()`).
   consumed. `nameTag` adds " [tag]" before the extension (InstaTray passes null: names unchanged). The tool gets a
   temporary filtered cookie copy, deleted afterwards. `Failure` classifies failures (permanent vs retry).
   `toPlayableMp4` (gallery-dl results; the app calls it).
+- Behind `Fetch` (package-private, free to change; `Fetch`'s public methods only forward to them): `Commands` (the
+  command lines), `FetchOutput` (reads the running tool: one small method per kind of line), `CookieCopy`
+  (try-with-resources temp copy), `Leftovers` (partials, `isLeftover`, `lowOnSpace`), `Media` (`plannedHeight`,
+  `videoHeight`, `toPlayableMp4`), `Processes.killAndWait`. Behind `Links.pageVideos`: `PageScan`.
 - `Quality` — resolution cap (BEST, P2160…P360): `ytDlpFormat()` = `bv*[height<=N]+ba/b[height<=N]/bv*+ba/b` (within
   the cap, else anything; the `-S` H.264-first sort is unchanged). `Request` has a 6th component `quality` (null =
   BEST); the 5-argument constructor stays (Unichat). gallery-dl ignores it (original files).
@@ -50,20 +54,47 @@ reason constants mapped in `download()`).
 - `core/test/instatray/core/*Test.java` — plain-main tests (`Check`), temp dirs and fake tool shell scripts only.
 
 ## Files
-- `src/InstaTray.java` — tray, clipboard, queue (`pending` + worker thread), `download()` (tools check/install →
-  `Cookies` → `Fetch.run` → job/tray/status/retries), settings, tool installation, control channel; implements
-  `WindowHost`. `cancel()` interrupts the worker only while it is inside `Fetch.run` (`fetchLock`/`fetching`).
+- The app is small parts wired in `src/InstaTray.java` (user asked for clean/DRY/SOLID/KISS, 2026-12-21; it was one
+  2,200-line class). Keep it so: a new feature goes in the part that owns it, or in a new one; nothing but wiring
+  and the control channel's commands (`control()`) goes back into `InstaTray`.
+  - `Prefs` — everything chosen in Ajustes + the tray switches, in memory; each setter saves its key (`Prefs.Store`:
+    `DISK` = `Settings`, `memory()` for previews/tests) and tells `onChange(key)` listeners. The windows read and
+    change it directly (no pass-through methods). `watching` is session-only.
+  - `TrayUi` (implements `Ui`) — icon, menu, status line, badge, tooltip (`tooltip()`, throttled `refreshTooltip()`),
+    notifications, native helper/AWT fallback. Reads the queue through `TrayUi.Source`.
+  - `DownloadQueue` (implements `QueueHost`, `TrayUi.Source`, `ToolSetup.Gate`) — jobs list (jobs.tsv), `pending`
+    + the worker thread (`takeNext` → `download` → `fetch` / `finish` / `fail`), history (downloaded.txt), retries,
+    `reasonText` (the `Fetch.*` reasons in the user's words). `cancel()` interrupts the worker only while it is
+    inside `Fetch.run` (`fetchLock`/`fetching`). Tested without the worker in `DownloadQueueTest`.
+  - `LinkIntake` (implements `IntakeHost`) — clipboard watcher (`poll`), `handle(text, force)`, pasted pages
+    (`pageLinks`), the catch-all `Probe`, the notice of skipped links, `copyToClipboardSilently`.
+  - `ToolSetup` — finding (`findBin`, `locate()` → `Tools` for Fetch, `toolEnvironment()`, `libraryPython`),
+    installing and upgrading the tools (`ensureTools`, `installTools`, `upgradeSteps`, `runInstall`), Homebrew's
+    own install, `connectPixiv()`. Reaches the app through `Ui` and `ToolSetup.Gate` only.
+  - `Setup` (implements `SetupHost`: cookies rows, residue, autostart, tools, folder/cookie pickers) and `JobFiles`
+    (implements `ActionsHost`: `inspect`, `extractAudio`) — the slow answers the dialogs ask for, given on the EDT.
+  - `CookieFiles` (chosen file vs Downloads), `ControlChannel` (single instance + the loopback port), `Opener`
+    (open/reveal/`playablePath`), `Proc` (every process the app runs or starts: never `new ProcessBuilder` elsewhere,
+    except the long-running ones — tools with live output, ffmpeg, the native helper), `Pickers`, `Settings`
+    (settings.properties), `Log` (`Log.to(null)` in tests: never write into the user's log), `SiteNames`
+    (`display`/`folderName`/`label`), `Format` (`bytes`, `path`, `found`).
+  - Host interfaces are split by who asks: `QueueHost` + `IntakeHost` (DownloadsWindow), `ActionsHost` + `QueueHost`
+    (ActionsDialog), `SetupHost` + `Prefs` (SettingsDialog). `PreviewHost` implements all four for `--preview`.
+  - Widgets, one file each: `PillButton` (+ `paintButton`, `ellipsize`), `Switch`, `Choice`, `Chip`, `Glyph`,
+    `GlassPanel`, `GlassScrollBar`, `PlaceholderField`, `NoticeBanner`, `JobRows` (the list, its renderer and mouse;
+    `JobRows.Clicks`), `Form` (cards/option rows of both dialogs), `Menus`, `Dialogs` (confirm), `Fonts`, `Previews`,
+    `Keys` (window shortcuts; `closeWith` = Esc + ⌘W).
 - `src/Job.java` — one download: status (QUEUED/DOWNLOADING/DONE/FAILED/CANCELLED), percent, retry attempt,
   `notBefore`, title, yt-dlp output (session only), announced destinations; persisted as TSV (9 columns, the 9th is
   the title; older 7/8-column lines still load). `bytes` (file size) is computed at load/after download, not saved.
 - `src/DownloadsWindow.java` — the only window: link field, filter chips, one painted row per job (buttons in a fixed
   column from `JobView.buttonBounds`), contextual footer, collapsible "Detalles" (yt-dlp output); polls every 500 ms;
-  selection follows `Job` objects. Talks to the app only through `WindowHost`.
+  selection follows `Job` objects. Talks to the app only through `QueueHost`, `IntakeHost` and `Prefs`.
 - `src/SettingsDialog.java` — "Ajustes" (⌘,), tabs General / Calidad / Cookies; each page scrolls
   (`scrolling()`, `GlassScrollBar`) and `fit()` = pack capped at the screen height (user asked for scroll when
   needed). Calidad (user asked): general cap (setting `quality`) + one menu per yt-dlp site (`quality.<SITE>`, absent =
   "Predeterminada (…)"). System Settings layout: a rounded `Card` per section (Apariencia, Carpeta, …), one `option()`
-  row each (title + grey help left, control right: `DownloadsWindow.Switch`, `Choice` pill menu, `PillButton`;
+  row each (title + grey help left, control right: `Switch`, `Choice` pill menu, `PillButton`;
   menus and "Cambiar…" share `CONTROL_W`). Folder, clipboard, embeds, retries, notifications, cookie status,
   "Instalar o actualizar" (`installTools`: brew install missing + brew upgrade the four tools; no lock —
   runInstall waits for the running download, which may call ensureTools). No Homebrew → the button installs it too
@@ -73,12 +104,19 @@ reason constants mapped in `download()`).
   ✕/🗑; also the context menu), user asked for it: watch/reveal, file still at its path, quality of the file
   (`Fetch.videoHeight`: ffprobe next to ffmpeg) vs Ajustes vs today (`Fetch.plannedHeight`: same -f/-S with `--print
   %(height)s`, no download) → "Borrar y volver a bajar" only when `Inspection.canRedownload()` (file exists AND
-  differs; rule tested in JobViewTest), confirm, `WindowHost.redownload` deletes `job.files` and enqueues. Reuses
+  differs; rule tested in JobViewTest), confirm, `QueueHost.redownload` deletes `job.files` and enqueues. Reuses
   SettingsDialog's package-private card/option/help helpers. `ActionsDialog --preview DIR`.
-  "Borrar archivo" (also context menu, `JobView.canDeleteFile`; user asked): `WindowHost.deleteFiles` deletes for
+  "Borrar archivo" (also context menu, `JobView.canDeleteFile`; user asked): `QueueHost.deleteFiles` deletes for
   good (no Trash), keeps the row (→ `missing`), and removes the `.InstaTray-play` hard link (else no space is freed);
-  redownload does the same. Confirm with No by default (`DownloadsWindow.confirmDeleteFile`).
-- A DONE row whose file is gone (`Job.missing`, not persisted; `WindowHost.checkFiles()` every 3 s while the window
+  redownload does the same. Confirm with No by default (`Dialogs.confirmDeleteFile`).
+- `src/AudioExtract.java` — Acciones → Sonido → "Extraer" (user asked: "the sound with the same quality it was
+  downloaded with, using different encoders but always the one that compresses best"). Read as: never lose
+  quality, smallest file that keeps it. Lossy sound (AAC/Opus/MP3: nearly always) = stream copy into its own
+  format (`.m4a`, `.opus`, `.mp3`, else `.mka`); lossless sound (PCM/FLAC/ALAC…) = every lossless ffmpeg encoder
+  competes (FLAC -12, ALAC, TTA, WavPack; float PCM only WavPack) and the smallest stays. Never add a lossy
+  encoder here. Next to the video, never overwrites (ALREADY_THERE; second click reveals it); temp files
+  `<video>.soundN.temp.<ext>`. `ActionsHost.extractAudio`; pure parts in `AudioExtractTest`.
+- A DONE row whose file is gone (`Job.missing`, not persisted; `QueueHost.checkFiles()` every 3 s while the window
   shows, and at load) looks like a failure: red "El video ya no está en la carpeta", Abrir página + Reintentar
   (user asked).
 - Ajustes → Mantenimiento → "Limpiar residuos" (user asked): `findResidue` → confirm (No default) →
@@ -88,7 +126,7 @@ reason constants mapped in `download()`).
   files modified < 10 min ago. Space counts 0 for hard links whose video remains. If TCC refuses listing the videos
   folder, `folderUnreadable` says so. Tests clean their temp dirs (`Check.tempDir`).
 - Ajustes → Cookies: each row also has a switch to turn the site off (user asked; with or without cookies): setting
-  `site.<SITE>=off`, `sitesOff`; `handleText` skips their links unless `force` (window field, "Descargar enlace
+  `site.<SITE>=off`, `Prefs.siteOn`; `LinkIntake.handle` skips their links unless `force` (window field, "Descargar enlace
   copiado ahora", control `get`), and the startup notice leaves them out. Named sites only (catch-alls keep their
   own switches).
 - Tray menu (user trimmed it): status line, Vigilar portapapeles, Avisar si falla, Descargar enlace copiado ahora,
@@ -96,7 +134,6 @@ reason constants mapped in `download()`).
   controls; the idle status is "Listo — copia un enlace de video" (not "Vigilando portapapeles", which repeated
   the switch under it).
 - `src/JobView.java` — pure presentation rules (filters, row actions, grey status line, footer, empty texts); tested.
-- `src/WindowHost.java` — what the windows need from the app; `DownloadsWindow.PreviewHost` is the stub for previews.
 - `src/Theme.java` — light/dark palettes; `Mode` = Ajustes "Tema" (Sistema/Claro/Oscuro, setting `appearance`, user
   asked for it); the system appearance is read at startup and every 3 s only while the window is visible.
 - `src/Glass.java` — the Liquid Glass skin (macOS 26 style; user asked for "ultra modern", replacing the earlier
@@ -105,6 +142,11 @@ reason constants mapped in `download()`).
   The 40 ms animation timer runs only while a download row is shown; the list repaints only when a row changes
   (idle window ≈ 0.7 % CPU — keep it that way).
 - `test.sh` + `test/*Test.java` (+ `core/test/`) — plain `main` tests (no JUnit), headless. Run `./test.sh` before committing.
+  They pass on Windows too (`JAVA_HOME=<a JDK 21> bash ./test.sh` in Git Bash; user asked): what needs macOS/Linux
+  prints `SKIP …` instead of failing (to run those too from Windows: copy the tree into WSL and run `test.sh`
+  there with a Linux JDK 21 — 477 PASS, 0 SKIP on 2026-12-21) — FetchTest's fake tools (shell scripts; `Check.POSIX`), the shebang reader,
+  ResidueTest's symbolic-link traps (need a privilege) and hard-link count (`Residues.HAS_LINK_COUNT`). Expected
+  paths are built with `Paths.get(…)`, never written with "/".
 - `src/AeroIcon.java` — procedural Liquid Glass squircle icons (name kept from the old orbs); one `Palette` per `Site` with the same enum name (`AeroIcon.palette(site)`; kept out of the library).
 - `src/NativeBar.java` + `src/InstaTrayBar.swift` (→ `Contents/Resources/InstaTrayBar`, built by `swiftc` in build.sh):
   the menu-bar item drawn natively (user wanted the least margin: TrayIcon is 45pt wide = 21pt + Java's fixed 12pt
@@ -150,7 +192,7 @@ reason constants mapped in `download()`).
 - `--filter` keeps only video/animation extensions (zip = Pixiv ugoira, `--ugoira mp4`); non-mp4 results go through
   `Fetch.toPlayableMp4()` (ffmpeg → H.264/AAC). Filename `{category}_{id}{num:?_//}.{extension}`.
 - Pixiv needs `gallery-dl oauth:pixiv` once (token cached by gallery-dl); no menu item (user removed it): the first Pixiv
-  download failing for lack of a token opens Terminal (`connectPixiv()`, once per session).
+  download failing for lack of a token opens Terminal (`ToolSetup.connectPixiv()`, once per session).
 - Deliberately NOT supported (re-host others' work without permission): Kemono, Coomer, nhentai, ExHentai, Hitomi,
   manga aggregators, boorus. Never add `generic:impersonate` / anti-bot workarounds, and don't reuse
   `cf_clearance`/browser cookies or impersonation to get past Cloudflare or similar blocks.
@@ -158,7 +200,7 @@ reason constants mapped in `download()`).
 ## Catch-all sites
 - `Links.otherCandidates()` picks URLs no rule matched and whose host isn't a named site's (so profiles/channels/live
   pages of named sites stay ignored), skipping bare home pages; max 5 per clipboard change.
-- `probeLibraries()` → `Probe.links()` runs `YT_DLP_PROBE` / `GALLERY_DL_PROBE` with each formula's own Python (shebang of the
+- `LinkIntake.linksIn()` → `Probe.links()` runs `YT_DLP_PROBE` / `GALLERY_DL_PROBE` with each formula's own Python (shebang of the
   Homebrew script, `-I`), cached per URL. yt-dlp: first suitable extractor (as yt-dlp picks), not Generic, `working()`,
   `_RETURN_TYPE` "video", or "any" without playlist/user/channel/tab/… in its name. gallery-dl: category in
   `CREATOR_PLATFORMS` and a single-post subcategory. Never widen gallery-dl past creator platforms (policy below).
@@ -167,7 +209,7 @@ reason constants mapped in `download()`).
   `OTHER` adds `--playlist-items 1:10`.
 - `EMBED` ("Video embebido", setting `embeds`, default off, user asked for it to study generic embedded-video
   downloads): URLs whose first suitable yt-dlp extractor is Generic (probe prints `*`, kept in `genericUrls`, checked
-  after gallery-dl). Key `embed:<host>:<url hash>`. Prints `FOUND …` (app's `describeFound()`, translated) into "Qué pasó".
+  after gallery-dl). Key `embed:<host>:<url hash>`. Prints `FOUND …` (app's `Format.found()`, translated) into "Qué pasó".
   No-video/404 results fail silently (no notification). No site-specific workarounds; never tailor it to piracy
   sites.
 - Pasted HTML (`Links.looksLikeHtml`: page source in the plain text, or the `allHtmlFlavor` of a rich copy via
@@ -182,8 +224,8 @@ reason constants mapped in `download()`).
   (images/audio/css/js/subtitles; JSON-LD contentUrl also names images) skipped. No Referer/anti-bot tricks.
   No real/headless browser to fetch the "real" video from pasted HTML (same bypass). Instead: EMBED 403 → permanent "no deja bajar este video fuera de su página" and `Job.page` (8th TSV column) keeps
   the pasted page, which the row's "Abrir página" opens so the user can save it by hand.
-- Window link field (`WindowHost.submit`) and tray "Descargar enlace copiado ahora" call `handleText(text, force=true)`:
-  re-download allowed and EMBED allowed even with `embeds` off (`probeLibraries(urls, embeds || force)`). Control channel `get TEXT` does the same.
+- Window link field (`IntakeHost.submit`) and tray "Descargar enlace copiado ahora" call `LinkIntake.handle(text, force=true)`:
+  re-download allowed and EMBED allowed even with `embeds` off (`linksIn(text, embeds || force)`). Control channel `get TEXT` does the same.
 
 ## Windows
 - Windows support added 2026-10-26, never tested on a real Windows (no Windows VM available): keep the logic in
@@ -241,7 +283,7 @@ Measured idle, window closed (2026-12-21): ~33 MB RSS, ~0.1 % CPU, ~3 wakeups/s,
   "instance" control thread is NOT a daemon — it is what keeps the JVM alive (the native bar holds no AWT resource;
   with only daemon threads AWT shut the app down after a few seconds).
 - Clipboard: the Swift helper checks `NSPasteboard.changeCount` each second and prints `clip` (once at start too);
-  `pollClipboard` reads the clipboard only after one (`NativeBar.takeClipboardChange`). No helper → 1 s polling.
+  `LinkIntake.poll` reads the clipboard only after one (`TrayUi.clipboardMayHaveChanged`). No helper → 1 s polling.
 - Native menu mirrored on change (`menuChanged()` after setLabel/setState) + 15 s safety timer, not every 500 ms.
 - The window's 500 ms poll stops when hidden, restarts in `show()`. The worker waits on `pending` with no tick:
   until notified (enqueue/resume/tools done) or the next retry's `notBefore`.
@@ -261,8 +303,8 @@ Measured idle, window closed (2026-12-21): ~33 MB RSS, ~0.1 % CPU, ~3 wakeups/s,
 - `.app` launched from Finder has a minimal PATH: binaries are resolved from `Platform.binDirs()` explicitly.
 - Keep `-S vcodec:h264,res,acodec:aac` + `--recode-video mp4` (QuickTime on Apple Silicon can't play AV1/VP9/webm; recode only
   runs when the file isn't mp4 already), `--no-playlist`, `--match-filter !is_live`; channel/live URLs never match.
-- Requirements are installed automatically (user request). In-app: `ensureTools()` (missing tools) and a weekly
-  `brew upgrade yt-dlp`; both go through `runInstall()`, which sets `toolsBusy` so the worker doesn't start downloads.
+- Requirements are installed automatically (user request). In-app: `ToolSetup.ensureTools()` (missing tools) and a weekly
+  `brew upgrade yt-dlp`; both go through `runInstall()`, which holds the queue (`Gate.hold` → `toolsBusy`) so the worker doesn't start downloads.
   `HOMEBREW_NO_AUTO_UPDATE=1` on every brew call; upgrades refresh explicitly. `upgradeSteps`: `update`, `outdated`, `deps`, `fetch` run with the queue going (a bottle took 9 min once and the rows just said "en cola"), only `upgrade` holds it; rows and tooltip then say so (`toolsBusy`). Never `fetch --deps`: it brings build deps (llvm, rust: ~700 MB).
 - Compiled with `--release 21` so any recent Homebrew openjdk runs it; the launcher resolves java via `brew --prefix`.
 - YouTube needs `deno` on PATH and the user's YouTube cookies (without them YouTube answers "confirm you're not a bot").
@@ -271,7 +313,7 @@ Measured idle, window closed (2026-12-21): ~33 MB RSS, ~0.1 % CPU, ~3 wakeups/s,
   said "no video" after the x.com cookie file left Downloads).
 - macOS "Ver": QuickTime is sandboxed (`assets.movies.read-write` + user-selected files only). Opened by this app
   (java, `open`, Desktop.open) a file in ~/Documents was denied (no permission to pass on) → "not compatible";
-  asking Finder via AppleScript is refused too ("(null) does not have permission"). `playablePath()` hard-links the
+  asking Finder via AppleScript is refused too ("(null) does not have permission"). `Opener.playablePath()` hard-links the
   file into `~/Movies/.InstaTray-play/` (same inode, no space; emptied on each use) and opens that. Other volumes /
   link failure → the original path.
 - `Failure.classify` reads the whole output, not just the last line: an Instagram carousel of photos fails item by item ("No video formats found!") and ends with "[download] Finished downloading playlist", which alone read as a failure worth retrying (Unichat tried one for days). Every `ERROR:` saying no video formats = `NO_VIDEO_IN_POST` (`FetchTest` "photosOnly").
@@ -285,7 +327,7 @@ menu-bar item from the Swift CGWindowList list below (2 px per point). System Ev
   click highlight); an empty line shows the window.
 - **Window renders**: `java -cp build/test-classes DownloadsWindow --preview DIR` (light, dark, Fallidas filter,
   Detalles, empty) and `SettingsDialog --preview DIR`, after `./test.sh` compiled them. Read the PNGs.
-- **Log**: `updateTrayIcon()` logs `Tray icon -> PALETTE:badge:fillStep`; cleanup logs `Deleted partial …`.
+- **Log**: `TrayUi.refresh()` logs `Tray icon -> PALETTE:badge:fillStep`; cleanup logs `Deleted partial …`.
 - **Swift CGWindowList**: layer-25 windows = menu-bar items (count with app running vs. not; all are owned by
   Control Center on macOS 26); windows owned by the java pid = app windows (check `onscreen`).
 - `Links.find()`, `Cookies.find()`, `Cookies.writeSite()`, `Fetch.command()` are public static → testable headless with a tiny main.

@@ -58,10 +58,10 @@ final class JobView {
             Link l = links.get(0);
             String id = Links.shortKey(l.key());
             if (kind == Kind.ALREADY_DONE) {
-                return links.size() > 1 ? Lang.f("%d enlaces ya descargados", links.size()) : Lang.f("Ya descargado: %s %s", InstaTray.label(l), id);
+                return links.size() > 1 ? Lang.f("%d enlaces ya descargados", links.size()) : Lang.f("Ya descargado: %s %s", SiteNames.label(l), id);
             }
             return links.size() > 1 ? Lang.f("%d enlaces copiados antes de abrir InstaTray", links.size())
-                    : Lang.f("Copiado antes de abrir InstaTray: %s %s", InstaTray.label(l), id);
+                    : Lang.f("Copiado antes de abrir InstaTray: %s %s", SiteNames.label(l), id);
         }
 
         String action() {
@@ -84,12 +84,12 @@ final class JobView {
         String detail(java.util.function.Function<String, String> titleOf) {
             if (links.size() > 1) {
                 java.util.LinkedHashSet<String> sites = new java.util.LinkedHashSet<>();
-                for (Link l : links) sites.add(InstaTray.label(l));
+                for (Link l : links) sites.add(SiteNames.label(l));
                 return String.join(", ", sites);
             }
             Link l = links.get(0);
             String title = titleOf.apply(l.key());
-            return InstaTray.label(l) + " · " + (title == null || title.isBlank() ? Links.shortKey(l.key()) : title);
+            return SiteNames.label(l) + " · " + (title == null || title.isBlank() ? Links.shortKey(l.key()) : title);
         }
     }
 
@@ -158,7 +158,7 @@ final class JobView {
 
     /** toolsBusy: the queue is on hold while the download tools are being installed or replaced. */
     static String subtitle(Job j, int queuePosition, long nowMs, boolean toolsBusy) {
-        String site = InstaTray.label(j.link);
+        String site = SiteNames.label(j.link);
         return switch (j.status) {
             case DOWNLOADING -> {
                 StringBuilder sb = new StringBuilder(site);
@@ -173,7 +173,7 @@ final class JobView {
                     : site + " · " + Lang.f("en cola (%s)", Lang.ordinal(queuePosition));
             case DONE -> j.missing ? "✕ " + Lang.t("El video ya no está en la carpeta") + " · " + ago(j.createdAt, nowMs)
                     : "✓ " + (ALREADY_THERE.equals(j.message) ? Lang.t(ALREADY_THERE) : Lang.t("Listo")) + " · " + ago(j.createdAt, nowMs)
-                    + (j.bytes >= 0 ? " · " + InstaTray.formatBytes(j.bytes) : "");
+                    + (j.bytes >= 0 ? " · " + Format.bytes(j.bytes) : "");
             // the reason was saved in the language of the moment; t() converts it if it is a whole table entry
             case FAILED -> "✕ " + (j.message.isBlank() ? Lang.t("Falló") : Lang.t(j.message));
             case CANCELLED -> Lang.t("Cancelado");

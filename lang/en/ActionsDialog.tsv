@@ -25,3 +25,15 @@ El archivo ya tiene la calidad de Ajustes.	The file already has the quality in S
 No se pudo leer	Could not read
 Se borrará %s y se bajará de nuevo. ¿Seguir?	%s will be deleted and downloaded again. Continue?
 Borrar archivo	Delete file
+Extraer	Extract
+Sonido	Sound
+Extraer sonido	Extract sound
+Guarda solo el sonido junto al video, con la calidad con que se bajó.	Saves only the sound next to the video, with the quality it was downloaded with.
+Guardado %s: %s tal como se bajó, sin recomprimir.	Saved %s: %s as downloaded, not re-encoded.
+Guardado %s: sin pérdida con %s, el más pequeño de %d.	Saved %s: lossless with %s, the smallest of %d.
+Ya estaba en la carpeta: %s	It was already in the folder: %s
+Este video no tiene sonido.	This video has no sound.
+Falta ffmpeg: pulsa «Instalar o actualizar» en Ajustes.	ffmpeg is missing: press “Install or update” in Settings.
+El archivo ya no está.	The file is gone.
+No se pudo extraer el sonido.	The sound could not be extracted.
+Extrayendo el sonido…	Extracting the sound…

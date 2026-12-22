@@ -54,15 +54,19 @@ public class FetchTest {
         Path dir = Check.tempDir("instatray-fetch-test");
         commands(dir);
         segments();
-        done(dir);
-        galleryDone(dir);
-        failures(dir);
-        cancel(dir);
-        queries(dir);
         lowSpace();
         leftovers();
-        xGuest(dir);
-        timeout(dir);
+        if (Check.POSIX) { // these run shell scripts in place of yt-dlp / gallery-dl / ffmpeg
+            done(dir);
+            galleryDone(dir);
+            failures(dir);
+            cancel(dir);
+            queries(dir);
+            xGuest(dir);
+            timeout(dir);
+        } else {
+            Check.skip("done, galleryDone, failures, cancel, queries, xGuest, timeout", "the fake tools are shell scripts");
+        }
         Check.done();
     }
 
@@ -91,7 +95,7 @@ public class FetchTest {
 
         List<String> tagged = Fetch.command(new Fetch.Request(YT, dir, "chat 5%", null, null), tools, Path.of("/c.txt"));
         Check.eq("ytDlpNameTag", dir + "/%(title).80B_[%(id)s] [chat 5%%].%(ext)s", after(tagged, "-o"));
-        Check.eq("cookieCopy", "/c.txt", after(tagged, "--cookies"));
+        Check.eq("cookieCopy", Path.of("/c.txt").toString(), after(tagged, "--cookies"));
 
         List<String> gallery = Fetch.command(new Fetch.Request(PIXIV, dir, "a/b{c}", null, null), tools, null);
         Check.eq("galleryFirst", "/bin/gallery-dl", gallery.get(0));
@@ -114,8 +118,8 @@ public class FetchTest {
     static void segments() throws Exception {
         StringReader r = new StringReader(" 10%\r 20%\nlast");
         Check.eq("segments", List.of(" 10%", " 20%", "last"),
-                List.of(Fetch.readSegment(r), Fetch.readSegment(r), Fetch.readSegment(r)));
-        Check.eq("segmentsEnd", null, Fetch.readSegment(r));
+                List.of(FetchOutput.readSegment(r), FetchOutput.readSegment(r), FetchOutput.readSegment(r)));
+        Check.eq("segmentsEnd", null, FetchOutput.readSegment(r));
     }
 
     static void done(Path dir) throws Exception {
@@ -301,16 +305,16 @@ public class FetchTest {
     /** A failure with the disk (nearly) full is DISK_FULL even when the tool doesn't say so. */
     static void lowSpace() {
         long gb = 1024L * 1024 * 1024;
-        Check.that("lowSpaceTiny", Fetch.lowOnSpace(100L * 1024 * 1024, 0), "");
-        Check.that("lowSpaceBiggerFile", Fetch.lowOnSpace(2 * gb, 4 * gb), "a 4 GB file needs 4 GB to be fixed");
-        Check.that("enoughSpace", !Fetch.lowOnSpace(10 * gb, 4 * gb), "");
-        Check.that("unknownSpace", !Fetch.lowOnSpace(-1, 4 * gb), "");
+        Check.that("lowSpaceTiny", Leftovers.lowOnSpace(100L * 1024 * 1024, 0), "");
+        Check.that("lowSpaceBiggerFile", Leftovers.lowOnSpace(2 * gb, 4 * gb), "a 4 GB file needs 4 GB to be fixed");
+        Check.that("enoughSpace", !Leftovers.lowOnSpace(10 * gb, 4 * gb), "");
+        Check.that("unknownSpace", !Leftovers.lowOnSpace(-1, 4 * gb), "");
     }
 
     /** plannedHeight / videoHeight: what yt-dlp would download, and what a file is. */
     static void queries(Path dir) throws Exception {
-        Check.eq("lastNumber", 720, Fetch.lastNumber("[youtube] x: Downloading\n1080\n720\n"));
-        Check.eq("lastNumberNA", 0, Fetch.lastNumber("NA\nERROR: nope\n"));
+        Check.eq("lastNumber", 720, Media.lastNumber("[youtube] x: Downloading\n1080\n720\n"));
+        Check.eq("lastNumberNA", 0, Media.lastNumber("NA\nERROR: nope\n"));
         Tools fake = new FakeTools("/bin/yt-dlp", null, null, Map.of());
         List<String> cmd = Fetch.plannedHeightCommand(new Fetch.Request(YT, dir, null, null, null, Quality.P480), fake, null);
         Check.eq("plannedFormat", Quality.P480.ytDlpFormat(), after(cmd, "-f"));

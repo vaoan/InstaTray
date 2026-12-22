@@ -11,7 +11,8 @@ public class ProbeTest {
         Path dir = Check.tempDir("instatray-probe-test");
         Path tool = Files.writeString(dir.resolve("yt-dlp"), "#!/bin/sh\necho hi\n");
         Path plain = Files.writeString(dir.resolve("plain"), "no shebang\n");
-        Check.eq("shebang", "/bin/sh", Probe.shebangPython(tool.toString()));
+        if (Check.POSIX) Check.eq("shebang", "/bin/sh", Probe.shebangPython(tool.toString()));
+        else Check.skip("shebang", "no /bin/sh here; on Windows the app uses its venv's python.exe");
         Check.eq("noShebang", null, Probe.shebangPython(plain.toString()));
         Check.eq("missingTool", null, Probe.shebangPython(null));
 

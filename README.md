@@ -266,6 +266,13 @@ tiene botón azul. Las dos primeras columnas son solo un ícono (al pasar el mou
   siempre (no va a la Papelera) pero deja la descarga en la lista, que pasa a mostrarse como «El video ya no está
   en la carpeta» con *Reintentar*. También está en el clic derecho de la fila (*Borrar archivo…*). Pide
   confirmación (Enter = No) y borra también el enlace de *Ver*, para que el espacio se libere de verdad.
+- **Sonido:** *Extraer* guarda solo el sonido junto al video (`video.mp4` → `video.m4a`), con **la misma calidad
+  con que se bajó** y en el archivo más pequeño que la conserva:
+  - Si el sonido ya viene comprimido (AAC, Opus, MP3…: casi siempre), se **copia tal cual**, sin recomprimir. Es
+    idéntico al del video; cualquier codificador lo haría peor (con pérdida) o varias veces más grande (sin pérdida).
+  - Si viene sin pérdida (PCM, FLAC, ALAC…), se codifica con **todos los codificadores sin pérdida** de ffmpeg
+    (FLAC, ALAC, TTA, WavPack) y se queda **el archivo más pequeño**.
+  - No sobrescribe: si el audio ya está en la carpeta, lo dice y un segundo clic lo muestra.
 - **Calidad:** la del archivo (leída del video con ffprobe), la que da Ajustes a esa red (la propia o la general) y
   la que se bajaría hoy (yt-dlp le pregunta al sitio sin bajar nada; tarda unos segundos).
 - **Borrar y volver a bajar:** solo se activa si el archivo **está** y su calidad **es distinta** de la que se
@@ -365,17 +372,27 @@ InstaTray/
 │   └── test/instatray/core/ # sus pruebas (herramientas falsas en carpetas temporales)
 ├── pom.xml + jitpack.yml  # publican solo el motor en JitPack
 ├── src/
-│   ├── InstaTray.java     # bandeja, portapapeles, cola, reintentos, instalar herramientas, ajustes
+│   ├── InstaTray.java     # arranque: junta las piezas de abajo y atiende el canal de control
+│   ├── Prefs.java         # lo elegido en Ajustes (se guarda al cambiarlo); Settings.java lo lee y escribe
+│   ├── TrayUi.java        # el ícono: menú, estado, insignia, tooltip y avisos (Ui.java = lo que otros le piden)
+│   ├── DownloadQueue.java # la lista, la cola ordenada, el hilo que descarga, reintentos e historial
+│   ├── LinkIntake.java    # portapapeles y enlaces pegados → cola; el aviso de enlaces omitidos
+│   ├── ToolSetup.java     # encontrar, instalar y actualizar yt-dlp, gallery-dl, ffmpeg y deno
+│   ├── Setup.java, JobFiles.java, CookieFiles.java # lo que Ajustes y Acciones consultan del equipo
+│   ├── QueueHost.java, IntakeHost.java, ActionsHost.java, SetupHost.java # lo que cada ventana le pide a la app
+│   ├── ControlChannel.java, Opener.java, Proc.java, Pickers.java, Log.java, SiteNames.java, Format.java # utilidades
 │   ├── Job.java           # una descarga: estado, progreso, título, salida, reintentos
 │   ├── JobView.java       # qué muestra cada fila: filtro, botones, línea gris (sin Swing, con pruebas)
-│   ├── WindowHost.java    # lo que la ventana le pide a la app
 │   ├── DownloadsWindow.java # la ventana (java DownloadsWindow --preview <carpeta>)
 │   ├── SettingsDialog.java  # Ajustes (java SettingsDialog --preview <carpeta>)
+│   ├── ActionsDialog.java   # Acciones de una descarga (java ActionsDialog --preview <carpeta>)
+│   ├── JobRows.java, NoticeBanner.java, Form.java, PillButton.java, Switch.java, Choice.java, Chip.java… # controles pintados, uno por archivo
 │   ├── Theme.java         # colores claro/oscuro (Ajustes → Tema)
 │   ├── Glass.java         # piel Liquid Glass: superficies, píldoras y animación de las barras
 │   ├── AeroIcon.java      # dibujo de los íconos por estado (y el .iconset)
 │   ├── NativeBar.java     # maneja el ayudante nativo de la barra de menús
 │   ├── InstaTrayBar.swift # ayudante nativo: el ícono y su menú en la barra (build.sh lo compila con swiftc)
+│   ├── AudioExtract.java  # extraer el sonido de un video sin perder calidad (Acciones → Sonido)
 │   ├── Autostart.java     # abrir al iniciar sesión: acceso directo de Inicio (Windows) o LaunchAgent (macOS)
 │   ├── Platform.java      # lo que cambia entre macOS y Windows: carpetas, herramientas, abrir cosas
 │   ├── launcher.sh        # lanzador del .app: instala lo que falte y arranca Java

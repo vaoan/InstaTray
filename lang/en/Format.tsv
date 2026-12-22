@@ -1,0 +1,9 @@
+# English for Format.java: spanish<TAB>english
+Documentos	Documents
+Encontrado: %s	Found: %s
+tamaño desconocido	unknown size
+HLS (fragmentos .ts/.m4s)	HLS (.ts/.m4s fragments)
+DASH (fragmentos)	DASH (fragments)
+archivo directo por HTTP	direct file over HTTP
+resolución desconocida	unknown resolution
+Encontrado por %s: formato %s, %s, %s, %s\n  origen: %s	Found by %s: format %s, %s, %s, %s\n  source: %s

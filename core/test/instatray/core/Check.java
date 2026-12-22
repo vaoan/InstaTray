@@ -28,6 +28,17 @@ final class Check {
         }
     }
 
+    /**
+     * Shell scripts can stand in for the tools and "#!" lines mean something: macOS and Linux, not Windows. The
+     * tests that need it call {@link #skip} there instead of failing for the wrong reason.
+     */
+    static final boolean POSIX = java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
+
+    /** A test that cannot run on this system: said out loud, never counted as passed or failed. */
+    static void skip(String name, String why) {
+        System.out.println("SKIP " + name + ": " + why);
+    }
+
     static void that(String name, boolean ok, String detail) {
         if (ok) {
             System.out.println("PASS " + name);

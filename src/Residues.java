@@ -135,11 +135,20 @@ final class Residues {
         return new long[]{n, freed};
     }
 
+    /**
+     * Whether files say how many names they have ("unix:nlink"): macOS and Linux. Windows doesn't, and asking threw,
+     * which counted every leftover as 0 bytes; there every file counts its size (the app makes no "Ver" links on
+     * Windows anyway).
+     */
+    static final boolean HAS_LINK_COUNT = java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("unix");
+
     /** Space deleting the file frees: its size, nothing for a hard link whose video is still elsewhere. */
     static long freedBy(Path p) {
         try {
-            Object links = Files.getAttribute(p, "unix:nlink", LinkOption.NOFOLLOW_LINKS);
-            if (links instanceof Integer n && n > 1) return 0;
+            if (HAS_LINK_COUNT) {
+                Object links = Files.getAttribute(p, "unix:nlink", LinkOption.NOFOLLOW_LINKS);
+                if (links instanceof Integer n && n > 1) return 0;
+            }
             return Files.size(p);
         } catch (IOException | RuntimeException e) {
             return 0;

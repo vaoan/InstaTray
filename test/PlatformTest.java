@@ -55,8 +55,8 @@ public class PlatformTest {
         T.eq("wingetPackageDirsMissing", List.of(), Platform.wingetPackageDirs(packages.resolve("nope")));
         T.eq("exeNamesWindows", List.of("ffmpeg.exe", "ffmpeg.cmd", "ffmpeg.bat"), Platform.exeNames(true, "ffmpeg"));
         T.eq("exeNamesMac", List.of("ffmpeg"), Platform.exeNames(false, "ffmpeg"));
-        T.eq("pathEnvWindows", "/a;/b", Platform.pathEnv(List.of(Paths.get("/a"), Paths.get("/b")), true));
-        T.eq("pathEnvMac", "/a:/b", Platform.pathEnv(List.of(Paths.get("/a"), Paths.get("/b")), false));
+        T.eq("pathEnvWindows", Paths.get("/a") + ";" + Paths.get("/b"), Platform.pathEnv(List.of(Paths.get("/a"), Paths.get("/b")), true));
+        T.eq("pathEnvMac", Paths.get("/a") + ":" + Paths.get("/b"), Platform.pathEnv(List.of(Paths.get("/a"), Paths.get("/b")), false));
         T.check("pythonNeverStoreAlias", Platform.pythonCandidates(winHome, env).stream()
                 .noneMatch(p -> p.toString().contains("WindowsApps")), "");
         T.eq("pythonNewestFirst", Paths.get("/C/Users/ana/AppData/Local/Programs/Python/Python314/python.exe"),
@@ -86,7 +86,7 @@ public class PlatformTest {
                 List.of("--silent", "--accept-package-agreements", "--accept-source-agreements", "-e")), "");
         T.check("venvTools", Platform.inVenv("yt-dlp") && Platform.inVenv("gallery-dl") && Platform.wingetId("yt-dlp") == null
                 && Platform.wingetId("ffmpeg") != null && Platform.wingetId("deno") != null, "");
-        T.eq("pipUpgrade", List.of("/v/Scripts/python.exe", "-m", "pip", "install", "--disable-pip-version-check", "--quiet",
+        T.eq("pipUpgrade", List.of(Paths.get("/v/Scripts/python.exe").toString(), "-m", "pip", "install", "--disable-pip-version-check", "--quiet",
                 "--upgrade", "yt-dlp[default]", "gallery-dl"), Platform.pipInstall(Paths.get("/v"), true, List.of("yt-dlp", "gallery-dl")));
         T.eq("pixivConsole", List.of("cmd.exe", "/c", "start", "t", "cmd.exe", "/k", "gdl.exe", "oauth:pixiv"),
                 Platform.consoleCommand(true, "t", "gdl.exe", "oauth:pixiv"));

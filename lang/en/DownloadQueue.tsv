@@ -1,0 +1,31 @@
+# English for DownloadQueue.java: spanish<TAB>english
+En cola: %s %s	Queued: %s %s
+Cola en pausa (lo que se está bajando termina)	Queue paused (the current download finishes)
+convertido a mp4: %s	converted to mp4: %s
+no se pudo convertir %s: %s	could not convert %s: %s
+Falta %s y no se pudo instalar (mira el registro)	%s is missing and could not be installed (see the log)
+Descargando %s…	Downloading %s…
+Descargando %s… %d%%	Downloading %s… %d%%
+Cancelado: %s	Cancelled: %s
+%d videos en %s	%d videos in %s
+Guardado en %s	Saved to %s
+Listo: %s	Done: %s
+Ese post no tiene video ni animación (solo imágenes)	That post has no video or animation (images only)
+Pixiv pide conectar tu cuenta (solo una vez): sigue los pasos en la Terminal y reintenta	Pixiv needs your account connected (one time only): follow the steps in Terminal and retry
+%s pide sesión: exporta cookies nuevas de %s a Descargas	%s needs you signed in: export fresh cookies from %s to Downloads
+El sitio bloquea las descargas automáticas (Cloudflare)	The site blocks automated downloads (Cloudflare)
+A yt-dlp le falta su componente para YouTube: pulsa «Instalar o actualizar» en Ajustes y reintenta	yt-dlp is missing its YouTube component: press “Install or update” in Settings and retry
+El sitio no deja bajar este video fuera de su página (403): usa «Abrir página»	The site doesn't allow downloading this video outside its page (403): use “Open page”
+No se encontró ningún video en la página	No video found on the page
+No existe, se borró o es privado	It doesn't exist, was deleted or is private
+Es una transmisión en vivo: no se graba	It's a live stream: it isn't recorded
+Ese post no tiene video	That post has no video
+Falló (%s). Reintento %d/%d en %s	Failed (%s). Retry %d/%d in %s
+reintento automático %d/%d en %d s	automatic retry %d/%d in %d s
+Reintentará %s en %d s	Will retry %s in %d s
+%s (tras 1 reintento)	%s (after 1 retry)
+%s (tras %d reintentos)	%s (after %d retries)
+Falló %s — mira Fallidas en la ventana	%s failed — see Failed in the window
+No se pudo descargar %s	Could not download %s
+%s — abre la ventana (Fallidas) para ver qué pasó o reintentar	%s — open the window (Failed) to see what happened or retry
+El disco está lleno: libera espacio y reintenta	The disk is full: free up space and retry

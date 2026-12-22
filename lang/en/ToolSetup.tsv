@@ -1,0 +1,20 @@
+# English for ToolSetup.java: spanish<TAB>english
+Instalando Python… (la cola espera)	Installing Python… (the queue waits)
+Preparando yt-dlp y gallery-dl…	Preparing yt-dlp and gallery-dl…
+Actualizando %s… (la cola espera)	Updating %s… (the queue waits)
+Instalando %s… (la cola espera)	Installing %s… (the queue waits)
+Instalando %s…	Installing %s…
+No se pudo instalar %s (mira el registro)	Could not install %s (see the log)
+Faltan herramientas — mira el registro	Tools missing — see the log
+Falta %s. Abre InstaTray de nuevo para instalarlo	%s is missing. Open InstaTray again to install it
+Listo: todo instalado y al día ✓	Done: everything installed and up to date ✓
+No se pudo completar. Mira el registro (menú del ícono → Ver registro).	Could not finish. See the log (icon menu → Show log).
+No se instaló nada: hace falta tu contraseña para instalar Homebrew.	Nothing was installed: your password is needed to install Homebrew.
+No se pudo instalar Homebrew desde aquí: se abrió el instalador en Terminal.	Could not install Homebrew from here: the installer opened in Terminal.
+Descargando Homebrew…	Downloading Homebrew…
+Instalando Homebrew… macOS te pedirá tu contraseña.	Installing Homebrew… macOS will ask for your password.
+Buscando actualizaciones… (la cola sigue)	Checking for updates… (the queue keeps going)
+Bajando actualizaciones de %s… (la cola sigue)	Downloading updates for %s… (the queue keeps going)
+gallery-dl todavía no está instalado; vuelve a intentarlo en un minuto	gallery-dl is not installed yet; try again in a minute
+InstaTray: conectar Pixiv (solo una vez)	InstaTray: connect Pixiv (one time only)
+InstaTray - conectar Pixiv	InstaTray - connect Pixiv

@@ -19,6 +19,8 @@ public class ResidueTest {
     static final long NOW = System.currentTimeMillis();
     static final long OLD = NOW - 60 * 60_000; // an hour ago: older than RECENT_MS
     static final Set<String> SITE_FOLDERS = Set.of("Instagram", "YouTube", "Otros sitios");
+    /** False once tree() finds it cannot create symbolic links here: their traps are then left out. */
+    static boolean symlinks = true;
 
     public static void main(String[] args) throws Exception {
         idle();
@@ -58,6 +60,7 @@ public class ResidueTest {
                 "home/Documents/Videos/.hidden.part.mp4", "outside/important.part", "outside/x.part",
                 "home/Downloads/firefox.zip.part", "tmp/instatray-cookies-test9", "tmp/instatray-cookies-test9/c.txt",
                 "tmp/x.com_cookies.txt", "tmp/other-app.part", "tmp/instatray-cookies-1.txt.bak"}) {
+            if (!symlinks && keep.contains("/link")) continue; // the link traps could not be set up
             T.check("idleKeeps " + keep, Files.exists(root.resolve(keep), LinkOption.NOFOLLOW_LINKS), "deleted");
         }
         T.check("symlinkTargetUntouched", Files.exists(root.resolve("outside/important.part")), "");
@@ -157,10 +160,16 @@ public class ResidueTest {
         Residues.Found f = Residues.find(context(root, false, 0, List.of()));
         long expected = 0;
         for (Path p : f.files()) {
-            if (!p.getFileName().toString().equals("done.mp4")) expected += Files.size(p);
+            // the "Ver" link of a video still there frees nothing, where links can be told apart (not Windows)
+            if (!Residues.HAS_LINK_COUNT || !p.getFileName().toString().equals("done.mp4")) expected += Files.size(p);
         }
         T.eq("spaceSkipsHardLink", expected, f.bytes());
-        T.eq("hardLinkFreesNothing", 0L, Residues.freedBy(root.resolve("home/Movies/.InstaTray-play/done.mp4")));
+        T.check("spaceCountsSomething", f.bytes() > 0, "every leftover counted as 0 bytes");
+        if (Residues.HAS_LINK_COUNT) {
+            T.eq("hardLinkFreesNothing", 0L, Residues.freedBy(root.resolve("home/Movies/.InstaTray-play/done.mp4")));
+        } else {
+            System.out.println("SKIP hardLinkFreesNothing: this system does not say how many names a file has");
+        }
         T.eq("orphanLinkFreesItsSize", 6L, Residues.freedBy(root.resolve("home/Movies/.InstaTray-play/orphan.mp4")));
         deleteTree(root);
     }
@@ -192,8 +201,14 @@ public class ResidueTest {
         write(videos.resolve("dir.part/inside.mp4"));
         write(outside.resolve("important.part"));
         write(outside.resolve("x.part"));
-        Files.createSymbolicLink(videos.resolve("link.part"), outside.resolve("important.part"));
-        Files.createSymbolicLink(videos.resolve("linkdir"), outside);
+        try {
+            Files.createSymbolicLink(videos.resolve("link.part"), outside.resolve("important.part"));
+            Files.createSymbolicLink(videos.resolve("linkdir"), outside);
+        } catch (IOException | UnsupportedOperationException e) {
+            // Windows without the privilege to create symbolic links (no developer mode, not administrator)
+            if (symlinks) System.out.println("SKIP symbolic-link traps: this system does not let the test create links");
+            symlinks = false;
+        }
         Files.createDirectories(videos.resolve("Instagram/deep"));
         write(videos.resolve("Instagram/ig.mp4.part"));
         write(videos.resolve("Instagram/ig.mp4"));
@@ -234,7 +249,7 @@ public class ResidueTest {
     static Set<String> snapshot(Path root) throws IOException {
         try (Stream<Path> s = Files.walk(root)) {
             Set<String> all = new TreeSet<>();
-            s.forEach(p -> all.add(root.relativize(p).toString()));
+            s.forEach(p -> all.add(name(root, p)));
             return all;
         }
     }
@@ -247,8 +262,13 @@ public class ResidueTest {
 
     static Set<String> rel(Path root, Path... paths) {
         Set<String> r = new TreeSet<>();
-        for (Path p : paths) r.add(root.relativize(p).toString());
+        for (Path p : paths) r.add(name(root, p));
         return r;
+    }
+
+    /** A path under root as the checks write it: with "/" on every system. */
+    static String name(Path root, Path p) {
+        return root.relativize(p).toString().replace('\\', '/');
     }
 
     static void deleteTree(Path root) {

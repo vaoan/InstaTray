@@ -120,14 +120,14 @@ public class JobViewTest {
 
         // Inspection: when "Borrar y volver a bajar" is offered
         instatray.core.Quality q720 = instatray.core.Quality.P720, best = instatray.core.Quality.BEST;
-        T.check("inspectPlannedDiffers", new WindowHost.Inspection(null, true, 1080, q720, true, 720, false).canRedownload(), "");
-        T.check("inspectSame", !new WindowHost.Inspection(null, true, 720, q720, true, 720, false).differs(), "");
-        T.check("inspectGone", !new WindowHost.Inspection(null, false, 1080, q720, true, 720, false).canRedownload(), "");
-        T.check("inspectOriginal", !new WindowHost.Inspection(null, true, 1080, q720, true, 720, true).differs(), "");
-        T.check("inspectUnknownFile", !new WindowHost.Inspection(null, true, 0, q720, true, 720, false).differs(), "");
-        T.check("inspectAboveCapWhileAsking", new WindowHost.Inspection(null, true, 1080, q720, false, -1, false).differs(), "");
-        T.check("inspectBestWhileAsking", !new WindowHost.Inspection(null, true, 720, best, false, -1, false).differs(), "");
-        T.check("inspectBestPlannedHigher", new WindowHost.Inspection(null, true, 480, best, false, 1080, false).differs(), "");
+        T.check("inspectPlannedDiffers", new ActionsHost.Inspection(null, true, 1080, q720, true, 720, false).canRedownload(), "");
+        T.check("inspectSame", !new ActionsHost.Inspection(null, true, 720, q720, true, 720, false).differs(), "");
+        T.check("inspectGone", !new ActionsHost.Inspection(null, false, 1080, q720, true, 720, false).canRedownload(), "");
+        T.check("inspectOriginal", !new ActionsHost.Inspection(null, true, 1080, q720, true, 720, true).differs(), "");
+        T.check("inspectUnknownFile", !new ActionsHost.Inspection(null, true, 0, q720, true, 720, false).differs(), "");
+        T.check("inspectAboveCapWhileAsking", new ActionsHost.Inspection(null, true, 1080, q720, false, -1, false).differs(), "");
+        T.check("inspectBestWhileAsking", !new ActionsHost.Inspection(null, true, 720, best, false, -1, false).differs(), "");
+        T.check("inspectBestPlannedHigher", new ActionsHost.Inspection(null, true, 480, best, false, 1080, false).differs(), "");
         // buttonBoundsAligned / buttonBoundsIgnoreText
         for (int w : new int[]{600, 900}) {
             Rectangle[] b = JobView.buttonBounds(w, 52);

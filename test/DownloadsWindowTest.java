@@ -12,7 +12,7 @@ public class DownloadsWindowTest {
     public static void main(String[] args) {
         Job dl = job("a", Job.Status.DOWNLOADING), q = job("b", Job.Status.QUEUED);
 
-        DownloadsWindow.Rows rows = new DownloadsWindow.Rows();
+        JobRows rows = new JobRows();
         rows.reload(List.of(dl, q), JobView.Filter.ALL);
         rows.list.setSelectedIndex(0);
         dl.status = Job.Status.DONE; // finishes: now listed after the queued one

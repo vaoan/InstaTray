@@ -103,9 +103,8 @@ final class Platform {
         Path fallback = HOME.resolve("Downloads");
         if (!WINDOWS) return fallback;
         try {
-            Process p = new ProcessBuilder(downloadsQuery()).redirectErrorStream(true).start();
-            String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.Charset.defaultCharset());
-            String dir = p.waitFor() == 0 ? parseWindowsDownloads(out, System.getenv()) : null;
+            Proc.Output query = Proc.run(downloadsQuery(), Map.of(), java.nio.charset.Charset.defaultCharset());
+            String dir = query.ok() ? parseWindowsDownloads(query.text(), System.getenv()) : null;
             if (dir != null && Files.isDirectory(Paths.get(dir))) return Paths.get(dir);
         } catch (IOException | RuntimeException e) { // no reg.exe, odd path: the usual folder
         } catch (InterruptedException e) {
@@ -237,6 +236,11 @@ final class Platform {
     static List<String> revealCommand(boolean windows, String file) {
         return windows ? List.of("explorer.exe", "/select,", '"' + file.replace('/', '\\') + '"')
                 : List.of("open", "-R", file);
+    }
+
+    /** Text to put between the quotes of an AppleScript string (osascript -e): backslashes and quotes escaped. */
+    static String appleScriptText(String s) {
+        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     /** Opens a file, a folder or a web address with its default app (macOS; Windows uses java.awt.Desktop). */

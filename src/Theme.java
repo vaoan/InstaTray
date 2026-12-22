@@ -1,7 +1,6 @@
 import java.awt.Color;
 import java.awt.EventQueue;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -105,10 +104,9 @@ final class Theme {
      */
     private static boolean readSystemDark() {
         try {
-            Process p = new ProcessBuilder(Platform.darkModeQuery(Platform.WINDOWS)).redirectErrorStream(true).start();
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-            if (Platform.WINDOWS) return p.waitFor() == 0 && Platform.parseWindowsDark(out);
-            return p.waitFor() == 0 && out.equalsIgnoreCase("Dark");
+            Proc.Output query = Proc.run(Platform.darkModeQuery(Platform.WINDOWS));
+            String out = query.text().trim();
+            return query.ok() && (Platform.WINDOWS ? Platform.parseWindowsDark(out) : out.equalsIgnoreCase("Dark"));
         } catch (IOException e) {
             return false;
         } catch (InterruptedException e) {
