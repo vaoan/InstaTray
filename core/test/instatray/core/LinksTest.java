@@ -8,6 +8,10 @@ public class LinksTest {
         Check.eq("youtubeShort", List.of(new Link(Site.YOUTUBE, "yt:dQw4w9WgXcQ", "https://www.youtube.com/watch?v=dQw4w9WgXcQ")), yt);
         Check.eq("instagramReel", List.of(new Link(Site.INSTAGRAM, "ig:C1abc", "https://www.instagram.com/reel/C1abc/")),
                 Links.find("https://www.instagram.com/reels/C1abc/?igsh=x"));
+        Check.eq("instagramShare", List.of(new Link(Site.INSTAGRAM, "ig:s:M9ATZovGJ", "https://www.instagram.com/share/M9ATZovGJ")),
+                Links.find("https://www.instagram.com/share/M9ATZovGJ?igsh=x"));
+        Check.eq("instagramShareReel", List.of(new Link(Site.INSTAGRAM, "ig:s:BAbc_12", "https://www.instagram.com/share/reel/BAbc_12")),
+                Links.find("https://www.instagram.com/share/reel/BAbc_12"));
         Check.eq("xMirror", "https://x.com/ana/status/123",
                 Links.find("https://fxtwitter.com/ana/status/123?s=20").get(0).url());
         Link pixiv = Links.find("https://www.pixiv.net/en/artworks/98765").get(0);

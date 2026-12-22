@@ -48,9 +48,14 @@ public final class Links {
 
     static final List<LinkRule> RULES = List.of(
             // Instagram reel / post / tv, with or without the user in the path, and kk/dd/ig mirrors
-            rule(Site.INSTAGRAM, "https?://" + SUB + "(?:kk|dd|ig)?instagram\\.com/(?:[A-Za-z0-9_.]+/)?(reels?|p|tv)/([A-Za-z0-9_-]+)",
+            // ("share" is not a user: /share/reel/<id> carries a share id, not the post's)
+            rule(Site.INSTAGRAM, "https?://" + SUB + "(?:kk|dd|ig)?instagram\\.com/(?:(?!share/)[A-Za-z0-9_.]+/)?(reels?|p|tv)/([A-Za-z0-9_-]+)",
                     m -> "ig:" + m.group(2),
                     m -> "https://www.instagram.com/" + m.group(1).toLowerCase(Locale.ROOT).replace("reels", "reel") + "/" + m.group(2) + "/"),
+            // Instagram share links (the app's "Compartir"): /share/<id>, /share/reel/<id>, /share/p/<id>. They
+            // redirect to the post; yt-dlp follows them, so the link goes as it is.
+            rule(Site.INSTAGRAM, "https?://" + SUB + "instagram\\.com/share/(?:(?:reels?|p|tv|v)/)?([A-Za-z0-9_-]+)",
+                    m -> "ig:s:" + m.group(1), Links::clean),
             // YouTube watch / shorts / live (finished) / embed, youtu.be
             rule(Site.YOUTUBE, "https?://(?:" + SUB + "youtube\\.com/(?:watch\\?(?:\\S*?&)?v=|shorts/|live/|embed/)|youtu\\.be/)([A-Za-z0-9_-]{11})",
                     m -> "yt:" + m.group(1), m -> "https://www.youtube.com/watch?v=" + m.group(1)),

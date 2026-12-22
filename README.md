@@ -94,7 +94,7 @@ Descargas con un nombre que mencione el sitio (como las exporta la extensión: `
 
 | Sitio | Enlaces que reconoce | ¿Necesita cookies? |
 |---|---|---|
-| Instagram | `/reel/…`, `/reels/…`, `/p/…`, `/tv/…`, con usuario delante; mirrors `kkinstagram` / `ddinstagram` / `iginstagram` | Sí, casi siempre |
+| Instagram | `/reel/…`, `/reels/…`, `/p/…`, `/tv/…`, con usuario delante; enlaces de *Compartir* `/share/…`; mirrors `kkinstagram` / `ddinstagram` / `iginstagram` | Sí, casi siempre |
 | YouTube | `watch?v=`, `/shorts/`, `/live/` (ya terminado), `youtu.be/` | Sí: sin cookies YouTube responde "confirma que no eres un bot" |
 | TikTok | `tiktok.com/@usuario/video/…`, `vm.tiktok.com/…`, `vt.tiktok.com/…`, `tiktok.com/t/…` | No, para videos públicos |
 | X / Twitter | `x.com/…/status/…`, `twitter.com/…`; mirrors `fxtwitter` / `vxtwitter` / `fixupx` | Recomendado |
