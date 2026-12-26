@@ -5,6 +5,8 @@ import java.util.concurrent.CompletableFuture;
  * The interface process: the downloads window, Ajustes and Acciones, talking to the back only through the channel
  * (RemoteHost, PROTOCOL.md). It holds no state of its own: closing it ("Cerrar interfaz", or the back quitting)
  * stops nothing. Windows are built the first time they are shown; until then it is a thread waiting on a socket.
+ * Closing the window (red button, ⌘W) ends the front too, giving its memory back; "Mostrar ventana" starts a new
+ * one. Only with "Cargar también la ventana" (frontAtStart) does it stay, hidden, so the window shows at once.
  */
 final class Front {
 
@@ -58,9 +60,18 @@ final class Front {
             downloads = new DownloadsWindow(host, host, host.prefs(), () -> settings.open(),
                     job -> new ActionsDialog(downloads.frame(), host, host, job).open());
             settings = new SettingsDialog(downloads.frame(), host.prefs(), host);
+            downloads.onClose(Front::closeWindow);
         }
         downloads.show(JobView.Filter.ALL);
         raise();
+    }
+
+    private static void closeWindow() {
+        if (host.prefs().frontAtStart()) {
+            downloads.frame().setVisible(false); // kept loaded on purpose: the next show is instant
+        } else {
+            System.exit(0); // the back sees the connection close; the work goes on there
+        }
     }
 
     /**

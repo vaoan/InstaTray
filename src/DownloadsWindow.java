@@ -59,6 +59,13 @@ final class DownloadsWindow {
     private Timer animation;
     /** Reloads the rows every 500 ms, only while the window is visible. */
     private Timer poll;
+    /** The red button and ⌘W: hide (previews, a kept front) unless the front says to close itself. */
+    private Runnable onClose = () -> frame.setVisible(false);
+
+    /** What closing the window does (default: hide it). */
+    void onClose(Runnable r) {
+        onClose = r;
+    }
 
     /** openActions: shows the "Acciones" of a row. */
     DownloadsWindow(QueueHost host, IntakeHost intake, Prefs prefs, Runnable openSettings, Consumer<Job> openActions) {
@@ -67,7 +74,12 @@ final class DownloadsWindow {
         this.prefs = prefs;
         this.openActions = openActions;
         this.openSettings = openSettings;
-        frame.setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE); // closing only hides; app keeps running
+        frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE); // onClose decides
+        frame.addWindowListener(new WindowAdapter() {
+            @Override public void windowClosing(WindowEvent e) {
+                onClose.run();
+            }
+        });
         frame.setIconImage(AeroIcon.render(256));
 
         JPanel root = panel(new BorderLayout());
@@ -81,7 +93,7 @@ final class DownloadsWindow {
         details.setVisible(prefs.detailsOpen());
 
         Keys.on(root, KeyEvent.VK_COMMA, true, openSettings);
-        Keys.on(root, KeyEvent.VK_W, true, () -> frame.setVisible(false));
+        Keys.on(root, KeyEvent.VK_W, true, () -> onClose.run());
 
         frame.setSize(720, 520);
         frame.setMinimumSize(new Dimension(560, 360));

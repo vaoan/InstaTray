@@ -34,7 +34,9 @@ language for the part that always runs: **the back is Rust** (`back/`, 2026-12-2
 - Hidden front at start when `frontAtStart` (Ajustes → Inicio → "Cargar también la ventana", default OFF since
   2026-12-26: user chose memory over an instant window); "Mostrar ventana"/second launch/Windows double-click →
   `show` event or a new front with `--show`. Menu: "Cerrar interfaz" (`quit` event; also control `closefront`) and
-  "Salir del todo". Front stderr → `front.log`.
+  "Salir del todo". Front stderr → `front.log`. Closing the window (red button, ⌘W) ends the front too (user asked,
+  2026-12-26: "cierra la interfaz, esa es la idea"), except with `frontAtStart` on, where it only hides
+  (`Front.closeWindow`; previews keep hiding).
 - macOS won't let the front (started in the background) take focus: `Front.raise()` = always-on-top for 400 ms,
   then show again (the very first ordering-in right after launch can be lost).
 - Pickers (folder, cookie file) run in the front (`RemoteHost.chooseVideosDir/chooseCookieFile`) and set the pref.

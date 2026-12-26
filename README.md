@@ -20,8 +20,10 @@ arranca sin ventana, no avisa cuando algo sale bien y reintenta sola lo que fall
 - **Menú de la esfera:** una línea de estado (qué se está bajando, qué falló o «Listo — copia un enlace de video»); *Vigilar portapapeles*, *Avisar si una descarga falla*, *Descargar enlace
   copiado ahora*, *Mostrar ventana*, *Cerrar interfaz*; *Abrir carpeta de videos*, *Ver registro*; *Salir del todo*. Lo demás (subcarpetas,
   video embebido, pausa) está en Ajustes o en la ventana.
-- **Cerrar la ventana** no cierra el programa. *Cerrar interfaz* apaga la ventana por completo (su memoria vuelve al
-  sistema) y todo lo demás sigue igual. *Salir del todo* apaga las dos partes (ver "Fondo e interfaz").
+- **Cerrar la ventana** (botón rojo o ⌘W) no cierra el programa: apaga la interfaz por completo (su memoria vuelve al
+  sistema) y todo lo demás sigue igual, como *Cerrar interfaz* en el menú. *Mostrar ventana* la vuelve a abrir en un
+  par de segundos. Con *Cargar también la ventana* encendido, cerrarla solo la esconde, para que vuelva al instante.
+  *Salir del todo* apaga las dos partes (ver "Fondo e interfaz").
 
 ## Fondo e interfaz
 
