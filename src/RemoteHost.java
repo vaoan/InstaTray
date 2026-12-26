@@ -59,7 +59,7 @@ final class RemoteHost implements QueueHost, IntakeHost, ActionsHost, SetupHost 
     private RemoteHost(Socket socket) throws IOException {
         this.socket = socket;
         this.out = socket.getOutputStream();
-        this.in = BackLink.reader(socket);
+        this.in = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream(), java.nio.charset.StandardCharsets.UTF_8));
     }
 
     /** Connects and says hello; null when no back answers on that port. */

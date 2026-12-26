@@ -1,5 +1,4 @@
 import instatray.core.Link;
-import instatray.core.Site;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -96,37 +95,5 @@ final class Job {
 
     boolean isFinished() {
         return status == Status.DONE || status == Status.FAILED || status == Status.CANCELLED;
-    }
-
-    // ---------------------------------------------------------------- persistence (one TSV line per job)
-
-    String toLine() {
-        return String.join("\t", String.valueOf(createdAt), link.key(), link.url(), link.site().name(),
-                status.name(), clean(message), clean(String.join("|", files)), clean(page),
-                clean(title), clean(published));
-    }
-
-    /** Jobs still queued or downloading when the app quit come back as QUEUED and are resumed. */
-    static Job fromLine(String line) {
-        String[] f = line.split("\t", -1);
-        if (f.length < 7) return null;
-        try {
-            Link link = new Link(Site.valueOf(f[3]), f[1], f[2]);
-            Job job = new Job(link, Long.parseLong(f[0]));
-            Status st = Status.valueOf(f[4]);
-            job.status = st == Status.DOWNLOADING ? Status.QUEUED : st;
-            job.message = job.isFinished() ? f[5] : "Retomado al abrir InstaTray";
-            job.files = f[6].isEmpty() ? List.of() : List.of(f[6].split("\\|"));
-            if (f.length > 7) job.page = f[7];
-            if (f.length > 8) job.title = f[8];
-            if (f.length > 9) job.published = f[9];
-            return job;
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
-    }
-
-    private static String clean(String s) {
-        return s == null ? "" : s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
     }
 }

@@ -247,11 +247,6 @@ final class JobView {
         };
     }
 
-    /** Takes the finished rows of this link out: a new download of it replaces them. */
-    static void dropFinished(List<Job> jobs, String key) {
-        jobs.removeIf(j -> j.isFinished() && j.link.key().equals(key));
-    }
-
     /** What is downloading and waiting (in queue order), then finished jobs, newest first. */
     static List<Job> ordered(List<Job> queue, List<Job> finished) {
         List<Job> list = new ArrayList<>(queue);

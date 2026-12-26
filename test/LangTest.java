@@ -16,6 +16,9 @@ public class LangTest {
     /** The Spanish literal given to Lang.t/f/key/text/tip/upper/item (first string argument). */
     static final Pattern CALL = Pattern.compile(
             "Lang\\.(?:t|f|key|text|tip|upper|item)\\((?:[^\"()]*?,\\s*)?\"((?:[^\"\\\\]|\\\\.)*)\"");
+    /** The same in the Rust back: the Spanish literal given to t, lang::t/f/key or a Ui's status. */
+    static final Pattern RUST_CALL = Pattern.compile(
+            "(?:(?<![\\w:])t|lang::(?:t|f|key)|\\.status)\\(\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
     static final Pattern PLACEHOLDER = Pattern.compile("%(?:\\d+\\$)?[-#+ 0,(]*\\d*(?:\\.\\d+)?[a-zA-Z%]");
 
     public static void main(String[] args) throws Exception {
@@ -27,6 +30,19 @@ public class LangTest {
         try (var files = Files.list(Paths.get("src"))) {
             for (Path p : files.filter(f -> f.toString().endsWith(".java")).sorted().toList()) {
                 Matcher m = CALL.matcher(Files.readString(p, StandardCharsets.UTF_8));
+                while (m.find()) {
+                    String es = unjava(m.group(1));
+                    used.add(es);
+                    if (!en.containsKey(es)) missing.add(p.getFileName() + ": " + es);
+                }
+            }
+        }
+        // the back (Rust, back/app/src): t("…"), lang::f("…", …), lang::key("…"), ui.status("…", …)
+        try (var files = Files.walk(Paths.get("back", "app", "src"))) {
+            for (Path p : files.filter(f -> f.toString().endsWith(".rs")).sorted().toList()) {
+                String code = Files.readString(p, StandardCharsets.UTF_8);
+                int tests = code.indexOf("#[cfg(test)]");
+                Matcher m = RUST_CALL.matcher(tests < 0 ? code : code.substring(0, tests));
                 while (m.find()) {
                     String es = unjava(m.group(1));
                     used.add(es);

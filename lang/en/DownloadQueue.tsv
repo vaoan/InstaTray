@@ -29,3 +29,4 @@ Falló %s — mira Fallidas en la ventana	%s failed — see Failed in the window
 No se pudo descargar %s	Could not download %s
 %s — abre la ventana (Fallidas) para ver qué pasó o reintentar	%s — open the window (Failed) to see what happened or retry
 El disco está lleno: libera espacio y reintenta	The disk is full: free up space and retry
+No se guardó ningún archivo	No file was saved

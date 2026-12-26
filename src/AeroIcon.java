@@ -233,20 +233,6 @@ public final class AeroIcon {
         return glyph;
     }
 
-    /** The idle menu-bar icon: only the arrow, flat white on nothing, for macOS to tint as a template image. */
-    static BufferedImage renderTrayArrow(int size) {
-        BufferedImage img = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = img.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
-        float d = size * 1.15f; // the glyph spans 0.22–0.85 of d: about 16 of the 22pt, like other menu-bar glyphs
-        float top = (size - d * 0.63f) / 2 - d * 0.22f;
-        g.setColor(Color.WHITE);
-        g.fill(arrowGlyph((size - d) / 2, top, d, true));
-        g.dispose();
-        return img;
-    }
-
     /**
      * Bold white number with a soft shadow and thin outline, centered in the tile. A trailing "%" (download progress) is drawn as a
      * small superscript next to the number, so the digits keep their full size and the queue count ("3") never

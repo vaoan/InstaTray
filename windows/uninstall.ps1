@@ -18,6 +18,7 @@ function Lang-English {
 $english = Lang-English
 # Msg 'Spanish text' 'English text'
 function Msg($es, $en) { if ($english) { $en } else { $es } }
+Get-Process -Name 'InstaTray' -ErrorAction SilentlyContinue | Stop-Process -Force
 Get-CimInstance Win32_Process -Filter "Name = 'javaw.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like '*InstaTray.jar*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Start-Sleep -Seconds 1

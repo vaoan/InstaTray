@@ -35,7 +35,7 @@ function Refresh-Path {
     $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 }
 
-if (-not (Test-Path (Join-Path $here 'InstaTray.jar'))) {
+if (-not (Test-Path (Join-Path $here 'InstaTray.exe'))) {
     # opened from inside the zip: Windows only extracts the file that was double-clicked
     Say (Msg 'Primero descomprime el zip: clic derecho sobre el .zip, "Extraer todo", y abre el instalador desde la carpeta extraída.' `
         'Unzip first: right-click the .zip, "Extract All", then open the installer from the extracted folder.')
@@ -130,17 +130,21 @@ foreach ($tool in @(@{ name = 'ffmpeg'; id = 'Gyan.FFmpeg' }, @{ name = 'deno'; 
 # ---- the app and its shortcut
 Say (Msg 'Copiando InstaTray…' 'Copying InstaTray…')
 New-Item -ItemType Directory -Force -Path $app | Out-Null
+# the running copy: the back (InstaTray.exe; older versions: javaw with the jar) and its window (javaw)
+Get-Process -Name 'InstaTray' -ErrorAction SilentlyContinue | Stop-Process -Force
 Get-CimInstance Win32_Process -Filter "Name = 'javaw.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like '*InstaTray.jar*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Copy-Item (Join-Path $here 'InstaTray.exe') $app -Force
 Copy-Item (Join-Path $here 'InstaTray.jar') $app -Force
 Copy-Item (Join-Path $here 'InstaTray.ico') $app -Force
-$jar = Join-Path $app 'InstaTray.jar'
+$exe = Join-Path $app 'InstaTray.exe'
+# the back starts the window with this Java (javaw: no console)
+Set-Content -Path (Join-Path $app 'java.txt') -Value $javaw -Encoding UTF8
 
 $shell = New-Object -ComObject WScript.Shell
 function Make-Shortcut($path) {
     $s = $shell.CreateShortcut($path)
-    $s.TargetPath = $javaw
-    $s.Arguments = "-jar `"$jar`""
+    $s.TargetPath = $exe
     $s.WorkingDirectory = $app
     $s.IconLocation = Join-Path $app 'InstaTray.ico'
     $s.Description = Msg 'InstaTray: descarga los videos que copias' 'InstaTray: downloads the videos you copy'
@@ -154,5 +158,5 @@ if ($answer -match '^[sSyY]') { Make-Shortcut $startup } elseif (Test-Path $star
 
 Say (Msg 'Listo. InstaTray queda en el área de notificación (junto al reloj; si no lo ves, mira en la flecha ^).' `
     'Done. InstaTray is in the notification area (next to the clock; if you do not see it, look under the ^ arrow).')
-Start-Process $javaw -ArgumentList "-jar `"$jar`"" -WorkingDirectory $app
+Start-Process $exe -WorkingDirectory $app
 Start-Sleep -Seconds 2

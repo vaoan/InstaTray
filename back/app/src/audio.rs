@@ -1,0 +1,210 @@
+//! "Extraer sonido" (Acciones of a download, user asked): saves the video's sound next to it with exactly the
+//! quality it was downloaded with, in the smallest file that keeps it. Sound already compressed (AAC, Opus, MP3…:
+//! nearly every download) is copied as it is; any encoder would either lose quality or make it bigger. Sound
+//! without loss (PCM, FLAC, ALAC…) is encoded with every lossless encoder ffmpeg has and the smallest file stays.
+//! Never a lossy encoder; never overwrites. (Port of AudioExtract.java.)
+
+use crate::hosts::{AudioOutcome, AudioResult};
+use crate::proc;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+pub const COPY: &str = "copy";
+
+/// One way of writing the sound: name to show, file extension, ffmpeg's codec arguments.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    pub name: &'static str,
+    pub extension: &'static str,
+    pub codec_args: Vec<&'static str>,
+}
+
+/// The file format that holds each codec on its own. Anything else is copied into Matroska audio (.mka).
+fn own_format(codec: &str) -> Option<&'static str> {
+    Some(match codec {
+        "aac" | "alac" => "m4a",
+        "mp3" => "mp3",
+        "opus" => "opus",
+        "vorbis" => "ogg",
+        "flac" => "flac",
+        "ac3" => "ac3",
+        "eac3" => "eac3",
+        "wavpack" => "wv",
+        "tta" => "tta",
+        _ => return None,
+    })
+}
+
+const LOSSLESS: [&str; 10] = ["flac", "alac", "wavpack", "tta", "ape", "truehd", "mlp", "tak", "shorten", "wmalossless"];
+
+/// No quality was thrown away when this sound was stored: re-encoding it without loss gives the same sound.
+pub fn lossless(codec: &str) -> bool {
+    let c = codec.to_lowercase();
+    c.starts_with("pcm_") || LOSSLESS.contains(&c.as_str())
+}
+
+/// The ways worth trying for a codec; the smallest result is kept. Always at least one.
+pub fn candidates(codec: &str) -> Vec<Candidate> {
+    let c = codec.to_lowercase();
+    let copy = Candidate { name: COPY, extension: own_format(&c).unwrap_or("mka"), codec_args: vec!["-c:a", "copy"] };
+    if !lossless(&c) {
+        return vec![copy];
+    }
+    let mut list = Vec::new();
+    if own_format(&c).is_some() {
+        list.push(copy); // already compressed without loss: it competes as it is
+    }
+    if !c.starts_with("pcm_f") {
+        // these three store whole numbers only: floating point would be rounded
+        list.push(Candidate { name: "FLAC", extension: "flac", codec_args: vec!["-c:a", "flac", "-compression_level", "12"] });
+        list.push(Candidate { name: "ALAC", extension: "m4a", codec_args: vec!["-c:a", "alac"] });
+        list.push(Candidate { name: "TTA", extension: "tta", codec_args: vec!["-c:a", "tta"] });
+    }
+    list.push(Candidate { name: "WavPack", extension: "wv", codec_args: vec!["-c:a", "wavpack", "-compression_level", "3"] });
+    list
+}
+
+/// "video.mp4" + "m4a" → "video.m4a", next to the video.
+pub fn target(video: &Path, extension: &str) -> PathBuf {
+    let name = video.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (mut base, ext) = match name.rfind('.') {
+        Some(d) if d > 0 => (name[..d].to_string(), name[d + 1..].to_string()),
+        _ => (name.clone(), name.clone()),
+    };
+    if ext.eq_ignore_ascii_case(extension) {
+        base.push_str(".audio"); // never the video's own name
+    }
+    video.with_file_name(format!("{base}.{extension}"))
+}
+
+/// ffmpeg's arguments to write one candidate (first audio track only; no video, subtitles or data).
+pub fn command(ffmpeg: &str, video: &Path, c: &Candidate, out: &Path) -> Vec<String> {
+    let mut cmd: Vec<String> = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-i"].map(String::from).to_vec();
+    cmd.push(video.to_string_lossy().into_owned());
+    cmd.extend(["-map", "0:a:0", "-vn", "-sn", "-dn"].map(String::from));
+    cmd.extend(c.codec_args.iter().map(|s| s.to_string()));
+    cmd.push(out.to_string_lossy().into_owned());
+    cmd
+}
+
+/// ffprobe lives next to ffmpeg.
+pub fn ffprobe(ffmpeg: Option<&str>) -> Option<PathBuf> {
+    let ff = Path::new(ffmpeg?);
+    let name = ff.file_name()?.to_string_lossy().replace("ffmpeg", "ffprobe");
+    let probe = ff.with_file_name(name);
+    probe.is_file().then_some(probe)
+}
+
+/// Index of the smallest size; None when none is above zero (failed encoders count as -1).
+pub fn smallest(sizes: &[i64]) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    for (i, &s) in sizes.iter().enumerate() {
+        if s > 0 && best.is_none_or(|b| s < sizes[b]) {
+            best = Some(i);
+        }
+    }
+    best
+}
+
+/// Blocking (seconds for a copy; longer when encoders compete).
+pub fn run(video: Option<&Path>, ffmpeg: Option<&str>, env: &[(String, String)]) -> AudioResult {
+    let Some(video) = video.filter(|v| v.is_file()) else { return AudioResult::of(AudioOutcome::NO_FILE) };
+    let (Some(probe), Some(ffmpeg)) = (ffprobe(ffmpeg), ffmpeg) else { return AudioResult::of(AudioOutcome::NO_FFMPEG) };
+    let mut cmd: Vec<String> =
+        [probe.to_string_lossy().as_ref(), "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0"]
+            .map(String::from)
+            .to_vec();
+    cmd.push(video.to_string_lossy().into_owned());
+    let codec = proc::run(&cmd, env).map(|o| o.text.trim().to_string()).unwrap_or_default();
+    if codec.is_empty() || codec.contains(' ') || codec.contains('\n') {
+        return AudioResult::of(AudioOutcome::NO_AUDIO);
+    }
+    let candidates = candidates(&codec);
+    for c in &candidates {
+        let there = target(video, c.extension);
+        if there.exists() {
+            return AudioResult { outcome: AudioOutcome::ALREADY_THERE, file: Some(there), codec, encoder: String::new(), tried: 0 };
+        }
+    }
+    let file_name = video.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let temps: Vec<PathBuf> = candidates
+        .iter()
+        .enumerate()
+        .map(|(i, c)| video.with_file_name(format!("{file_name}.sound{i}.temp.{}", c.extension)))
+        .collect();
+    let mut sizes = vec![-1i64; candidates.len()];
+    for (i, c) in candidates.iter().enumerate() {
+        let mut p = proc::command(&command(ffmpeg, video, c, &temps[i]), env);
+        p.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let Ok(mut child) = p.spawn() else { continue };
+        let started = Instant::now();
+        let ok = loop {
+            match child.try_wait() {
+                Ok(Some(s)) => break s.success(),
+                Ok(None) if started.elapsed() > Duration::from_secs(30 * 60) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break false;
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                Err(_) => break false,
+            }
+        };
+        if ok {
+            sizes[i] = std::fs::metadata(&temps[i]).map(|m| m.len() as i64).unwrap_or(-1);
+        }
+    }
+    let result = match smallest(&sizes) {
+        None => AudioResult { outcome: AudioOutcome::FAILED, file: None, codec, encoder: String::new(), tried: candidates.len() as u32 },
+        Some(best) => {
+            let out = target(video, candidates[best].extension);
+            match std::fs::rename(&temps[best], &out) {
+                Ok(()) => AudioResult {
+                    outcome: AudioOutcome::SAVED,
+                    file: Some(out),
+                    codec,
+                    encoder: candidates[best].name.to_string(),
+                    tried: candidates.len() as u32,
+                },
+                Err(_) => AudioResult::of(AudioOutcome::FAILED),
+            }
+        }
+    };
+    for t in &temps {
+        let _ = std::fs::remove_file(t);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lossy_sound_is_copied_into_its_own_format() {
+        assert_eq!(candidates("aac"), vec![Candidate { name: COPY, extension: "m4a", codec_args: vec!["-c:a", "copy"] }]);
+        assert_eq!(candidates("opus")[0].extension, "opus");
+        assert_eq!(candidates("mp3")[0].extension, "mp3");
+        assert_eq!(candidates("weird")[0].extension, "mka");
+        assert!(!lossless("aac"));
+    }
+
+    #[test]
+    fn lossless_sound_competes() {
+        let names: Vec<&str> = candidates("pcm_s16le").iter().map(|c| c.name).collect();
+        assert_eq!(names, ["FLAC", "ALAC", "TTA", "WavPack"]);
+        let names: Vec<&str> = candidates("flac").iter().map(|c| c.name).collect();
+        assert_eq!(names, [COPY, "FLAC", "ALAC", "TTA", "WavPack"]);
+        let names: Vec<&str> = candidates("pcm_f32le").iter().map(|c| c.name).collect();
+        assert_eq!(names, ["WavPack"]);
+    }
+
+    #[test]
+    fn target_never_takes_the_video_name() {
+        assert_eq!(target(Path::new("/v/a.mp4"), "m4a"), PathBuf::from("/v/a.m4a"));
+        assert_eq!(target(Path::new("/v/a.m4a"), "m4a"), PathBuf::from("/v/a.audio.m4a"));
+        assert_eq!(smallest(&[-1, 30, 20, 0]), Some(2));
+        assert_eq!(smallest(&[-1, 0]), None);
+    }
+}

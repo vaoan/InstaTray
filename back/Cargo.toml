@@ -1,0 +1,17 @@
+# InstaTray's back in Rust (see PROTOCOL.md and CLAUDE.md "Back and front").
+# engine = the download engine, kept identical to the Java library in core/ (Unichat uses that one).
+# app    = the back: menu-bar / notification-area item, clipboard, queue, choices, the channel to the Java front.
+[workspace]
+members = ["engine", "app", "icon"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "0BSD"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

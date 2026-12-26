@@ -1,6 +1,6 @@
 # InstaTray — notes for Claude
 
-macOS menu-bar app (Java/AWT + Swing), also Windows (notification area; see "Windows" below), that watches the clipboard for video links of 30 sites (`Site` +
+macOS menu-bar app (back in Rust, window in Java/Swing; see "Back and front"), also Windows (notification area; see "Windows" below), that watches the clipboard for video links of 30 sites (`Site` +
 `Links.RULES` in the engine library `core/`) and downloads them through its own ordered queue with one of two engines
 (`Site.engine()`): yt-dlp for video sites, gallery-dl for artists' own platforms (Pixiv, FANBOX, Fantia, DeviantArt,
 Misskey, Mastodon). Two catch-all sites (`OTHER` = yt-dlp, `OTHER_GALLERY` = gallery-dl limited to
@@ -10,28 +10,50 @@ optional per-site subfolders. History keys are `ig:`, `yt:`, `x:`, `twclip:`, `t
 User-facing docs (Spanish) are in README.md — keep it in sync with every feature change.
 
 ## Back and front (two processes; user asked, 2026-12-26)
-The user wants the interface fully closable with everything still working, and plans to rewrite parts in a more
-memory-efficient language later (the back first, probably): keep the channel language-neutral and documented.
-- **Back** = `InstaTray` (main, no args): menu-bar item + menu (user: the icon stays with the back), clipboard,
-  queue, downloads, choices, history, notifications. Never builds a window. `FrontLink` owns the front: starts it
-  with its own java + JVM options (own class-data archive `instatray-front.jsa`), takes its connection
-  (`ControlChannel.Handoff`), sends `show`/`quit`. `BackLink` answers one connection from `BackLink.Back` = the four
-  hosts + `Prefs`.
-- **Front** = `InstaTray --front [--show]` → `Front`: DownloadsWindow, SettingsDialog, ActionsDialog over
+The user wants the interface fully closable with everything still working, and asked for the most memory-efficient
+language for the part that always runs: **the back is Rust** (`back/`, 2026-12-26, switched in one go — user chose
+"De una vez"; the Java back was deleted). The window stays Java. Keep the channel language-neutral and documented.
+- **Back** = `instatray-back` (`back/app`, bin name differs from the `InstaTray` launcher: APFS is case-insensitive):
+  menu-bar item + menu (user: the icon stays with the back), clipboard, queue, downloads, choices, history,
+  notifications. Never builds a window. `frontlink.rs` owns the front: starts `java -cp InstaTray.jar InstaTray
+  --front [--show]` with the JVM options (own class-data archive `instatray-front.jsa`; java from `INSTATRAY_JAVA`,
+  set by launcher.sh, or `java.txt` next to the exe on Windows; jar from `INSTATRAY_JAR`, next to the exe, or
+  `../Resources/InstaTray.jar`), takes its connection (`channel::Handoff`), sends `show`/`quit`. `backlink.rs`
+  answers one connection from `Back` = the four hosts + `Prefs` (submits run in order on one thread per connection).
+- **Front** = `InstaTray --front [--show]` → `Front` (Java): DownloadsWindow, SettingsDialog, ActionsDialog over
   `RemoteHost` (implements the four hosts; `prefs()` is a `Prefs` whose `Store` sends `set` and whose values come
-  from each `state`'s `prefs`, `Prefs.refresh`). Holds no state; exits when the connection closes.
-- Channel = **`PROTOCOL.md`** (the contract: JSON lines on loopback 48623, `src/Json.java` codec, shapes in
-  `src/Wire.java`, tested end to end by `test/RemoteTest.java`). Any change to what crosses it goes into
-  PROTOCOL.md + Wire + RemoteTest. A connection whose first line is `{` + hello is the front; anything else is the
-  old one-line text command. `set` keys = settings.properties keys (`Prefs.apply`, `Prefs.snapshot`) + `paused`.
+  from each `state`'s `prefs`, `Prefs.refresh`). Holds no state; exits when the connection closes. `InstaTray.main`
+  is only the front's entry now.
+- Channel = **`PROTOCOL.md`** (the contract: JSON lines on loopback 48623; Rust writes the shapes in
+  `back/app/src/wire.rs`, Java reads them in `src/Wire.java` with `src/Json.java`). Any change to what crosses it goes
+  into PROTOCOL.md + wire.rs + Wire.java + RemoteTest. `test/RemoteTest.java` runs the Java front against
+  `back/app/examples/fake_back.rs` (real channel code, fake hosts, text commands to inspect it; SKIP if not built —
+  test.sh builds it). A connection whose first line is `{` + hello is the front; anything else is the old one-line
+  text command (each on its own thread: a command stuck on a TCC prompt must not stop the channel).
+  `set` keys = settings.properties keys (`prefs.rs` `apply`/`snapshot`) + `paused`.
 - Hidden front at start when `frontAtStart` (Ajustes → Inicio → "Cargar también la ventana", default OFF since
-  2026-12-26: user chose memory over an instant window — measured idle: back 25 MB + hidden front 47 MB vs back only);
-  "Mostrar ventana"/second launch/Windows double-click → `show` event or a new front with `--show`. Menu (TrayUi):
-  "Cerrar interfaz" (`quit` event; also control `closefront`) and "Salir del todo". Front stderr → `front.log`.
+  2026-12-26: user chose memory over an instant window); "Mostrar ventana"/second launch/Windows double-click →
+  `show` event or a new front with `--show`. Menu: "Cerrar interfaz" (`quit` event; also control `closefront`) and
+  "Salir del todo". Front stderr → `front.log`.
 - macOS won't let the front (started in the background) take focus: `Front.raise()` = always-on-top for 400 ms,
   then show again (the very first ordering-in right after launch can be lost).
 - Pickers (folder, cookie file) run in the front (`RemoteHost.chooseVideosDir/chooseCookieFile`) and set the pref.
-- Windows: same design (javaw + jar); untested on a real Windows like the rest.
+- Windows: same design (`InstaTray.exe` = the back, GUI subsystem; javaw for the front); untested on a real Windows.
+
+## Engine in two languages (user: "Mantener ambos iguales", 2026-12-26)
+The engine exists twice and must stay identical: Java `core/` (published for Unichat, below) and Rust `back/engine`
+(crate `instatray-engine`, what the app uses). **Every engine change goes into both**, with tests on both sides.
+- Same names in snake_case (`links::find`, `cookies::for_link`, `fetch::run`, `probe`, `progress`…), same constants
+  and reason strings. Cancel = `Cancel` token (mutex + condvar; `fetch::run` clears it on CANCELLED) instead of
+  Java's interrupt; `Listener` is `&mut dyn`; tool trees are killed as a group (Unix) / `taskkill /T` (Windows).
+- Java regex features the `regex` crate lacks (look-around) are hand-written; `jre.rs` translates the rest to Java's
+  ASCII `\s \d \w \b`. `java.net.URI` resolution is ported.
+- Parity: `back/engine/tests/java_parity.tsv` (1,056 cases: links, candidates, hosts, keys, page scans, URL
+  resolution, qualities, progress, cookie names, leftovers, dates) is generated from the Java library by
+  `JavaParity.java` next to it and checked by `java_parity.rs`. Regenerate it after a Java engine change.
+- Known Java bugs kept in Java (Rust differs on purpose): `Links.shortKey` throws on `ytdl:x`/`embed:x`/`gdl:x`;
+  `Processes.killAndWait` doesn't force-kill children that ignore TERM after the parent exits; Probe's timeout kills
+  only python, not its children.
 
 ## Engine library (`core/`, package `instatray.core`)
 The download engine is a separate library that depends on nothing but the JDK (no AWT/Swing/`Lang`/`AeroIcon`: those
@@ -81,30 +103,25 @@ reason constants mapped in `DownloadQueue.reasonText`).
 - `core/test/instatray/core/*Test.java` — plain-main tests (`Check`), temp dirs and fake tool shell scripts only.
 
 ## Files
-- The app is small parts wired in `src/InstaTray.java` (user asked for clean/DRY/SOLID/KISS, 2026-12-21; it was one
-  2,200-line class). Keep it so: a new feature goes in the part that owns it, or in a new one; nothing but wiring
-  and the control channel's commands (`control()`) goes back into `InstaTray`.
-  - `Prefs` — everything chosen in Ajustes + the tray switches, in memory; each setter saves its key (`Prefs.Store`:
-    `DISK` = `Settings`, `memory()` for previews/tests) and tells `onChange(key)` listeners. The windows read and
-    change it directly (no pass-through methods). `watching` is session-only.
-  - `TrayUi` (implements `Ui`) — icon, menu, status line, badge, tooltip (`tooltip()`, throttled `refreshTooltip()`),
-    notifications, native helper/AWT fallback. Reads the queue through `TrayUi.Source`.
-  - `DownloadQueue` (implements `QueueHost`, `TrayUi.Source`, `ToolSetup.Gate`) — jobs list (jobs.tsv), `pending`
-    + the worker thread (`takeNext` → `download` → `fetch` / `finish` / `fail`), history (downloaded.txt), retries,
-    `reasonText` (the `Fetch.*` reasons in the user's words). `cancel()` interrupts the worker only while it is
-    inside `Fetch.run` (`fetchLock`/`fetching`). Tested without the worker in `DownloadQueueTest`.
-  - `LinkIntake` (implements `IntakeHost`) — clipboard watcher (`poll`), `handle(text, force)`, pasted pages
-    (`pageLinks`), the catch-all `Probe`, the notice of skipped links, `copyToClipboardSilently`.
-  - `ToolSetup` — finding (`findBin`, `locate()` → `Tools` for Fetch, `toolEnvironment()`, `libraryPython`),
-    installing and upgrading the tools (`ensureTools`, `installTools`, `upgradeSteps`, `runInstall`), Homebrew's
-    own install, `connectPixiv()`. Reaches the app through `Ui` and `ToolSetup.Gate` only.
-  - `Setup` (implements `SetupHost`: cookies rows, residue, autostart, tools, folder/cookie pickers) and `JobFiles`
-    (implements `ActionsHost`: `inspect`, `extractAudio`) — the slow answers the dialogs ask for, given on the EDT.
-  - `CookieFiles` (chosen file vs Downloads), `ControlChannel` (single instance + the loopback port), `Opener`
-    (open/reveal/`playablePath`), `Proc` (every process the app runs or starts: never `new ProcessBuilder` elsewhere,
-    except the long-running ones — tools with live output, ffmpeg, the native helper), `Pickers`, `Settings`
-    (settings.properties), `Log` (`Log.to(null)` in tests: never write into the user's log), `SiteNames`
-    (`display`/`folderName`/`label`), `Format` (`bytes`, `path`, `found`).
+- The back is small modules wired in `back/app/src/main.rs` (user asked for clean/DRY/SOLID/KISS, 2026-12-21).
+  Keep it so: a new feature goes in the module that owns it, or a new one; nothing but wiring and the control
+  channel's commands goes into `main.rs`. Modules (the Java classes they replaced, for older notes below):
+  - `prefs.rs` (`Prefs`, also kept in Java for the front's mirror) + `settings.rs` (settings.properties).
+  - `tray/` (`TrayUi`, `Ui`, `NativeBar`): `mod.rs` = icon, menu, status line, badge, tooltip, notifications, the
+    `Backend` trait; `mac.rs` = the Swift helper; `windows.rs` = `Shell_NotifyIconW`, menu, balloons, clipboard.
+    Icons come from the `back/icon` crate (port of `AeroIcon`'s tray renders).
+  - `queue.rs` (`DownloadQueue`): jobs.tsv, `Pending` + condvar worker, history, retries, `reason_text`, published
+    dates; `fetching` holds the running `Cancel`. Tests without the worker.
+  - `intake.rs` (`LinkIntake`): clipboard watcher (waits for `skip_what_is_copied` at start), `handle(text, force)`,
+    pasted pages, the catch-all `Probe`, the notice.
+  - `toolsetup.rs` (`ToolSetup`): `locate`, `ensure_tools`, `install_tools`, `upgrade_steps`, Homebrew install,
+    `connect_pixiv`, `library_python`, `tool_environment`; reaches the app through `Ui` and `Gate`.
+  - `setup.rs` (`Setup`), `jobfiles.rs` (`JobFiles`), `audio.rs` (`AudioExtract`), `residues.rs` (`Residues`),
+    `cookiefiles.rs`, `autostart.rs`, `opener.rs` (`Opener`, `playable_path`), `proc.rs`, `platform.rs`, `log.rs`
+    (`log::to(None)` in tests), `names.rs` (`SiteNames`/`Format`), `query.rs` (`JobQuery`), `job.rs`, `hosts.rs`
+    (the four host traits), `wire.rs`, `channel.rs`, `backlink.rs`, `frontlink.rs`, `lang.rs`.
+- The Java side (`src/`) is the front: windows, widgets, `RemoteHost`, `Prefs` mirror, `Job`/`JobView`/`JobQuery`
+  for rendering and previews, `AeroIcon` (window/app icons), `Autostart`/`AudioExtract` (only their result types).
   - Host interfaces are split by who asks: `QueueHost` + `IntakeHost` (DownloadsWindow), `ActionsHost` + `QueueHost`
     (ActionsDialog), `SetupHost` + `Prefs` (SettingsDialog). `PreviewHost` implements all four for `--preview`.
     The windows never open files themselves: `QueueHost.open/reveal/openFolder/output` (defaults = local, the
@@ -154,7 +171,7 @@ reason constants mapped in `DownloadQueue.reasonText`).
   format (`.m4a`, `.opus`, `.mp3`, else `.mka`); lossless sound (PCM/FLAC/ALAC…) = every lossless ffmpeg encoder
   competes (FLAC -12, ALAC, TTA, WavPack; float PCM only WavPack) and the smallest stays. Never add a lossy
   encoder here. Next to the video, never overwrites (ALREADY_THERE; second click reveals it); temp files
-  `<video>.soundN.temp.<ext>`. `ActionsHost.extractAudio`; pure parts in `AudioExtractTest`.
+  `<video>.soundN.temp.<ext>`. `ActionsHost.extractAudio`; the work is `back/app/src/audio.rs` (tests there).
 - A DONE row whose file is gone (`Job.missing`, not persisted; `QueueHost.checkFiles()` every 3 s while the window
   shows, and at load) looks like a failure: red "El video ya no está en la carpeta", Abrir página + Reintentar
   (user asked).
@@ -165,7 +182,7 @@ reason constants mapped in `DownloadQueue.reasonText`).
   files modified < 10 min ago. Space counts 0 for hard links whose video remains. If TCC refuses listing the videos
   folder, `folderUnreadable` says so. Tests clean their temp dirs (`Check.tempDir`).
 - Ajustes → Cookies: each row also has a switch to turn the site off (user asked; with or without cookies): setting
-  `site.<SITE>=off`, `Prefs.siteOn`; `LinkIntake.handle` skips their links unless `force` (window field, "Descargar enlace
+  `site.<SITE>=off`, `Prefs.siteOn`; `intake.rs` `handle` skips their links unless `force` (window field, "Descargar enlace
   copiado ahora", control `get`), and the startup notice leaves them out. Named sites only (catch-alls keep their
   own switches).
 - Tray menu (user trimmed it): status line, Vigilar portapapeles, Avisar si falla, Descargar enlace copiado ahora,
@@ -184,47 +201,53 @@ reason constants mapped in `DownloadQueue.reasonText`).
   They pass on Windows too (`JAVA_HOME=<a JDK 21> bash ./test.sh` in Git Bash; user asked): what needs macOS/Linux
   prints `SKIP …` instead of failing (to run those too from Windows: copy the tree into WSL and run `test.sh`
   there with a Linux JDK 21 — 477 PASS, 0 SKIP on 2026-12-21) — FetchTest's fake tools (shell scripts; `Check.POSIX`), the shebang reader,
-  ResidueTest's symbolic-link traps (need a privilege) and hard-link count (`Residues.HAS_LINK_COUNT`). Expected
+  the Rust tests' fake tools are `#[cfg(unix)]`. Expected
   paths are built with `Paths.get(…)`, never written with "/".
 - `src/AeroIcon.java` — procedural Liquid Glass squircle icons (name kept from the old orbs); one `Palette` per `Site` with the same enum name (`AeroIcon.palette(site)`; kept out of the library).
-- `src/NativeBar.java` + `src/InstaTrayBar.swift` (→ `Contents/Resources/InstaTrayBar`, built by `swiftc` in build.sh):
-  the menu-bar item drawn natively (user wanted the least margin: TrayIcon is 45pt wide = 21pt + Java's fixed 12pt
-  each side; native variable-length item around the 22pt icon = 38pt, the 8pt each side is macOS's own item spacing). Line protocol on
-  stdin (`icon` base64 PNG, `tip`, `menu` snapshot, `open` = click it, for capturing the highlight) / stdout
-  (`click <index>`). Must stay variable-length: a fixed length drew the click highlight off-centre (user noticed). The AWT PopupMenu stays the model,
-  mirrored by a 500 ms EDT timer; clicks fire the AWT item's listeners. Helper missing or dead → AWT TrayIcon.
+- `src/InstaTrayBar.swift` (→ `Contents/Resources/InstaTrayBar`, built by `swiftc` in build.sh; driven by
+  `back/app/src/tray/mac.rs`): the menu-bar item drawn natively (user wanted the least margin: a Java TrayIcon was
+  45pt wide; native variable-length item around the 22pt icon = 38pt, the 8pt each side is macOS's own item spacing).
+  Line protocol on stdin (`icon` base64 PNG, `tip`, `menu` snapshot, `open` = click it, for capturing the highlight,
+  `read` → `clipboard<TAB>b64 text<TAB>b64 html`, `copy <b64>`) / stdout (`click <index>`, `clip`). Must stay
+  variable-length: a fixed length drew the click highlight off-centre (user noticed). Restarted if it dies.
   Icon size unchanged (user: "el icono que se mantenga como estaba").
-- `src/Autostart.java` — Ajustes → Inicio → "Abrir al iniciar sesión" (user asked for it, also to find and remove
+- `back/app/src/autostart.rs` (Java keeps only `Autostart.State/Status` for the window) — Ajustes → Inicio → "Abrir al iniciar sesión" (user asked for it, also to find and remove
   the login entry of another copy). Windows: `Startup\InstaTray.lnk` (same as install.ps1) + scan of the Startup
-  folder and HKCU `Run` for anything opening an InstaTray.jar, via PowerShell `-EncodedCommand` (Java's quoting
-  breaks scripts with quotes). macOS: `~/Library/LaunchAgents/local.instatray.plist` (`open InstaTray.app`); login
+  folder and HKCU `Run` for anything opening InstaTray.exe or an older copy's InstaTray.jar, via PowerShell
+  `-EncodedCommand` (no quoting issues). macOS: `~/Library/LaunchAgents/local.instatray.plist` (`open InstaTray.app`); login
   items added by hand need Automation permission to read, so they are ignored. The switch is on for ON and OTHER
   (another copy); a click on OTHER repoints to the running copy. Never rewritten automatically (a dev build would
   steal it). The macOS half is untested on a real Mac (written on Windows, 2026-12-04).
-- `src/Platform.java` — everything macOS/Windows-specific, pure and tested with the OS as an argument
-  (`PlatformTest`): state dir, default videos dir, tool lookup dirs + exe names, PATH for tools, absolute-path
-  detection in tool output (`C:\`, UNC), Windows dark mode from the registry, reveal/open/console commands,
-  winget ids and pip commands.
+- `back/app/src/platform.rs` — everything macOS/Windows-specific for the back, pure and tested with the OS as an
+  argument: state dir, default videos dir, tool lookup dirs + exe names, PATH for tools, Windows dark mode,
+  reveal/open/console commands, winget ids and pip commands. `src/Platform.java` keeps what the front needs.
 - `windows/` — sources of the Windows package: `header.cmd` + `install.ps1` / `uninstall.ps1` (UTF-8, no BOM).
   build.sh glues header + script into one `.cmd` each (user asked: no .ps1 in the zip, nobody knows how to open
   them): the header runs the rest of its own file as PowerShell, read as UTF-8; `$env:INSTATRAY_CMD` = the .cmd.
   Zip layout: only `Install InstaTray.cmd` at the top (obvious what to click; it says to unzip first when run from
-  inside the zip), `files/` = jar, `AeroIcon --ico`, `Uninstall InstaTray.cmd`. File names and script comments in English (user asked); the messages follow the app's language. The scripts are never run as
+  inside the zip), `files/` = `InstaTray.exe` (the back, cross-built with `x86_64-pc-windows-gnu` + Homebrew
+  mingw-w64), jar, `AeroIcon --ico`, `Uninstall InstaTray.cmd`. install.ps1 writes `java.txt` (javaw's path) next
+  to the exe; shortcuts start the exe. File names and script comments in English (user asked); the messages follow the app's language. The scripts are never run as
   .ps1 files. Result: `dist/InstaTray-Windows.zip` (git-ignored). Parse-check: `pwsh` is installed via Homebrew.
 - `src/launcher.sh` → `Contents/MacOS/InstaTray`: checks Homebrew/openjdk/yt-dlp/ffmpeg/deno, `brew install`s what is
-  missing (log: `setup.log`), then starts java detached. No Homebrew → dialog + `setup.command` in Terminal (official
+  missing (log: `setup.log`; openjdk is still needed for the window), then starts `instatray-back` detached with
+  `INSTATRAY_JAVA` set. No Homebrew → dialog + `setup.command` in Terminal (official
   installer needs the admin password). Test hooks: `INSTATRAY_FORCE_INSTALL="deno"`, `INSTATRAY_FAKE_NO_BREW=1`.
 - `src/setup.command` → `Contents/Resources/`: installs Homebrew + requirements, reopens the app.
 - State in `~/Library/Application Support/InstaTray/`: `settings.properties`, `jobs.tsv` (last 200, unfinished jobs
   resume on start), `downloaded.txt`, `instatray.log`. (The filtered cookie copy is a temp file Fetch deletes after each download.)
 
 ## Build / run
-- `./build.sh` — compiles `core/src` + `src` (no Maven) with Homebrew JDK (`/opt/homebrew/opt/openjdk`), renders icon, builds and ad-hoc signs
+- `./build.sh` — compiles `core/src` + `src` (no Maven) with Homebrew JDK (`/opt/homebrew/opt/openjdk`), renders icon,
+  `cargo build --release` of `back/` (→ `Contents/MacOS/instatray-back`; also the Windows exe), builds and ad-hoc signs
   `InstaTray.app`, copies it to `~/Applications/InstaTray.app` and symlinks `~/Documents/InstaTray.app` there.
   **Never run the app from the repo** (it is inside ~/Documents): macOS silently refuses such an app every hard link
   touching ~/Documents (EPERM, no prompt; writes still work), which broke "Ver" (2026-12-26; the identical bundle
   outside Documents works). Diagnose with control `playable FILE`.
-- Quit the running copy first: `pkill -f InstaTray.jar`.
+- Quit the running copy first: `pkill -f instatray-back` (only when control `queue` answers exactly `running`).
+- Rust: rustup's toolchain (`export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`; build.sh/test.sh find it), workspace
+  `back/` = `engine`, `app`, `icon`. `cargo test --workspace` and `cargo clippy --workspace --all-targets` (also with
+  `--target x86_64-pc-windows-gnu`) clean before committing; test.sh runs the tests.
 
 ## gallery-dl specifics
 - Run with `-o output.mode=terminal -o output.shorten=false -o downloader.progress=0`: pipe mode prints no progress
@@ -234,7 +257,7 @@ reason constants mapped in `DownloadQueue.reasonText`).
 - `--filter` keeps only video/animation extensions (zip = Pixiv ugoira, `--ugoira mp4`); non-mp4 results go through
   `Fetch.toPlayableMp4()` (ffmpeg → H.264/AAC). Filename `{category}_{id}{num:?_//}.{extension}`.
 - Pixiv needs `gallery-dl oauth:pixiv` once (token cached by gallery-dl); no menu item (user removed it): the first Pixiv
-  download failing for lack of a token opens Terminal (`ToolSetup.connectPixiv()`, once per session).
+  download failing for lack of a token opens Terminal (`toolsetup.rs` `connect_pixiv`, once per session).
 - Deliberately NOT supported (re-host others' work without permission): Kemono, Coomer, nhentai, ExHentai, Hitomi,
   manga aggregators, boorus. Never add `generic:impersonate` / anti-bot workarounds, and don't reuse
   `cf_clearance`/browser cookies or impersonation to get past Cloudflare or similar blocks.
@@ -242,7 +265,7 @@ reason constants mapped in `DownloadQueue.reasonText`).
 ## Catch-all sites
 - `Links.otherCandidates()` picks URLs no rule matched and whose host isn't a named site's (so profiles/channels/live
   pages of named sites stay ignored), skipping bare home pages; max 5 per clipboard change.
-- `LinkIntake.linksIn()` → `Probe.links()` runs `YT_DLP_PROBE` / `GALLERY_DL_PROBE` with each formula's own Python (shebang of the
+- `intake.rs` (`links_in`) → `Probe.links()` runs `YT_DLP_PROBE` / `GALLERY_DL_PROBE` with each formula's own Python (shebang of the
   Homebrew script, `-I`), cached per URL. yt-dlp: first suitable extractor (as yt-dlp picks), not Generic, `working()`,
   `_RETURN_TYPE` "video", or "any" without playlist/user/channel/tab/… in its name. gallery-dl: category in
   `CREATOR_PLATFORMS` and a single-post subcategory. Never widen gallery-dl past creator platforms (policy below).
@@ -266,7 +289,7 @@ reason constants mapped in `DownloadQueue.reasonText`).
   (images/audio/css/js/subtitles; JSON-LD contentUrl also names images) skipped. No Referer/anti-bot tricks.
   No real/headless browser to fetch the "real" video from pasted HTML (same bypass). Instead: EMBED 403 → permanent "no deja bajar este video fuera de su página" and `Job.page` (8th TSV column) keeps
   the pasted page, which the row's "Abrir página" opens so the user can save it by hand.
-- Window link field (`IntakeHost.submit`) and tray "Descargar enlace copiado ahora" call `LinkIntake.handle(text, force=true)`:
+- Window link field (`IntakeHost.submit`) and tray "Descargar enlace copiado ahora" call `intake.rs` `handle(text, force=true)`:
   re-download allowed and EMBED allowed even with `embeds` off (`linksIn(text, embeds || force)`). Control channel `get TEXT` does the same.
 
 ## Windows
@@ -277,8 +300,10 @@ reason constants mapped in `DownloadQueue.reasonText`).
   .exe builds can't run them. `libraryPython()` = the venv's python.exe on Windows. Never use the python.exe under
   WindowsApps (Store alias); `findWinget()` checks that alias explicitly (file checks may not see it).
 - Tool processes get `PYTHONUTF8=1` (gallery-dl's "✔" and non-Latin titles), PATH joined with ";".
-- AWT TrayIcon only (no native helper); double-click opens the window; notifications = `displayMessage`;
-  folder picker = JFileChooser (FileDialog can't pick folders); system LookAndFeel only on Windows.
+- Notification-area icon = `back/app/src/tray/windows.rs` (`Shell_NotifyIconW` on a hidden window, message loop on
+  the main thread, `TrackPopupMenu`, balloon notifications, clipboard sequence number checked each second;
+  double-click opens the window); folder picker = JFileChooser (FileDialog can't pick folders); system
+  LookAndFeel only on Windows.
 - `REVEAL` label "Mostrar en carpeta" ("Mostrar en el Explorador" was cut off in the button column).
 
 ## Adding a site
@@ -317,25 +342,25 @@ reason constants mapped in `DownloadQueue.reasonText`).
   (flat single-tone red) must stay clearly distinct at 22pt. Site colors only, never logos.
 
 ## Idle cost (user: "que apenas se sienta en RAM y CPU")
-Measured idle, window closed (2026-12-21): ~33 MB RSS, ~0.1 % CPU, ~3 wakeups/s, 21 threads, ~1.3 s CPU to start
-(was 55–62 MB growing, 0.3 %, 21 wakeups/s, 42 threads, 24 s). Keep it so:
-- launcher.sh JVM flags: SerialGC, -Xmx256m, Min/MaxHeapFreeRatio 10/30 (heap given back), TieredStopAtLevel=1,
-  AutoCreateSharedArchive in the state dir (`instatray.jsa`). Not on Windows (untested there).
-- No windows in the back at all (they are the front's, built on first show). The "instance" control thread is NOT
-  a daemon — it is what keeps the back alive (the native bar holds no AWT resource; with only daemon threads AWT
-  shut the app down after a few seconds). Same in the front: `back-link` is non-daemon while it waits hidden.
-- Measured 2026-12-26 with the split: back ~48 MB while looking up dates; a front with its window open ~128 MB
-  (IOSurface/Java2D) — "Cerrar interfaz" gives all of it back.
+Measured idle, window closed, 2026-12-26: Rust back **5.5 MB physical footprint**, 7 threads, 0 % CPU (the Java back
+it replaced: 64 MB, 21 threads) + the Swift helper ~10 MB. Keep it so:
+- No windows in the back at all (they are the front's, Java, started only when asked or with `frontAtStart`).
+  The front's JVM flags (in `frontlink.rs`): SerialGC, -Xmx256m, Min/MaxHeapFreeRatio 10/30, TieredStopAtLevel=1,
+  AutoCreateSharedArchive (`instatray-front.jsa`). A front with its window open ~128 MB (IOSurface/Java2D) —
+  "Cerrar interfaz" gives all of it back. In the front, `back-link` is non-daemon while it waits hidden.
 - Clipboard: the Swift helper checks `NSPasteboard.changeCount` each second and prints `clip` (once at start too);
-  `LinkIntake.poll` reads the clipboard only after one (`TrayUi.clipboardMayHaveChanged`). No helper → 1 s polling.
-- Native menu mirrored on change (`menuChanged()` after setLabel/setState) + 15 s safety timer, not every 500 ms.
-- The window's 500 ms poll stops when hidden, restarts in `show()`. The worker waits on `pending` with no tick:
-  until notified (enqueue/resume/tools done) or the next retry's `notBefore`.
+  `intake.rs` `poll` reads the clipboard (helper `read`) only after one. Windows: `GetClipboardSequenceNumber` each second.
+- The worker waits on `Pending`'s condvar with no tick: until notified (enqueue/resume/tools done) or the next
+  retry's `notBefore`. Published dates are looked up one at a time, only while idle.
+- The window's 500 ms poll stops when hidden, restarts in `show()`.
 
 ## Hard-won constraints (do not regress)
-- **Launcher must detach java** (`nohup java … &`), never `exec`. On macOS 26 a java process that *is* the bundle
-  process never gets its NSStatusItem shown; detached it works.
-- Because the launcher exits, single-instance is enforced in-app via a loopback `ServerSocket` on port 48623.
+- **Launcher must detach the back** (`nohup … &`), never `exec` (from the Java days: on macOS 26 a java process that
+  *is* the bundle process never got its NSStatusItem shown; the item is the Swift helper's now, but keep it detached).
+- **TCC prompts block the thread that touches the folder** (the first access to ~/Downloads or a hard link in
+  ~/Documents from a new binary): never on the tray's thread or the control/channel thread — the Rust back's first
+  run asked for both (2026-12-26).
+- Because the launcher exits, single-instance is enforced in-app via the loopback port 48623 (`channel.rs`).
 - **TCC**: this app cannot *list* `~/Documents` (neither can its child `find`), but files can be created/deleted by
   exact path. Partial cleanup on cancel therefore deletes the paths yt-dlp announced (`[download] Destination:`)
   plus `.part`/`.ytdl`, after `Fetch.killAndWait()` — a dying yt-dlp re-creates the `.part` if you delete too early.
@@ -344,13 +369,13 @@ Measured idle, window closed (2026-12-21): ~33 MB RSS, ~0.1 % CPU, ~3 wakeups/s,
   `PROG downloaded total` progress template. Video+audio formats download as two files: weight 90/10 (`instatray.core.Progress`).
 - Pass yt-dlp a *filtered copy* of the cookies (`Fetch` writes it with `Cookies.writeDomain`): only the site's domains. Never print cookie values.
 - "Copiar enlace" uses `copyToClipboardSilently()` (sets `lastClip`) so the watcher doesn't re-download it.
-- `.app` launched from Finder has a minimal PATH: binaries are resolved from `Platform.binDirs()` explicitly.
+- `.app` launched from Finder has a minimal PATH: binaries are resolved from `platform.rs` `bin_dirs` explicitly.
 - Keep `-S vcodec:h264,res,acodec:aac` + `--recode-video mp4` (QuickTime on Apple Silicon can't play AV1/VP9/webm; recode only
   runs when the file isn't mp4 already), `--no-playlist`, `--match-filter !is_live`; channel/live URLs never match.
-- Requirements are installed automatically (user request). In-app: `ToolSetup.ensureTools()` (missing tools) and a weekly
+- Requirements are installed automatically (user request). In-app: `toolsetup.rs` `ensure_tools` (missing tools) and a weekly
   `brew upgrade yt-dlp`; both go through `runInstall()`, which holds the queue (`Gate.hold` → `toolsBusy`) so the worker doesn't start downloads.
   `HOMEBREW_NO_AUTO_UPDATE=1` on every brew call; upgrades refresh explicitly. `upgradeSteps`: `update`, `outdated`, `deps`, `fetch` run with the queue going (a bottle took 9 min once and the rows just said "en cola"), only `upgrade` holds it; rows and tooltip then say so (`toolsBusy`). Never `fetch --deps`: it brings build deps (llvm, rust: ~700 MB).
-- Compiled with `--release 21` so any recent Homebrew openjdk runs it; the launcher resolves java via `brew --prefix`.
+- The front is compiled with `--release 21` so any recent Homebrew openjdk runs it; the launcher resolves java via `brew --prefix`.
 - YouTube needs `deno` on PATH and the user's YouTube cookies (without them YouTube answers "confirm you're not a bot").
 - X without cookies: yt-dlp's "No video could be found in this tweet" is X hiding a sensitive post's video from a
   guest → `Fetch.follow` turns NO_VIDEO into LOGIN_NEEDED for `Site.X` when the request has no cookies (user's posts
@@ -372,9 +397,9 @@ menu-bar item from the Swift CGWindowList list below (2 px per point). System Ev
   click highlight); an empty line shows the window.
 - **Window renders**: `java -cp build/test-classes DownloadsWindow --preview DIR` (light, dark, Fallidas filter,
   Detalles, empty) and `SettingsDialog --preview DIR`, after `./test.sh` compiled them. Read the PNGs.
-- **Log**: `TrayUi.refresh()` logs `Tray icon -> PALETTE:badge:fillStep`; cleanup logs `Deleted partial …`.
+- **Log**: the tray's `refresh` logs `Tray icon -> PALETTE:badge:fillStep`; cleanup logs `Deleted partial …`.
 - **Swift CGWindowList**: layer-25 windows = menu-bar items (count with app running vs. not; all are owned by
-  Control Center on macOS 26); windows owned by the java pid = app windows (check `onscreen`).
+  Control Center on macOS 26); windows owned by the front's java pid = app windows (check `onscreen`).
 - `Links.find()`, `Cookies.find()`, `Cookies.writeSite()`, `Fetch.command()` are public static → testable headless with a tiny main.
 - Clean up after tests: test videos in the videos folder, their keys in `downloaded.txt`, their rows in `jobs.tsv`.
 
@@ -384,6 +409,8 @@ menu-bar item from the Swift CGWindowList list below (2 px per point). System Ev
   %-placeholders; build.sh/test.sh concatenate them into `en.tsv` on the classpath). `Lang.key("…")` marks a literal
   translated later where it is shown (enum labels, PillButton labels); `Lang.text/tip/upper/item` remember the key so
   `Lang.relabel` redoes them when the language changes (live, no restart). `Lang.ordinal(n)`; plurals = two keys.
+- The Rust back uses the same tables (`back/app/build.rs` concatenates them into the binary): `lang::t("…")`,
+  `lang::f`, `lang::key`. LangTest scans `back/app/src/**/*.rs` too (up to `#[cfg(test)]`).
 - `LangTest` fails on any `Lang.*("…")` literal without an English line, unused lines, or placeholder mismatches.
   Every new UI string must go through Lang and get its English line.
 - Ajustes → Apariencia → Idioma (setting `language`: system/es/en; Sistema = Spanish only if the system's first

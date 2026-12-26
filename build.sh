@@ -33,7 +33,13 @@ else
 fi
 cp build/InstaTray.icns "$APP/Resources/"
 
-# Launcher checks/installs the requirements (Homebrew, Java, yt-dlp, ffmpeg, deno) and starts Java detached
+# The back (Rust, back/): menu-bar item, clipboard, queue, downloads. The front (the jar) is only the window.
+CARGO="$(command -v cargo || echo /opt/homebrew/opt/rustup/bin/cargo)"
+export PATH="$(dirname "$CARGO"):$PATH" # rustup's cargo finds rustc next to it
+(cd back && "$CARGO" build -q --release -p instatray)
+cp back/target/release/instatray-back "$APP/MacOS/instatray-back"
+
+# Launcher checks/installs the requirements (Homebrew, Java, yt-dlp, ffmpeg, deno) and starts the back detached
 cp src/launcher.sh "$APP/MacOS/InstaTray"
 cp src/setup.command "$APP/Resources/setup.command"
 chmod +x "$APP/MacOS/InstaTray" "$APP/Resources/setup.command"
@@ -70,6 +76,9 @@ windows_cmd() { cat windows/header.cmd "$1" | awk '{ sub(/\r$/, ""); printf "%s\
 windows_cmd windows/install.ps1 "$WIN/Install InstaTray.cmd"
 windows_cmd windows/uninstall.ps1 "$WIN/files/Uninstall InstaTray.cmd"
 cp build/InstaTray.jar "$WIN/files/"
+# the back for Windows, cross-built (mingw-w64 from Homebrew links it)
+(cd back && "$CARGO" build -q --release -p instatray --target x86_64-pc-windows-gnu)
+cp back/target/x86_64-pc-windows-gnu/release/instatray-back.exe "$WIN/files/InstaTray.exe"
 "$JAVA" -cp build/classes -Djava.awt.headless=true AeroIcon --ico "$WIN/files/InstaTray.ico"
 (cd dist && zip -qr InstaTray-Windows.zip InstaTray-Windows)
 echo "Built $(pwd)/dist/InstaTray-Windows.zip"

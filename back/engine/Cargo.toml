@@ -1,0 +1,14 @@
+[package]
+name = "instatray-engine"
+version = "1.0.6"
+edition.workspace = true
+license.workspace = true
+description = "InstaTray's download engine (yt-dlp / gallery-dl), the Rust twin of the Java library in core/"
+
+[dependencies]
+regex = "1"
+
+# Signals to a tool's process group (cancel kills the tool and its children) and the free space of a folder:
+# std has neither.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

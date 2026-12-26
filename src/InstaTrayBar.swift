@@ -1,9 +1,12 @@
 // InstaTrayBar: the menu-bar item, drawn natively so it is as narrow as Apple's own (Java's TrayIcon adds a fixed
-// 12pt margin on each side). The Java app starts it and drives it through stdin, one tab-separated command per line:
+// 12pt margin on each side). The back (back/app, Rust) starts it and drives it through stdin, one tab-separated command per line:
 //   icon <base64 png> [template]   44×44 px, shown at 22×22 pt (2x); template = macOS tints it to suit the bar
 //   tip <text>            tooltip
 //   menu <n>              followed by n lines, each "item <tag> <enabled 0|1> <checked -1|0|1> <label>" or "sep"
 //   open                  opens the menu as a click would, or closes it if it is open (for tests)
+//   read                  answers "clipboard <base64 text> <base64 html>" (the pasteboard's plain text and the HTML of
+//                         a rich copy, each "" when absent)
+//   copy <base64 text>    puts the text on the pasteboard
 // It writes "click <tag>" to stdout when a menu item is chosen, and "clip" when the pasteboard changes (and once at
 // start): checking the change count is nearly free, so the app reads the clipboard only when there is something new.
 // It exits when stdin closes (the app quit or died).
@@ -36,6 +39,16 @@ final class Bar: NSObject, NSMenuDelegate {
             item.button?.image = image
         case "open": // as if clicked, or closes it if open (lets tests capture the highlight and the open menu)
             if isOpen { menu.cancelTracking() } else { item.button?.performClick(nil) }
+        case "read":
+            let pb = NSPasteboard.general
+            let text = pb.string(forType: .string) ?? ""
+            let html = pb.string(forType: .html) ?? ""
+            print("clipboard\t\(Data(text.utf8).base64EncodedString())\t\(Data(html.utf8).base64EncodedString())")
+            fflush(stdout)
+        case "copy":
+            guard parts.count > 1, let data = Data(base64Encoded: parts[1]), let text = String(data: data, encoding: .utf8) else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
         case "tip":
             item.button?.toolTip = parts.count > 1 ? parts[1] : nil
         case "menu":

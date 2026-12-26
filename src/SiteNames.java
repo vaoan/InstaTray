@@ -30,13 +30,4 @@ final class SiteNames {
         return name != null ? name : display(link.site());
     }
 
-    /** "YouTube dQw4w9WgXcQ": a download in status lines and notifications. */
-    static String jobName(Link link) {
-        return label(link) + " " + Links.shortKey(link.key());
-    }
-
-    /** Where the user should export cookies from, as shown in messages. */
-    static String cookieSource(Link link) {
-        return link.site().isCatchAll() ? Links.baseDomain(Links.host(link.url())) : display(link.site());
-    }
 }

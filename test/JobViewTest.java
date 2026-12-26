@@ -175,17 +175,6 @@ public class JobViewTest {
         T.eq("noticeDetailMany", "X", new JobView.Notice(JobView.Notice.Kind.ALREADY_DONE, List.of(la, lb)).detail(k -> "t"));
         T.eq("noticeBeforeAction", "Descargar", new JobView.Notice(JobView.Notice.Kind.COPIED_BEFORE, List.of(la)).action());
 
-        // downloading a link again replaces its finished row instead of piling up copies
-        Job oldRow = job(Job.Status.DONE), failedRow = job(Job.Status.FAILED), waiting = job(Job.Status.QUEUED);
-        Job otherRow = new Job(lb, NOW);
-        otherRow.status = Job.Status.DONE;
-        Job sameKeyFailed = new Job(oldRow.link, NOW);
-        sameKeyFailed.status = Job.Status.FAILED;
-        Job sameKeyWaiting = new Job(oldRow.link, NOW);
-        List<Job> rowsList = new java.util.ArrayList<>(List.of(oldRow, sameKeyFailed, sameKeyWaiting, otherRow, failedRow, waiting));
-        JobView.dropFinished(rowsList, oldRow.link.key());
-        T.check("dropFinishedOnlySameKeyFinished", rowsList.equals(List.of(sameKeyWaiting, otherRow, failedRow, waiting)), rowsList.toString());
-
         // English: labels, ordinal, relative time (Lang is Spanish until forced)
         Lang.force(true);
         T.eq("enActionLabel", "Move to top", JobView.Action.TOP.text());

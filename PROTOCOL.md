@@ -7,9 +7,11 @@ InstaTray runs as two processes:
 - **front**: the downloads window, Ajustes and Acciones. It holds no state: everything it shows comes from the back,
   everything it does is a request to the back. Closing it stops nothing.
 
-This document is the contract between them. Either side may be rewritten in another language from it alone
-(the reference implementations are `src/BackLink.java` + `src/InstaTray.java` for the back and `src/RemoteHost.java`
-+ `src/Front.java` for the front; `test/RemoteTest.java` exercises them end to end). Keep it in step with `src/Wire.java`.
+This document is the contract between them, and the two sides are written in different languages from it: the back
+is Rust (`back/app/src/backlink.rs` answers the ops, `wire.rs` writes the shapes, `channel.rs` the port, `main.rs`
+the text commands), the front is Java (`src/RemoteHost.java` + `src/Front.java`, shapes read in `src/Wire.java`).
+`test/RemoteTest.java` runs the Java front against the Rust back's `back/app/examples/fake_back.rs` (real channel
+code, fake hosts) in another process. Keep all of them in step with this file.
 
 ## Transport
 
@@ -64,7 +66,7 @@ The front starts the same way the back was started: same runtime and options, `I
 |---|---|---|
 | `state` | `filter` (optional): `{"status","text","sort"}` | see below |
 | `output` | `job` | `{"text"}` the yt-dlp output of the row (only asked while Detalles shows it) |
-| `submit` | `text` | *async*, replies only when no supported link was found: `{"found":false}` |
+| `submit` | `text` | *async*, handled in the order sent; replies only when no supported link was found: `{"found":false}` |
 | `acceptNotice`, `dismissNotice` | — | `{}` |
 | `move` | `job`, `delta` (-1, 1, or `"top"`) | `{}` |
 | `cancel`, `retry`, `remove`, `deleteFiles`, `redownload` | `job` | `{}` |
@@ -119,7 +121,7 @@ The window's list is decided by the back. The front sends what the user chose wi
 `filtered` (only when a `filter` was sent):
 
 - `status`: the chip, `ALL`, `DOWNLOADING`, `QUEUED`, `DONE` or `FAILED` (FAILED includes CANCELLED).
-- `text`: the search box, plain words (reference: `src/JobQuery.java`, tests `test/JobQueryTest.java`), accents and
+- `text`: the search box, plain words (the back's: `back/app/src/query.rs`; the same rules in `src/JobQuery.java` for the window's previews), accents and
   case ignored, all conditions must hold:
   - a site name (`youtube`, `tiktok`, `x`/`twitter`…): only those sites, several = any of them;
   - `hoy|today`, `ayer|yesterday` (calendar days, local time), `semana|week` (7 days), `mes|month` (30),

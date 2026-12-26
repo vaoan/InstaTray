@@ -1,0 +1,268 @@
+//! "Abrir al iniciar sesión" (Ajustes): whether the system opens InstaTray at login, and from which copy.
+//! (Port of Autostart.java.) Windows: a shortcut in the Startup folder (what install.ps1 creates); entries left by
+//! other copies are found in that folder and in the registry's Run key. macOS: a LaunchAgent that opens the .app.
+//! Turning it on leaves exactly one entry, for the copy that is running; off removes every entry.
+//! The parsing and the texts are pure (tested); only current/set touch the system.
+
+use crate::platform;
+use crate::proc;
+use regex::Regex;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// OTHER: the system opens InstaTray, but another copy (or also another copy).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+pub enum State {
+    OFF,
+    ON,
+    OTHER,
+    UNAVAILABLE,
+}
+
+impl State {
+    pub fn name(self) -> &'static str {
+        match self {
+            State::OFF => "OFF",
+            State::ON => "ON",
+            State::OTHER => "OTHER",
+            State::UNAVAILABLE => "UNAVAILABLE",
+        }
+    }
+}
+
+/// other: the copy opened instead of this one (OTHER only), as a path to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub state: State,
+    pub other: String,
+}
+
+impl Status {
+    fn of(state: State) -> Status {
+        Status { state, other: String::new() }
+    }
+}
+
+/// kind: "lnk" (id = the shortcut file), "run" (id = the registry value) or "agent" (id = the plist file).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub kind: String,
+    pub id: String,
+    pub command: String,
+}
+
+pub const RUN_KEY: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+pub const AGENT: &str = "local.instatray.plist";
+
+// ---------------------------------------------------------------- pure
+
+/// Prints "lnk<TAB>file<TAB>target arguments" per Startup shortcut and "run<TAB>name<TAB>command" per Run value.
+pub fn windows_list_command() -> Vec<String> {
+    powershell(
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'SilentlyContinue'; \
+         $sh = New-Object -ComObject WScript.Shell; \
+         Get-ChildItem ([Environment]::GetFolderPath('Startup')) -Filter *.lnk | ForEach-Object { \
+         $s = $sh.CreateShortcut($_.FullName); \"lnk`t$($_.FullName)`t$($s.TargetPath) $($s.Arguments)\" }; \
+         $k = Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'; \
+         if ($k) { $k.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { \
+         \"run`t$($_.Name)`t$($_.Value)\" } }",
+    )
+}
+
+/// Creates Startup\InstaTray.lnk from the IT_EXE / IT_ICO environment variables (no quoting issues).
+pub fn windows_create_command() -> Vec<String> {
+    powershell(
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path \
+         ([Environment]::GetFolderPath('Startup')) 'InstaTray.lnk')); $s.TargetPath = $env:IT_EXE; \
+         $s.WorkingDirectory = (Split-Path $env:IT_EXE); \
+         if (Test-Path $env:IT_ICO) { $s.IconLocation = $env:IT_ICO }; $s.Save()",
+    )
+}
+
+/// The script goes base64-encoded (UTF-16LE), so no quoting can break it.
+fn powershell(script: &str) -> Vec<String> {
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    platform::strings(&[
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-EncodedCommand",
+        &crate::b64::encode(&bytes),
+    ])
+}
+
+/// Whether an entry's command opens InstaTray: the back's exe, or the jar of an older copy.
+fn opens_instatray(command: &str) -> bool {
+    let c = command.to_lowercase();
+    c.contains("instatray.jar") || c.contains("instatray.exe")
+}
+
+/// The entries of windows_list_command's output that open InstaTray.
+pub fn parse_windows(output: &str) -> Vec<Entry> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.splitn(3, '\t').collect();
+            if f.len() < 3 || !(f[0] == "lnk" || f[0] == "run") || !opens_instatray(f[2]) {
+                return None;
+            }
+            Some(Entry { kind: f[0].into(), id: f[1].into(), command: f[2].trim().into() })
+        })
+        .collect()
+}
+
+/// The LaunchAgent that opens the app at login.
+pub fn agent_plist(app: &str) -> String {
+    let path = app.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n  <key>Label</key><string>local.instatray</string>\n  <key>ProgramArguments</key>\n  \
+         <array><string>/usr/bin/open</string><string>{path}</string></array>\n  <key>RunAtLoad</key><true/>\n\
+         </dict>\n</plist>\n"
+    )
+}
+
+/// The .app an agent_plist opens; None when the file isn't one of ours.
+pub fn agent_app(plist: &str) -> Option<String> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let r = R.get_or_init(|| Regex::new(r"<string>([^<]*\.app)/?</string>").unwrap());
+    r.captures(plist).map(|c| c[1].replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+}
+
+/// The InstaTray.app that holds a file of its bundle (…/InstaTray.app/Contents/MacOS/x); None otherwise.
+pub fn app_of(file: &Path) -> Option<PathBuf> {
+    let app = file.parent()?.parent()?.parent()?;
+    app.file_name()?.to_string_lossy().ends_with(".app").then(|| app.to_path_buf())
+}
+
+/// What to show of an entry: the exe, jar (or .app) it opens.
+pub fn target(command: &str) -> String {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let r = R.get_or_init(|| Regex::new(r#"(?i)([^"]*instatray\.(?:jar|exe))"#).unwrap());
+    let Some(found) = r.captures_iter(command).last().map(|c| c[1].trim().to_string()) else {
+        return command.to_string();
+    };
+    // the last match: the target may be quoted before it
+    match found.to_lowercase().rfind("-jar ") {
+        Some(i) => found[i + 5..].trim().to_string(),
+        None => found,
+    }
+}
+
+/// mine: what an entry for the running copy contains (the exe's path on Windows, the .app's on macOS).
+/// ON only when every entry is for this copy; any entry for another copy makes it OTHER.
+pub fn status(entries: &[Entry], mine: Option<&str>, windows: bool) -> Status {
+    let Some(mine) = mine else { return Status::of(State::UNAVAILABLE) };
+    if entries.is_empty() {
+        return Status::of(State::OFF);
+    }
+    for e in entries {
+        let t = target(&e.command);
+        if !same(&t, mine, windows) {
+            return Status { state: State::OTHER, other: t };
+        }
+    }
+    Status::of(State::ON)
+}
+
+fn same(a: &str, b: &str, windows: bool) -> bool {
+    if !windows {
+        return a == b;
+    }
+    a.replace('/', "\\").eq_ignore_ascii_case(&b.replace('/', "\\"))
+}
+
+// ---------------------------------------------------------------- the system
+
+/// What identifies this copy in an entry; None when it can't be opened at login (not inside an InstaTray.app on
+/// macOS, e.g. a cargo build).
+fn mine() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    if platform::WINDOWS {
+        return Some(exe.to_string_lossy().into_owned());
+    }
+    app_of(&exe).map(|a| a.to_string_lossy().into_owned())
+}
+
+fn agent_file() -> PathBuf {
+    platform::home().join("Library/LaunchAgents").join(AGENT)
+}
+
+fn entries() -> Vec<Entry> {
+    if platform::WINDOWS {
+        return proc::run(&windows_list_command(), &[]).map(|o| parse_windows(&o.text)).unwrap_or_default();
+    }
+    let agent = agent_file();
+    let Ok(text) = std::fs::read_to_string(&agent) else { return Vec::new() };
+    match agent_app(&text) {
+        Some(app) => vec![Entry { kind: "agent".into(), id: agent.to_string_lossy().into(), command: app }],
+        None => Vec::new(),
+    }
+}
+
+/// Slow on Windows (PowerShell): never on a thread that must answer quickly.
+pub fn current() -> Status {
+    status(&entries(), mine().as_deref(), platform::WINDOWS)
+}
+
+/// On: removes every entry and creates the one for this copy. Off: removes every entry. Returns the new status.
+pub fn set(on: bool) -> Status {
+    let Some(mine) = mine() else { return Status::of(State::UNAVAILABLE) };
+    for e in entries() {
+        if e.kind == "run" {
+            let _ = proc::run(&platform::strings(&["reg", "delete", RUN_KEY, "/v", &e.id, "/f"]), &[]);
+        } else {
+            let _ = std::fs::remove_file(&e.id);
+        }
+    }
+    if on && platform::WINDOWS {
+        let ico = Path::new(&mine).with_file_name("InstaTray.ico");
+        let env = vec![("IT_EXE".to_string(), mine.clone()), ("IT_ICO".to_string(), ico.to_string_lossy().into_owned())];
+        let _ = proc::run(&windows_create_command(), &env);
+    } else if on {
+        let f = agent_file();
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&f, agent_plist(&mine));
+    }
+    current() // what is really there
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_entries() {
+        let out = "lnk\tC:\\S\\InstaTray.lnk\tC:\\Java\\javaw.exe -jar \"C:\\Old\\InstaTray.jar\"\r\n\
+                   run\tOther\tC:\\x.exe\r\nrun\tIT\t\"C:\\New\\instatray.exe\"\r\njunk\n";
+        let e = parse_windows(out);
+        assert_eq!(e.len(), 2);
+        assert_eq!(target(&e[0].command), "C:\\Old\\InstaTray.jar");
+        assert_eq!(target(&e[1].command), "C:\\New\\instatray.exe");
+        assert_eq!(status(&e, Some("c:/new/InstaTray.exe"), true).state, State::OTHER);
+        assert_eq!(status(&e[1..], Some("c:/new/InstaTray.exe"), true).state, State::ON);
+        assert_eq!(status(&[], Some("x"), true).state, State::OFF);
+        assert_eq!(status(&e, None, true).state, State::UNAVAILABLE);
+        assert!(windows_create_command().last().unwrap().len() > 100);
+    }
+
+    #[test]
+    fn mac_agent() {
+        let p = agent_plist("/Users/me/Applications/A&B/InstaTray.app");
+        assert!(p.contains("A&amp;B"));
+        assert_eq!(agent_app(&p).as_deref(), Some("/Users/me/Applications/A&B/InstaTray.app"));
+        assert_eq!(agent_app("<string>nothing</string>"), None);
+        assert_eq!(
+            app_of(Path::new("/Applications/InstaTray.app/Contents/MacOS/instatray")),
+            Some(PathBuf::from("/Applications/InstaTray.app"))
+        );
+        assert_eq!(app_of(Path::new("/tmp/target/debug/instatray")), None);
+    }
+}
