@@ -97,7 +97,7 @@ Any reply may instead be `{"id":N,"error":"text"}`.
  "prefs":{"watching":"true","subfolders":"false","embeds":"false","fast":"true","notifications":"true",
           "maxRetries":"2","retryDelaySec":"30","quality":"BEST","quality.YOUTUBE":"P720","site.KICK":"off",
           "cookies.X":"/Users/me/x.txt","videosDir":"/Users/me/Documents/Videos","appearance":"system",
-          "language":"system","details":"false","frontAtStart":"true","sort":"NEWEST"},
+          "language":"system","details":"false","frontAtStart":"false","sort":"NEWEST"},
  "queue":[17,18],"finished":[12,9,4],"jobs":[{…row…}],
  "filtered":{"shown":[18,9],"counts":{"ALL":2,"DOWNLOADING":0,"QUEUED":1,"DONE":1,"FAILED":0},
              "summary":"YouTube · hoy — 2 de 5"}}

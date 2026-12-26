@@ -24,7 +24,8 @@ memory-efficient language later (the back first, probably): keep the channel lan
   `src/Wire.java`, tested end to end by `test/RemoteTest.java`). Any change to what crosses it goes into
   PROTOCOL.md + Wire + RemoteTest. A connection whose first line is `{` + hello is the front; anything else is the
   old one-line text command. `set` keys = settings.properties keys (`Prefs.apply`, `Prefs.snapshot`) + `paused`.
-- Hidden front at start when `frontAtStart` (Ajustes → Inicio → "Cargar también la ventana", default on);
+- Hidden front at start when `frontAtStart` (Ajustes → Inicio → "Cargar también la ventana", default OFF since
+  2026-12-26: user chose memory over an instant window — measured idle: back 25 MB + hidden front 47 MB vs back only);
   "Mostrar ventana"/second launch/Windows double-click → `show` event or a new front with `--show`. Menu (TrayUi):
   "Cerrar interfaz" (`quit` event; also control `closefront`) and "Salir del todo". Front stderr → `front.log`.
 - macOS won't let the front (started in the background) take focus: `Front.raise()` = always-on-top for 400 ms,

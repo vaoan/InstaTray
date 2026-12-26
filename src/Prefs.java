@@ -127,7 +127,7 @@ class Prefs {
         sitesOff.addAll(off);
         chosenCookies.keySet().retainAll(chosen.keySet());
         chosenCookies.putAll(chosen);
-        frontAtStart = Boolean.parseBoolean(p.getProperty("frontAtStart", "true"));
+        frontAtStart = Boolean.parseBoolean(p.getProperty("frontAtStart", "false"));
         sort = JobQuery.Sort.parse(p.getProperty("sort"));
         language = Lang.Choice.parse(p.getProperty("language", "system"));
         appearance = Theme.Mode.parse(p.getProperty("appearance", "system"));

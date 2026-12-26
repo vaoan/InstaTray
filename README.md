@@ -31,8 +31,9 @@ InstaTray son dos programas que se hablan por un canal local:
 - **La interfaz** es la ventana, Ajustes y Acciones. No guarda nada: todo lo pide al fondo. Se puede cerrar
   (*Cerrar interfaz*) sin que nada se detenga, y *Mostrar ventana* la vuelve a abrir.
 
-Al arrancar, el fondo abre la interfaz escondida para que la ventana aparezca al instante. Si apagas Ajustes →
-Inicio → *Cargar también la ventana*, solo arranca el fondo y la interfaz se carga la primera vez que pides la ventana.
+Al arrancar solo se abre el fondo (lo que menos memoria gasta), y la interfaz se carga la primera vez que pides la
+ventana. Si enciendes Ajustes → Inicio → *Cargar también la ventana*, el fondo abre además la interfaz escondida para
+que la ventana aparezca al instante, a cambio de unos 45 MB más.
 Funciona igual en Windows y en Mac. El canal está descrito en `PROTOCOL.md`, para que cualquiera de las dos partes se
 pueda reescribir en otro lenguaje sin tocar la otra.
 
@@ -216,7 +217,7 @@ Todas se guardan en `~/Library/Application Support/InstaTray/settings.properties
 | Descarga rápida | sí | Baja en paralelo (8 a la vez) los pedazos de los videos que vienen en pedazos: Twitch, Kick, videos largos. En un VOD de Twitch fue ~60 % más rápido. En videos de un solo archivo (Instagram, TikTok) no cambia nada. Apágala si algún sitio empieza a fallar por demasiadas conexiones. Al cancelar se borran también los pedazos sueltos (`….part-Frag12`), para que un reintento en otra calidad no los mezcle |
 | Buscar video embebido en otras páginas | no | Las páginas que ningún extractor conoce pasan al extractor genérico de yt-dlp (ver "Video embebido") |
 | Abrir al iniciar sesión (*Inicio*) | según el instalador | Hace que el sistema abra InstaTray al iniciar sesión (ver "Arrancar al iniciar sesión"). Si el inicio automático apunta a **otra copia** de la app, la fila lo dice y un clic lo cambia a esta |
-| Cargar también la ventana (*Inicio*) | encendido | Al arrancar, el fondo abre también la interfaz escondida para que la ventana salga al instante. Apagado: solo arranca el fondo y la ventana tarda un poco más la primera vez |
+| Cargar también la ventana (*Inicio*) | apagado | Al arrancar, el fondo abre también la interfaz escondida para que la ventana salga al instante (unos 45 MB más). Apagado: solo arranca el fondo y la ventana tarda un poco más la primera vez |
 | Reintentos automáticos | 2 (0–5) | Si falla por algo temporal, reintenta en silencio |
 | Espera entre reintentos | 30 s (10 s, 30 s, 1 min, 5 min) | Crece en cada intento: 1×, 2×, 3×… |
 | Calidad predeterminada (*Calidad*) | Máxima | Resolución más alta que se baja: *Máxima*, 2160p (4K), 1440p, 1080p, 720p, 480p o 360p |
