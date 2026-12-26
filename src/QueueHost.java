@@ -42,4 +42,32 @@ interface QueueHost {
 
     /** Deletes the download's files and downloads the link again with the current settings (quality included). */
     void redownload(Job job);
+
+    /**
+     * The rows the window lists for a status chip, the search box and an order (JobQuery), out of ordered (the queue,
+     * then finished, newest first). Answered by the back: the front's host sends the query with each state.
+     */
+    default JobQuery.Result filter(JobView.Filter status, String search, JobQuery.Sort sort, List<Job> ordered) {
+        return JobQuery.run(status, search, sort, ordered, System.currentTimeMillis(), java.time.ZoneId.systemDefault());
+    }
+
+    /** "Ver" / "Abrir página": a file (macOS: through Opener.playablePath) or a web address. Done by the back. */
+    default void open(String target) {
+        Opener.open(target);
+    }
+
+    /** "Mostrar en Finder / carpeta". Done by the back. */
+    default void reveal(java.nio.file.Path file) {
+        Opener.reveal(file);
+    }
+
+    /** The videos folder (or any folder), where it is. Done by the back. */
+    default void openFolder(java.nio.file.Path dir) {
+        Opener.openPath(dir);
+    }
+
+    /** The yt-dlp output of a row, for Detalles (the front asks only while Detalles shows that row). */
+    default String output(Job job) {
+        return job.outputText();
+    }
 }

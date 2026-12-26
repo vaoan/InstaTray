@@ -27,6 +27,8 @@ final class SettingsDialog {
     private final Switch watch = new Switch();
     private final Switch embeds = new Switch();
     private final Switch fast = new Switch();
+    /** The interface opens (hidden) with InstaTray; off = only the back runs until the window is asked for. */
+    private final Switch withFront = new Switch();
     private static final String CLEAN_HELP = Lang.key("Descargas a medias, pedazos sueltos y copias temporales de cookies.");
     private final JLabel cleanHelp = new JLabel();
     private final PillButton clean =
@@ -112,7 +114,9 @@ final class SettingsDialog {
                 Form.option(Lang.key("Si falla, reintentar"), Lang.key("Solo errores temporales: red, servidor, límite de peticiones."), retries),
                 Form.option(Lang.key("Espera entre reintentos"), Lang.key("Cada reintento espera un poco más."), delay));
         Form.card(general, Lang.key("Inicio"),
-                Form.option(Form.title(Lang.key("Abrir al iniciar sesión")), startupHelp, startup));
+                Form.option(Form.title(Lang.key("Abrir al iniciar sesión")), startupHelp, startup),
+                Form.option(Lang.key("Cargar también la ventana"),
+                        Lang.key("Apagada, solo arranca lo que descarga: la ventana tarda un poco más en abrir."), withFront));
         Form.card(general, Lang.key("Avisos"),
                 Form.option(Lang.key("Avisar si una descarga falla"), Lang.key("Las descargas que salen bien nunca avisan."), notify));
         Form.card(general, Lang.key("Cookies"),
@@ -139,6 +143,7 @@ final class SettingsDialog {
         watch.onToggle = () -> flip(watch, prefs::setWatching);
         embeds.onToggle = () -> flip(embeds, prefs::setEmbeds);
         fast.onToggle = () -> flip(fast, prefs::setFast);
+        withFront.onToggle = () -> flip(withFront, prefs::setFrontAtStart);
         notify.onToggle = () -> flip(notify, prefs::setNotifications);
         startup.onToggle = this::flipAutostart;
         retries.onChange = picked(prefs::setMaxRetries);
@@ -466,6 +471,7 @@ final class SettingsDialog {
         watch.setOn(prefs.isWatching());
         embeds.setOn(prefs.embeds());
         fast.setOn(prefs.fast());
+        withFront.setOn(prefs.frontAtStart());
         notify.setOn(prefs.notifications());
         retries.set(prefs.maxRetries());
         delay.set(prefs.retryDelaySec());

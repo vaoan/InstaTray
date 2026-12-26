@@ -49,7 +49,7 @@ final class Opener {
      * link in ~/Movies is the same file under a second name — no copy, no extra space — that QuickTime may read.
      * Files elsewhere, or when no link can be made (another disk), are opened where they are.
      */
-    private static synchronized Path playablePath(Path file) {
+    static synchronized Path playablePath(Path file) {
         Path home = Platform.HOME;
         Path movies = home.resolve("Movies");
         if (Platform.WINDOWS || !file.startsWith(home.resolve("Documents")) && !file.startsWith(home.resolve("Desktop"))

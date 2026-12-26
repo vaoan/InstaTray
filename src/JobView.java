@@ -173,11 +173,23 @@ final class JobView {
                     : site + " · " + Lang.f("en cola (%s)", Lang.ordinal(queuePosition));
             case DONE -> j.missing ? "✕ " + Lang.t("El video ya no está en la carpeta") + " · " + ago(j.createdAt, nowMs)
                     : "✓ " + (ALREADY_THERE.equals(j.message) ? Lang.t(ALREADY_THERE) : Lang.t("Listo")) + " · " + ago(j.createdAt, nowMs)
-                    + (j.bytes >= 0 ? " · " + Format.bytes(j.bytes) : "");
+                    + (j.bytes >= 0 ? " · " + Format.bytes(j.bytes) : "")
+                    + (j.hasPublished() ? " · " + Lang.f("publicado %s", publishedDate(j.published)) : "");
             // the reason was saved in the language of the moment; t() converts it if it is a whole table entry
             case FAILED -> "✕ " + (j.message.isBlank() ? Lang.t("Falló") : Lang.t(j.message));
             case CANCELLED -> Lang.t("Cancelado");
         };
+    }
+
+    /** "20261220" -> "20/12/2026" (English: "Dec 20, 2026"); anything else as it is. */
+    static String publishedDate(String yyyymmdd) {
+        try {
+            java.time.LocalDate d = java.time.LocalDate.parse(yyyymmdd, java.time.format.DateTimeFormatter.BASIC_ISO_DATE);
+            return Lang.isEnglish() ? d.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.ENGLISH))
+                    : d.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+        } catch (RuntimeException e) {
+            return yyyymmdd;
+        }
     }
 
     private static String ago(long then, long now) {

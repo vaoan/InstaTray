@@ -31,6 +31,23 @@ final class Media {
         }
     }
 
+    /** See {@link Fetch#publishedDate}. */
+    static String publishedDate(Fetch.Request r, Tools tools) throws InterruptedException {
+        if (r.link().site().engine() == Engine.GALLERY_DL || tools.ytDlp() == null) return null;
+        try (CookieCopy cookies = CookieCopy.of(r)) {
+            ProcessBuilder pb = new ProcessBuilder(Commands.publishedDate(r, tools, cookies.file())).redirectErrorStream(true);
+            pb.environment().putAll(tools.environment());
+            String found = null;
+            for (String line : runQuietly(pb, r.limit() == null ? Duration.ofSeconds(45) : r.limit()).split("\\R")) {
+                String d = Fetch.uploadDate(line);
+                if (d != null) found = d;
+            }
+            return found;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
     /**
      * Height in pixels of a video file's first video stream, read with ffprobe (next to ffmpeg). 0 when unknown:
      * no ffmpeg, no file, not a video.

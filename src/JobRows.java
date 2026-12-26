@@ -34,7 +34,7 @@ final class JobRows {
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             g.setFont(Fonts.BASE);
             g.setColor(Theme.current().secondary());
-            String text = JobView.emptyText(filter);
+            String text = searching ? Lang.t("Nada coincide con la búsqueda.") : JobView.emptyText(filter);
             FontMetrics fm = g.getFontMetrics();
             Rectangle view = getVisibleRect();
             g.drawString(text, view.x + (view.width - fm.stringWidth(text)) / 2, view.y + view.height / 2);
@@ -42,10 +42,20 @@ final class JobRows {
         }
     };
 
-    void reload(List<Job> ordered, JobView.Filter f) {
+    /** The search box has text: an empty list says nothing matched, not that there is nothing. */
+    boolean searching;
+
+    /** The rows the list shows, in its order. */
+    List<Job> shown() {
+        List<Job> out = new java.util.ArrayList<>();
+        for (int i = 0; i < model.size(); i++) out.add(model.get(i));
+        return out;
+    }
+
+    /** shown: what the back's filter kept of ordered, in its order. */
+    void reload(List<Job> ordered, List<Job> shown, JobView.Filter f) {
         all = ordered;
         filter = f;
-        List<Job> shown = ordered.stream().filter(j -> JobView.matches(f, j)).toList();
         boolean same = shown.size() == model.size();
         for (int i = 0; same && i < shown.size(); i++) same = shown.get(i) == model.get(i);
         if (same) {
@@ -72,7 +82,7 @@ final class JobRows {
     private static int signature(List<Job> shown) {
         int h = (int) (System.currentTimeMillis() / 60_000);
         for (Job j : shown) {
-            h = 31 * h + java.util.Objects.hash(j.status, j.percent, j.speed, j.eta, j.title, j.message, j.bytes, j.missing,
+            h = 31 * h + java.util.Objects.hash(j.status, j.percent, j.speed, j.eta, j.title, j.message, j.bytes, j.missing, j.published,
                     j.notBefore > System.currentTimeMillis() ? (j.notBefore - System.currentTimeMillis()) / 1000 : 0);
         }
         return h;

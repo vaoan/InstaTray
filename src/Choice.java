@@ -44,6 +44,10 @@ final class Choice<T> extends JComponent {
         });
     }
 
+    T get() {
+        return value;
+    }
+
     void set(T v) {
         value = v;
         repaint();
@@ -51,6 +55,7 @@ final class Choice<T> extends JComponent {
 
     @Override
     public Dimension getPreferredSize() {
+        if (isPreferredSizeSet()) return super.getPreferredSize(); // the window's compact sort menu
         FontMetrics fm = getFontMetrics(Fonts.BASE);
         int w = 0;
         for (T o : options) w = Math.max(w, fm.stringWidth(text.apply(o)));

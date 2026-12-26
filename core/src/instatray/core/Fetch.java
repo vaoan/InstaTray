@@ -27,6 +27,8 @@ public final class Fetch {
     public static final int CATCH_ALL_MAX_ITEMS = 10;
     /** yt-dlp prints the title on a line starting with this, before downloading (reported through Listener.title). */
     public static final String TITLE_PREFIX = "TITLE ";
+    /** Line yt-dlp prints before downloading: when the site published the video ("PUBLISHED 20261220"). */
+    public static final String PUBLISHED_PREFIX = "PUBLISHED ";
     /**
      * EMBED downloads print what the Generic extractor found on a line starting with this (passed to Listener.line):
      * "extractor · format · protocol · resolution · size · url".
@@ -96,6 +98,10 @@ public final class Fetch {
 
         /** The video's title (yt-dlp) or the name of the file being written (gallery-dl). */
         void title(String title);
+
+        /** When the site published the video, "YYYYMMDD" (yt-dlp's upload_date); not called when it doesn't say. */
+        default void published(String yyyymmdd) {
+        }
 
         /** Every other output line of the tool (progress and title lines excluded), as printed. */
         void line(String rawOutputLine);
@@ -228,6 +234,26 @@ public final class Fetch {
      */
     public static int plannedHeight(Request r, Tools tools) throws InterruptedException {
         return Media.plannedHeight(r, tools);
+    }
+
+    /**
+     * When the site published the video, "YYYYMMDD", asked without downloading (with the request's cookies: private
+     * videos answer nothing without them). null when it can't be known: gallery-dl site, no yt-dlp, the site doesn't
+     * say, the video is gone, no network. Blocking (45 s when the request has no limit).
+     */
+    public static String publishedDate(Request r, Tools tools) throws InterruptedException {
+        return Media.publishedDate(r, tools);
+    }
+
+    /** The command line of {@link #publishedDate}: only the upload date, nothing downloaded. */
+    public static List<String> publishedDateCommand(Request r, Tools tools, Path cookiesCopy) {
+        return Commands.publishedDate(r, tools, cookiesCopy);
+    }
+
+    /** "20261220" when the text is a plausible yt-dlp upload_date, else null ("NA", empty, noise). */
+    public static String uploadDate(String text) {
+        String t = text == null ? "" : text.strip();
+        return t.matches("(19|20)\\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])") ? t : null;
     }
 
     /** The command line of {@link #plannedHeight}: the download's format choice, printing only the height. */

@@ -33,6 +33,10 @@ final class DownloadsWindow {
     private final JFrame frame = new JFrame("InstaTray");
     private final JobRows rows = new JobRows();
     private final PlaceholderField field = new PlaceholderField(Lang.key("Pega un enlace…"));
+    /** The search box under the chips (JobQuery, run by the back), the order, and what the search understood. */
+    private final PlaceholderField search = new PlaceholderField(Lang.key("Buscar…"));
+    private final JLabel searchSummary = new JLabel();
+    private final Choice<JobQuery.Sort> sortChoice = new Choice<>(JobQuery.Sort.values(), s -> Lang.t(s.label));
     private final JLabel fieldMessage = new JLabel(" ");
     private final JPanel noticeRow = new JPanel();
     private final NoticeBanner banner = new NoticeBanner(this::acceptNotice, this::dismissNotice);
@@ -195,7 +199,37 @@ final class DownloadsWindow {
             chipFor.put(f, c);
             chips.add(c);
         }
-        band.add(chips, BorderLayout.CENTER);
+        JPanel lower = panel(new BorderLayout());
+        lower.setOpaque(false);
+        lower.add(chips, BorderLayout.NORTH);
+        band.add(lower, BorderLayout.CENTER);
+        search.setFont(Fonts.SMALL);
+        search.setToolTipText(Lang.t("Palabras del título o del enlace, una red social (youtube), una fecha (hoy, ayer, semana, mes, año), «borrados», -palabra para quitar, \"frase exacta\"."));
+        search.setPreferredSize(new Dimension(120, 26));
+        search.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { reload(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { reload(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { reload(); }
+        });
+        search.addActionListener(e -> reload());
+        sortChoice.setToolTipText(Lang.t("Orden de la lista"));
+        sortChoice.set(prefs.sort());
+        sortChoice.onChange = s -> {
+            prefs.setSort(s);
+            reload();
+        };
+        sortChoice.setPreferredSize(new Dimension(190, 26));
+        // a row of its own under the chips: the chips never get squeezed out, the box takes the width left
+        JPanel tools = panel(new BorderLayout(8, 0));
+        tools.setOpaque(false);
+        tools.setBorder(new EmptyBorder(8, 6, 0, 0)); // 6 = the chips' FlowLayout gap: lined up with them
+        tools.add(search, BorderLayout.CENTER);
+        tools.add(sortChoice, BorderLayout.EAST);
+        lower.add(tools, BorderLayout.CENTER);
+        searchSummary.setFont(Fonts.SMALL);
+        searchSummary.setBorder(new EmptyBorder(6, 6 + 2, 0, 0));
+        searchSummary.setVisible(false);
+        lower.add(searchSummary, BorderLayout.SOUTH);
         top.add(band, BorderLayout.CENTER);
         return top;
     }
@@ -368,7 +402,15 @@ final class DownloadsWindow {
             rows.toolsBusy = toolsBusy;
             rows.list.repaint();
         }
-        rows.reload(all, filter);
+        JobQuery.Result found = host.filter(filter, search.getText(), sortChoice.get(), all);
+        rows.searching = !search.getText().isBlank();
+        rows.reload(all, found.shown(), filter);
+        String summary = found.summary();
+        if (!summary.equals(searchSummary.getText())) searchSummary.setText(summary);
+        if (searchSummary.isVisible() != !summary.isEmpty()) {
+            searchSummary.setVisible(!summary.isEmpty());
+            frame.getContentPane().revalidate();
+        }
         refreshNotice();
         boolean downloading = false;
         for (int i = 0; i < rows.model.size() && !downloading; i++) downloading = rows.model.get(i).status == Job.Status.DOWNLOADING;
@@ -377,7 +419,7 @@ final class DownloadsWindow {
             else animation.stop();
         }
         for (JobView.Filter f : JobView.Filter.values()) {
-            chipFor.get(f).set(f == filter, (int) all.stream().filter(j -> JobView.matches(f, j)).count());
+            chipFor.get(f).set(f == filter, found.counts().getOrDefault(f, 0));
         }
         boolean watching = prefs.isWatching();
         watchSwitch.setOn(watching);
@@ -407,7 +449,7 @@ final class DownloadsWindow {
             case CANCEL_ALL -> {
                 if (confirm(Lang.t("¿Cancelar la descarga actual y quitar las que esperan?"))) host.cancelAll();
             }
-            case RETRY_ALL -> rows.all.stream().filter(j -> JobView.matches(JobView.Filter.FAILED, j)).forEach(host::retry);
+            case RETRY_ALL -> rows.shown().stream().filter(j -> JobView.matches(JobView.Filter.FAILED, j)).forEach(host::retry);
             case DELETE_ALL_FAILED -> removeAll(j -> JobView.matches(JobView.Filter.FAILED, j),
                     Lang.key("¿Quitar de la lista las %d descargas fallidas?"));
             case REMOVE_ALL_DONE -> removeAll(j -> j.status == Job.Status.DONE,
@@ -423,9 +465,13 @@ final class DownloadsWindow {
 
     /** question: Spanish key with one %d. */
     private void removeAll(Predicate<Job> which, String question) {
-        long n = rows.all.stream().filter(which).count();
+        // only what the list shows: with a search, the rows it hides stay
+        java.util.Set<Job> shown = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        shown.addAll(rows.shown());
+        Predicate<Job> these = which.and(shown::contains);
+        long n = rows.shown().stream().filter(these).count();
         if (n == 0) return;
-        if (confirm(Lang.f(question, n))) host.removeFinished(which);
+        if (confirm(Lang.f(question, n))) host.removeFinished(these);
     }
 
     private boolean confirm(String question) {
@@ -440,7 +486,7 @@ final class DownloadsWindow {
             case PLAY -> {
                 if (j.files.isEmpty()) return;
                 if (Files.exists(Paths.get(j.files.get(0)))) {
-                    Opener.open(j.files.get(0));
+                    host.open(j.files.get(0));
                 } else {
                     showFieldMessage(Lang.t("No encuentro el archivo; quizá lo moviste o lo borraste."));
                     openVideosFolder();
@@ -449,13 +495,13 @@ final class DownloadsWindow {
             case REVEAL -> {
                 if (j.files.isEmpty()) return;
                 if (Files.exists(Paths.get(j.files.get(0)))) {
-                    Opener.reveal(Paths.get(j.files.get(0)));
+                    host.reveal(Paths.get(j.files.get(0)));
                 } else { // Explorer would show an unrelated folder
                     showFieldMessage(Lang.t("No encuentro el archivo; quizá lo moviste o lo borraste."));
                     openVideosFolder();
                 }
             }
-            case OPEN_PAGE -> Opener.open(j.page.isEmpty() ? j.link.url() : j.page);
+            case OPEN_PAGE -> host.open(j.page.isEmpty() ? j.link.url() : j.page);
             case RETRY -> host.retry(j);
             case DELETE -> host.remove(j);
             case ACTIONS -> openActions.accept(j);
@@ -494,7 +540,7 @@ final class DownloadsWindow {
         if (first == null) {
             text = Lang.t("Selecciona una descarga para ver qué pasó.");
         } else {
-            String out = first.outputText();
+            String out = host.output(first);
             text = first.link.url() + "\n" + first.statusText()
                     + (first.message.isEmpty() ? "" : " — " + Lang.t(first.message))
                     + (first.files.isEmpty() ? "" : "\n" + Lang.f("Archivo: %s", String.join(", ", first.files)))
@@ -528,6 +574,11 @@ final class DownloadsWindow {
         field.setCaretColor(p.text());
         field.setBorder(new EmptyBorder(5, 12, 5, 12));
         fieldMessage.setForeground(p.secondary());
+        search.setOpaque(false);
+        search.setForeground(p.text());
+        search.setCaretColor(p.text());
+        search.setBorder(new EmptyBorder(3, 10, 3, 10));
+        searchSummary.setForeground(p.secondary());
         folderLabel.setForeground(p.secondary());
         footerKey = "";
         reload();
@@ -585,6 +636,8 @@ final class DownloadsWindow {
                 render(h, true, JobView.Filter.ALL, false, new File(dir, "downloads-dark.png"));
                 render(h, true, JobView.Filter.FAILED, false, new File(dir, "downloads-failed-filter-dark.png"));
                 render(h, true, JobView.Filter.ALL, true, new File(dir, "downloads-details-dark.png"));
+                render(h, false, JobView.Filter.ALL, false, 720, "instagram -fulano", new File(dir, "downloads-search-light.png"));
+                render(h, true, JobView.Filter.ALL, false, 720, "zzz", new File(dir, "downloads-search-none-dark.png"));
                 PreviewHost starting = new PreviewHost(true);
                 starting.queue.get(0).percent = -1; // "preparando…": the indeterminate sweep
                 render(starting, false, JobView.Filter.DOWNLOADING, false, new File(dir, "downloads-starting-light.png"));
@@ -613,10 +666,16 @@ final class DownloadsWindow {
     }
 
     private static void render(PreviewHost h, boolean dark, JobView.Filter f, boolean details, int width, File out) throws Exception {
+        render(h, dark, f, details, width, "", out);
+    }
+
+    private static void render(PreviewHost h, boolean dark, JobView.Filter f, boolean details, int width, String query,
+                               File out) throws Exception {
         Theme.force(dark);
         Lang.force(dark); // dark previews are in English, like SettingsDialog's: both languages get looked at
         h.prefs.setDetailsOpen(details);
         DownloadsWindow w = new DownloadsWindow(h, h, h.prefs, () -> {}, j -> {});
+        w.search.setText(query);
         w.setFilter(f);
         if (details) w.rows.list.setSelectedIndex(3);
         JFrame fr = w.frame;
@@ -630,7 +689,7 @@ final class DownloadsWindow {
     }
 
     private void openVideosFolder() {
-        Opener.openPath(prefs.videosDir());
+        host.openFolder(prefs.videosDir());
     }
 
 }

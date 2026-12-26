@@ -11,7 +11,9 @@ public class JobTsvTest {
 
         job.title = "a\tb\nc";
         T.eq("titleWithTabsRoundTrips", "a b c", Job.fromLine(job.toLine()).title);
-        T.eq("titleWithTabsRoundTrips columns", 9, job.toLine().split("\t", -1).length);
+        T.eq("titleWithTabsRoundTrips columns", 10, job.toLine().split("\t", -1).length);
+        job.published = "20261220";
+        T.eq("publishedRoundTrips", "20261220", Job.fromLine(job.toLine()).published);
 
         // lines written before the title column existed
         String seven = "1700000000000\tyt:abc\thttps://youtu.be/abc\tYOUTUBE\tDONE\t\t/v/a.mp4";

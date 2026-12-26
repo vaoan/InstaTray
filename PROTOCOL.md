@@ -1,0 +1,151 @@
+# InstaTray back ↔ front protocol (version 1)
+
+InstaTray runs as two processes:
+
+- **back**: the menu-bar / notification-area item and its menu, clipboard watcher, queue, downloads, settings,
+  history, notifications. It is the app; it runs alone just fine.
+- **front**: the downloads window, Ajustes and Acciones. It holds no state: everything it shows comes from the back,
+  everything it does is a request to the back. Closing it stops nothing.
+
+This document is the contract between them. Either side may be rewritten in another language from it alone
+(the reference implementations are `src/BackLink.java` + `src/InstaTray.java` for the back and `src/RemoteHost.java`
++ `src/Front.java` for the front; `test/RemoteTest.java` exercises them end to end). Keep it in step with `src/Wire.java`.
+
+## Transport
+
+- TCP on the loopback address only (`127.0.0.1`), port **48623**. The back listens; it is also how a second launch of
+  the app finds the first.
+- UTF-8, one message per line (`\n`). Every message is one JSON object. Writers never put a raw newline inside a
+  message (JSON escapes them).
+- Unknown fields are ignored; unknown ops get `{"id":N,"error":"unknown op …"}`; unknown events are ignored. Add
+  fields rather than change them.
+- A connection whose first line does not start with `{` is a one-shot text command for terminals and tests
+  (`queue`, `tooltip`, `get TEXT`, `pause`, `resume`, `top KEY`, `cancel KEY`, `remove KEY`, `notice`, `accept`,
+  `menu`, `front` (connected/none), `closefront`, `playable FILE` (what "Ver" would open); an empty line = show the window): one line in, one line out, then closed. See CLAUDE.md.
+
+## Lifecycle
+
+1. The back starts (login item, the app's launcher). If the setting `frontAtStart` is on (default) it starts a
+   front, hidden. "Mostrar ventana" / a second launch / a click on the Windows icon: the connected front gets
+   `show`, or a new front is started showing its window.
+2. The front connects and sends `{"hello":"front","v":1}`. The back answers `{"hello":"back","v":1,"pid":1234}`.
+   Only one front at a time: a new one makes the back send `quit` to the old one.
+3. Requests from the front carry `id` (a positive integer, unique on the connection) and `op`. Replies carry the
+   same `id`. Most ops have exactly one reply; those marked *multi* send several and the last one has `"end":true`.
+   Ops marked *async* reply later (after work that may take seconds); the front must not block on them.
+4. Events from the back carry `ev` and no `id`:
+   - `{"ev":"show"}`: show the downloads window (build it if needed) and bring it to the front.
+   - `{"ev":"quit"}`: exit now (menu "Cerrar interfaz", "Salir del todo", another front connected).
+5. When the connection closes, the front exits. The back keeps running.
+
+The front starts the same way the back was started: same runtime and options, `InstaTray --front [--show]`
+(a rewritten front would be started with its own command; the back only needs it to connect).
+
+## Rows (jobs)
+
+```json
+{"id":17,"created":1766700000000,"site":"YOUTUBE","key":"yt:abc","url":"https://youtu.be/abc",
+ "status":"DOWNLOADING","percent":45,"message":"","files":["/Users/me/Documents/Videos/x.mp4"],"page":"",
+ "attempt":0,"title":"Pan casero","published":"20261220","speed":"2.1 MB/s","eta":"0:12","bytes":-1,
+ "missing":false,"notBefore":0}
+```
+
+- `id`: unique while the back runs (not saved; a new back numbers again). Requests name rows by it.
+- `site`: an `instatray.core.Site` enum name. `status`: `QUEUED`, `DOWNLOADING`, `DONE`, `FAILED`, `CANCELLED`.
+- `percent`: 0–100, -1 unknown. `bytes`: size of the first file, -1 unknown. `missing`: DONE but the file is gone.
+- `published`: when the site published the video, `YYYYMMDD`; `""` not known yet (the back may still look it up),
+  `"-"` it can't be known.
+- `notBefore`: epoch ms before which a waiting retry won't start (same clock: same machine).
+- `message`: Spanish text, translated by the front through its Lang tables (`lang/en/*.tsv`).
+
+## Ops
+
+| op | request fields | reply |
+|---|---|---|
+| `state` | `filter` (optional): `{"status","text","sort"}` | see below |
+| `output` | `job` | `{"text"}` the yt-dlp output of the row (only asked while Detalles shows it) |
+| `submit` | `text` | *async*, replies only when no supported link was found: `{"found":false}` |
+| `acceptNotice`, `dismissNotice` | — | `{}` |
+| `move` | `job`, `delta` (-1, 1, or `"top"`) | `{}` |
+| `cancel`, `retry`, `remove`, `deleteFiles`, `redownload` | `job` | `{}` |
+| `cancelAll` | — | `{}` |
+| `removeFinished` | `jobs` (ids) | `{}` |
+| `set` | `key`, `value` | `{}` (see Settings) |
+| `openFolder` | — | `{}` opens the videos folder |
+| `reveal` | `path` | `{}` shows the file in Finder / Explorer |
+| `open` | `url` | `{}` opens a URL or plays a file ("Ver") |
+| `copy` | `text` | `{}` puts it on the clipboard without the watcher downloading it |
+| `checkFiles` | — | `{}` re-checks finished rows' files (→ `missing`, `bytes` in later states) |
+| `inspect` | `job` | *async multi*: `{"file","exists","fileHeight","setting","ownSetting","plannedHeight","original"}`, first with `plannedHeight` -1, then the site's answer (`"end":true`) |
+| `extractAudio` | `job` | *async*: `{"outcome":"SAVED|ALREADY_THERE|NO_AUDIO|NO_FFMPEG|NO_FILE|FAILED","file","codec","encoder","tried"}` |
+| `findResidue` | — | *async*: `{"files":[paths],"bytes","folderUnreadable"}` |
+| `deleteResidue` | `files` | *async*: `{"text"}` what was freed; the back re-checks every path |
+| `cookiesSummary` | — | *async*: `{"text"}` |
+| `cookieRows` | — | *async*: `{"rows":[{"site","name","file","chosen","on"}]}` |
+| `autostart` | — | *async*: `{"state":"OFF|ON|OTHER|UNAVAILABLE","other"}` |
+| `setAutostart` | `on` | *async*: same as `autostart` |
+| `missingTools` | — | `{"tools":["ffmpeg",…]}` |
+| `installTools` | — | *async multi*: `{"progress":"text"}`…, then `{"end":true}` |
+
+Any reply may instead be `{"id":N,"error":"text"}`.
+
+### `state`
+
+```json
+{"id":3,"paused":false,"toolsBusy":false,"videosFolder":"Documentos/Videos",
+ "notice":{"kind":"ALREADY_DONE","links":[{"site":"TIKTOK","key":"tt:1","url":"https://…"}]},
+ "prefs":{"watching":"true","subfolders":"false","embeds":"false","fast":"true","notifications":"true",
+          "maxRetries":"2","retryDelaySec":"30","quality":"BEST","quality.YOUTUBE":"P720","site.KICK":"off",
+          "cookies.X":"/Users/me/x.txt","videosDir":"/Users/me/Documents/Videos","appearance":"system",
+          "language":"system","details":"false","frontAtStart":"true","sort":"NEWEST"},
+ "queue":[17,18],"finished":[12,9,4],"jobs":[{…row…}],
+ "filtered":{"shown":[18,9],"counts":{"ALL":2,"DOWNLOADING":0,"QUEUED":1,"DONE":1,"FAILED":0},
+             "summary":"YouTube · hoy — 2 de 5"}}
+```
+
+- `queue`: downloading first, then waiting, in order. `finished`: newest first.
+- `jobs`: only rows that changed since the previous `state` **on this connection** (all of them the first time).
+  The front keeps its copy by `id`, updates it in place, and drops ids that are in neither list.
+- `notice`: links the watcher did not download (`ALREADY_DONE`, `COPIED_BEFORE`), or `null`.
+- `videosFolder` is display text in the current language (the real path is `prefs.videosDir`).
+- `prefs`: every choice exactly as `settings.properties` keeps it (key → string), plus `watching` (not saved).
+  Absent keys mean the default (`quality.<SITE>` absent = the general quality, `site.<SITE>` absent = on).
+- The front asks for `state` when what it shows is older than ~250 ms (the window polls every 500 ms while visible,
+  and not at all while hidden).
+
+### Filters (`filter` in `state`)
+
+The window's list is decided by the back. The front sends what the user chose with every `state`; the back answers
+`filtered` (only when a `filter` was sent):
+
+- `status`: the chip, `ALL`, `DOWNLOADING`, `QUEUED`, `DONE` or `FAILED` (FAILED includes CANCELLED).
+- `text`: the search box, plain words (reference: `src/JobQuery.java`, tests `test/JobQueryTest.java`), accents and
+  case ignored, all conditions must hold:
+  - a site name (`youtube`, `tiktok`, `x`/`twitter`…): only those sites, several = any of them;
+  - `hoy|today`, `ayer|yesterday` (calendar days, local time), `semana|week` (7 days), `mes|month` (30),
+    `año|year` (365), by the row's `created`;
+  - `borrados|borrado|missing`: rows with `missing`;
+  - `-word` / `-"a phrase"`: rows that don't contain it; `"a phrase"`: that exact text;
+  - any other word: must appear in the title, url, key, page, message (Spanish or translated), site name or file
+    name.
+- `sort`: `NEWEST`, `OLDEST` (by `created`), `PUBLISHED_NEWEST`, `PUBLISHED_OLDEST` (rows without a date last),
+  `TITLE` (empty titles last), `SIZE` (largest first). Only finished rows are sorted; unfinished ones stay on top in
+  queue order.
+
+`filtered.shown` are the row ids to list, in order. `counts` are per chip with the text applied (what each chip
+would show). `summary` is display text in the current language saying what was understood and how many rows match,
+`""` when the text had nothing.
+
+### Settings (`set`)
+
+`value` is a string in the form of `prefs` above (numbers and booleans are accepted and read as their text), or
+`null` = remove the key (back to the default). `paused` (`"true"|"false"`) is the queue, not a choice: not saved.
+`watching`, `subfolders`, `embeds`, `fast`, `notifications`, `details`, `frontAtStart`: `"true"|"false"`.
+`maxRetries` (0–5), `retryDelaySec`: integers. `quality`: a `Quality` name (`BEST`, `P2160` … `P360`).
+`appearance`: `system|light|dark`. `language`: `system|es|en`. `videosDir`: a path. `sort`: a sort name (above).
+`quality.<SITE>`: a Quality name, or `null` = follow the general one. `site.<SITE>`: `"off"`, or `null` = on (the
+watcher ignores sites that are off). `cookies.<SITE>`: a cookie file path, or `null` = the one found in Downloads.
+Unknown keys are ignored.
+
+The back saves every setting. Appearance and language are also applied by the front itself (it paints the
+windows); the back relabels its menu.

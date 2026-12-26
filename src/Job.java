@@ -19,7 +19,10 @@ final class Job {
     }
 
     private static final int MAX_OUTPUT_LINES = 400;
+    private static final java.util.concurrent.atomic.AtomicLong IDS = new java.util.concurrent.atomic.AtomicLong();
 
+    /** Unique while the back runs (not persisted): how the front names a row over the channel (PROTOCOL.md). */
+    final long id;
     final Link link;
     final long createdAt;
     volatile Status status = Status.QUEUED;
@@ -33,6 +36,11 @@ final class Job {
     volatile int attempt = 0;
     /** Video title (or file name): tray tooltip while downloading, and the row title in the window. */
     volatile String title = "";
+    /**
+     * When the site published the video, "YYYYMMDD" (yt-dlp's upload_date); "" not known yet, "-" the site doesn't
+     * say (not asked again). Saved (10th TSV column).
+     */
+    volatile String published = "";
     volatile String speed = "";
     volatile String eta = "";
     /** Size of the first downloaded file in bytes, -1 when unknown or missing (not persisted). */
@@ -47,6 +55,12 @@ final class Job {
     private final List<String> output = Collections.synchronizedList(new ArrayList<>());
 
     Job(Link link, long createdAt) {
+        this(IDS.incrementAndGet(), link, createdAt);
+    }
+
+    /** The front's copy of a row of the back, with the back's id. */
+    Job(long id, Link link, long createdAt) {
+        this.id = id;
         this.link = link;
         this.createdAt = createdAt;
     }
@@ -76,6 +90,10 @@ final class Job {
         return Lang.t(status.label);
     }
 
+    boolean hasPublished() {
+        return published.length() == 8;
+    }
+
     boolean isFinished() {
         return status == Status.DONE || status == Status.FAILED || status == Status.CANCELLED;
     }
@@ -85,7 +103,7 @@ final class Job {
     String toLine() {
         return String.join("\t", String.valueOf(createdAt), link.key(), link.url(), link.site().name(),
                 status.name(), clean(message), clean(String.join("|", files)), clean(page),
-                clean(title));
+                clean(title), clean(published));
     }
 
     /** Jobs still queued or downloading when the app quit come back as QUEUED and are resumed. */
@@ -101,6 +119,7 @@ final class Job {
             job.files = f[6].isEmpty() ? List.of() : List.of(f[6].split("\\|"));
             if (f.length > 7) job.page = f[7];
             if (f.length > 8) job.title = f[8];
+            if (f.length > 9) job.published = f[9];
             return job;
         } catch (IllegalArgumentException e) {
             return null;

@@ -10,7 +10,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /** Sample jobs and answers for the windows' --preview renders; every action is a no-op. */
-final class PreviewHost implements QueueHost, IntakeHost, ActionsHost, SetupHost {
+class PreviewHost implements QueueHost, IntakeHost, ActionsHost, SetupHost {
     /** Fixed choices, so the pictures do not depend on the machine: 1080p in general, YouTube at 720p. */
     static final class PreviewPrefs extends Prefs {
         String folder = "Documentos/Videos";

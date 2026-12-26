@@ -89,6 +89,11 @@ final class FetchOutput {
             l.title(title);
             return true;
         }
+        if (line.startsWith(Fetch.PUBLISHED_PREFIX)) {
+            String date = Fetch.uploadDate(line.substring(Fetch.PUBLISHED_PREFIX.length()));
+            if (date != null) l.published(date);
+            return true;
+        }
         if (line.startsWith(Fetch.FOUND_PREFIX)) {
             remember(line);
             l.line(line);

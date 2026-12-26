@@ -56,6 +56,7 @@ public class FetchTest {
         segments();
         lowSpace();
         leftovers();
+        publishedDates();
         if (Check.POSIX) { // these run shell scripts in place of yt-dlp / gallery-dl / ffmpeg
             done(dir);
             galleryDone(dir);
@@ -290,6 +291,23 @@ public class FetchTest {
     }
 
     /** What "Limpiar residuos" may delete: only what the tools leave while working. */
+    static void publishedDates() {
+        Check.eq("uploadDate", "20261220", Fetch.uploadDate(" 20261220\n"));
+        for (String no : new String[]{"NA", "", "2026122", "20261320", "20261232", "18991231", "abc20261220", null}) {
+            Check.eq("notUploadDate " + no, null, Fetch.uploadDate(no));
+        }
+        Link l = new Link(Site.YOUTUBE, "yt:abc", "https://youtu.be/abc");
+        List<String> cmd = Fetch.publishedDateCommand(new Fetch.Request(l, Path.of("/tmp"), null, null, null),
+                new Tools() {
+                    public String ytDlp() { return "yt-dlp"; }
+                    public String galleryDl() { return null; }
+                    public String ffmpeg() { return null; }
+                    public java.util.Map<String, String> environment() { return java.util.Map.of(); }
+                }, null);
+        Check.that("publishedCommandSkipsDownload", cmd.contains("--skip-download") && cmd.contains("%(upload_date)s")
+                && cmd.get(cmd.size() - 1).equals(l.url()) && cmd.get(cmd.size() - 2).equals("--"), String.valueOf(cmd));
+    }
+
     static void leftovers() {
         for (String yes : new String[]{"a [x].mp4.part", "a.mp4.ytdl", "a.mp4.part-Frag12", "a.mp4.part-Frag3.part",
                 "a.temp.mp4", "a.mp4.part.ytdl"}) {

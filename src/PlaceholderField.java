@@ -22,7 +22,9 @@ final class PlaceholderField extends JTextField {
         g.setColor(Theme.current().secondary());
         g.setFont(getFont());
         Insets in = getInsets();
-        g.drawString(Lang.t(hint), in.left, in.top + g.getFontMetrics().getAscent());
+        FontMetrics fm = g.getFontMetrics();
+        int textH = getHeight() - in.top - in.bottom; // centred like the text the field itself draws
+        g.drawString(Lang.t(hint), in.left, in.top + (textH - fm.getHeight()) / 2 + fm.getAscent());
         g.dispose();
     }
 }

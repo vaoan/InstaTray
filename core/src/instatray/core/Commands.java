@@ -57,6 +57,7 @@ final class Commands {
                         : withTag(site.template(), ".%(ext)s", tag.replace("%", "%%"))),
                 "--print", "after_move:filepath",
                 "--print", "before_dl:" + Fetch.TITLE_PREFIX + "%(title)s",
+                "--print", "before_dl:" + Fetch.PUBLISHED_PREFIX + "%(upload_date)s",
                 "--no-simulate");
     }
 
@@ -96,6 +97,15 @@ final class Commands {
         List<String> cmd = new ArrayList<>(List.of(tools.ytDlp(), "--no-warnings", "--no-playlist",
                 "-f", r.quality().ytDlpFormat(), "-S", CODEC_ORDER,
                 "--print", "%(height)s"));
+        if (catchAll(r.link().site())) cmd.addAll(List.of("--playlist-items", "1"));
+        if (cookiesCopy != null) cmd.addAll(List.of("--cookies", cookiesCopy.toString()));
+        return endingWithUrl(cmd, r);
+    }
+
+    /** The command line of {@link Fetch#publishedDate}: only the upload date, nothing downloaded. */
+    static List<String> publishedDate(Fetch.Request r, Tools tools, Path cookiesCopy) {
+        List<String> cmd = new ArrayList<>(List.of(tools.ytDlp(), "--no-warnings", "--no-playlist",
+                "--skip-download", "--print", "%(upload_date)s"));
         if (catchAll(r.link().site())) cmd.addAll(List.of("--playlist-items", "1"));
         if (cookiesCopy != null) cmd.addAll(List.of("--cookies", cookiesCopy.toString()));
         return endingWithUrl(cmd, r);

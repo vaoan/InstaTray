@@ -9,6 +9,29 @@ Misskey, Mastodon). Two catch-all sites (`OTHER` = yt-dlp, `OTHER_GALLERY` = gal
 optional per-site subfolders. History keys are `ig:`, `yt:`, `x:`, `twclip:`, `twvod:` + id.
 User-facing docs (Spanish) are in README.md — keep it in sync with every feature change.
 
+## Back and front (two processes; user asked, 2026-12-26)
+The user wants the interface fully closable with everything still working, and plans to rewrite parts in a more
+memory-efficient language later (the back first, probably): keep the channel language-neutral and documented.
+- **Back** = `InstaTray` (main, no args): menu-bar item + menu (user: the icon stays with the back), clipboard,
+  queue, downloads, choices, history, notifications. Never builds a window. `FrontLink` owns the front: starts it
+  with its own java + JVM options (own class-data archive `instatray-front.jsa`), takes its connection
+  (`ControlChannel.Handoff`), sends `show`/`quit`. `BackLink` answers one connection from `BackLink.Back` = the four
+  hosts + `Prefs`.
+- **Front** = `InstaTray --front [--show]` → `Front`: DownloadsWindow, SettingsDialog, ActionsDialog over
+  `RemoteHost` (implements the four hosts; `prefs()` is a `Prefs` whose `Store` sends `set` and whose values come
+  from each `state`'s `prefs`, `Prefs.refresh`). Holds no state; exits when the connection closes.
+- Channel = **`PROTOCOL.md`** (the contract: JSON lines on loopback 48623, `src/Json.java` codec, shapes in
+  `src/Wire.java`, tested end to end by `test/RemoteTest.java`). Any change to what crosses it goes into
+  PROTOCOL.md + Wire + RemoteTest. A connection whose first line is `{` + hello is the front; anything else is the
+  old one-line text command. `set` keys = settings.properties keys (`Prefs.apply`, `Prefs.snapshot`) + `paused`.
+- Hidden front at start when `frontAtStart` (Ajustes → Inicio → "Cargar también la ventana", default on);
+  "Mostrar ventana"/second launch/Windows double-click → `show` event or a new front with `--show`. Menu (TrayUi):
+  "Cerrar interfaz" (`quit` event; also control `closefront`) and "Salir del todo". Front stderr → `front.log`.
+- macOS won't let the front (started in the background) take focus: `Front.raise()` = always-on-top for 400 ms,
+  then show again (the very first ordering-in right after launch can be lost).
+- Pickers (folder, cookie file) run in the front (`RemoteHost.chooseVideosDir/chooseCookieFile`) and set the pref.
+- Windows: same design (javaw + jar); untested on a real Windows like the rest.
+
 ## Engine library (`core/`, package `instatray.core`)
 The download engine is a separate library that depends on nothing but the JDK (no AWT/Swing/`Lang`/`AeroIcon`: those
 stay in the app). Unichat (another app of the user's) uses it through JitPack, so its public API is a contract: add,
@@ -31,6 +54,9 @@ reason constants mapped in `DownloadQueue.reasonText`).
   consumed. `nameTag` adds " [tag]" before the extension (InstaTray passes null: names unchanged). The tool gets a
   temporary filtered cookie copy, deleted afterwards. `Failure` classifies failures (permanent vs retry).
   `toPlayableMp4` (gallery-dl results; the app calls it).
+  Since core-1.0.5: `PUBLISHED_PREFIX` line (`--print before_dl:PUBLISHED %(upload_date)s`) → `Listener.published`
+  (default no-op); `publishedDate(Request, Tools)` (+ `publishedDateCommand`: `--skip-download --print
+  %(upload_date)s`, cookies, 45 s) and `uploadDate(text)` (validates YYYYMMDD).
 - Behind `Fetch` (package-private, free to change; `Fetch`'s public methods only forward to them): `Commands` (the
   command lines), `FetchOutput` (reads the running tool: one small method per kind of line), `CookieCopy`
   (try-with-resources temp copy), `Leftovers` (partials, `isLeftover`, `lowOnSpace`), `Media` (`plannedHeight`,
@@ -80,13 +106,25 @@ reason constants mapped in `DownloadQueue.reasonText`).
     (`display`/`folderName`/`label`), `Format` (`bytes`, `path`, `found`).
   - Host interfaces are split by who asks: `QueueHost` + `IntakeHost` (DownloadsWindow), `ActionsHost` + `QueueHost`
     (ActionsDialog), `SetupHost` + `Prefs` (SettingsDialog). `PreviewHost` implements all four for `--preview`.
+    The windows never open files themselves: `QueueHost.open/reveal/openFolder/output` (defaults = local, the
+    front's `RemoteHost` sends them to the back).
   - Widgets, one file each: `PillButton` (+ `paintButton`, `ellipsize`), `Switch`, `Choice`, `Chip`, `Glyph`,
     `GlassPanel`, `GlassScrollBar`, `PlaceholderField`, `NoticeBanner`, `JobRows` (the list, its renderer and mouse;
     `JobRows.Clicks`), `Form` (cards/option rows of both dialogs), `Menus`, `Dialogs` (confirm), `Fonts`, `Previews`,
     `Keys` (window shortcuts; `closeWith` = Esc + ⌘W).
-- `src/Job.java` — one download: status (QUEUED/DOWNLOADING/DONE/FAILED/CANCELLED), percent, retry attempt,
-  `notBefore`, title, yt-dlp output (session only), announced destinations; persisted as TSV (9 columns, the 9th is
-  the title; older 7/8-column lines still load). `bytes` (file size) is computed at load/after download, not saved.
+- `src/Job.java` — one download: `id` (session-unique, how the channel names rows), status
+  (QUEUED/DOWNLOADING/DONE/FAILED/CANCELLED), percent, retry attempt, `notBefore`, title, `published`, yt-dlp output
+  (session only), announced destinations; persisted as TSV (10 columns: 9th title, 10th published `YYYYMMDD`/""/"-";
+  older 7/8/9-column lines still load). `bytes` (file size) is computed at load/after download, not saved.
+- Publication date (user asked): `Fetch` prints it before downloading → `Listener.published`; older DONE rows get
+  it from `DownloadQueue.startPublishedDates` (`Fetch.publishedDate`), one at a time, only while idle, 3 s apart; no
+  answer = retried next start (could be the network), gallery-dl sites = "-". Shown in the row ("publicado
+  20/12/2026") and used by the published sorts.
+- Search and order (user asked: "un filtro complejo que en el front se debe poder ver sencillo"): `JobQuery` (words
+  → sites (OR) / hoy·ayer·semana·mes·año / borrados / -word / "phrase"; `Sort` NEWEST…SIZE, unfinished rows stay
+  on top; setting `sort`) runs in the back: the window's search box + sort `Choice` under the chips call
+  `QueueHost.filter`, which `RemoteHost` sends as `filter` in `state` and gets back as `filtered`. Bulk footer
+  actions only touch the shown rows.
 - `src/DownloadsWindow.java` — the only window: link field, filter chips, one painted row per job (buttons in a fixed
   column from `JobView.buttonBounds`), contextual footer, collapsible "Detalles" (yt-dlp output); polls every 500 ms;
   selection follows `Job` objects. Talks to the app only through `QueueHost`, `IntakeHost` and `Prefs`.
@@ -181,7 +219,10 @@ reason constants mapped in `DownloadQueue.reasonText`).
 
 ## Build / run
 - `./build.sh` — compiles `core/src` + `src` (no Maven) with Homebrew JDK (`/opt/homebrew/opt/openjdk`), renders icon, builds and ad-hoc signs
-  `InstaTray.app`, symlinks it to `~/Documents/InstaTray.app`.
+  `InstaTray.app`, copies it to `~/Applications/InstaTray.app` and symlinks `~/Documents/InstaTray.app` there.
+  **Never run the app from the repo** (it is inside ~/Documents): macOS silently refuses such an app every hard link
+  touching ~/Documents (EPERM, no prompt; writes still work), which broke "Ver" (2026-12-26; the identical bundle
+  outside Documents works). Diagnose with control `playable FILE`.
 - Quit the running copy first: `pkill -f InstaTray.jar`.
 
 ## gallery-dl specifics
@@ -279,9 +320,11 @@ Measured idle, window closed (2026-12-21): ~33 MB RSS, ~0.1 % CPU, ~3 wakeups/s,
 (was 55–62 MB growing, 0.3 %, 21 wakeups/s, 42 threads, 24 s). Keep it so:
 - launcher.sh JVM flags: SerialGC, -Xmx256m, Min/MaxHeapFreeRatio 10/30 (heap given back), TieredStopAtLevel=1,
   AutoCreateSharedArchive in the state dir (`instatray.jsa`). Not on Windows (untested there).
-- Windows (DownloadsWindow + SettingsDialog) are built on first `showWindow()`, not at startup. Consequence: the
-  "instance" control thread is NOT a daemon — it is what keeps the JVM alive (the native bar holds no AWT resource;
-  with only daemon threads AWT shut the app down after a few seconds).
+- No windows in the back at all (they are the front's, built on first show). The "instance" control thread is NOT
+  a daemon — it is what keeps the back alive (the native bar holds no AWT resource; with only daemon threads AWT
+  shut the app down after a few seconds). Same in the front: `back-link` is non-daemon while it waits hidden.
+- Measured 2026-12-26 with the split: back ~48 MB while looking up dates; a front with its window open ~128 MB
+  (IOSurface/Java2D) — "Cerrar interfaz" gives all of it back.
 - Clipboard: the Swift helper checks `NSPasteboard.changeCount` each second and prints `clip` (once at start too);
   `LinkIntake.poll` reads the clipboard only after one (`TrayUi.clipboardMayHaveChanged`). No helper → 1 s polling.
 - Native menu mirrored on change (`menuChanged()` after setLabel/setState) + 15 s safety timer, not every 500 ms.
@@ -323,7 +366,8 @@ Measured idle, window closed (2026-12-21): ~33 MB RSS, ~0.1 % CPU, ~3 wakeups/s,
 menu-bar item from the Swift CGWindowList list below (2 px per point). System Events may still be denied. Also:
 - **Control channel** (loopback 48623, one line): `printf 'queue\n' | nc -w 3 127.0.0.1 48623` →
   `running | yt:ID Descargando 38% | …`. Also `tooltip`, `get TEXT`, `pause`, `resume`, `top KEY`, `cancel KEY`,
-  `remove KEY` (out of the list, like the row 🗑 / "Quitar"), `notice` / `accept` (the window's notice line), `menu` (opens the menu-bar menu, again closes it: capture the
+  `remove KEY` (out of the list, like the row 🗑 / "Quitar"), `notice` / `accept` (the window's notice line),
+  `front` (connected/none), `closefront`, `playable FILE` (Ver's ~/Movies link), `menu` (opens the menu-bar menu, again closes it: capture the
   click highlight); an empty line shows the window.
 - **Window renders**: `java -cp build/test-classes DownloadsWindow --preview DIR` (light, dark, Fallidas filter,
   Detalles, empty) and `SettingsDialog --preview DIR`, after `./test.sh` compiled them. Read the PNGs.

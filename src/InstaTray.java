@@ -15,7 +15,8 @@ import java.util.concurrent.TimeUnit;
  *
  * This class only starts the app and puts its parts together:
  * Prefs (what the user chose), TrayUi (the icon), DownloadQueue (the downloads), LinkIntake (clipboard and typed
- * links), ToolSetup (the download tools), and the windows, built the first time they are opened.
+ * links), ToolSetup (the download tools) and FrontLink (the windows, which live in another process: the front,
+ * "InstaTray --front", talking to this one through PROTOCOL.md). Closing the front stops nothing here.
  */
 public final class InstaTray {
     private static final Path STATE_DIR = Platform.stateDir();
@@ -32,8 +33,7 @@ public final class InstaTray {
     private final ToolSetup tools;
     private final DownloadQueue queue;
     private final LinkIntake intake;
-    private DownloadsWindow downloads;
-    private SettingsDialog settingsDialog;
+    private final FrontLink front;
 
     private InstaTray() {
         // the tools hold the queue while they replace one, and the queue asks the tools for a missing one
@@ -50,9 +50,18 @@ public final class InstaTray {
         });
         queue = new DownloadQueue(STATE_DIR, prefs, cookies, tools, tray, background);
         intake = new LinkIntake(prefs, queue, tray, background, tray::clipboardMayHaveChanged);
+        BackLink.Back back = new BackLink.Back(queue, intake, new JobFiles(prefs, cookies), new Setup(prefs, cookies, tools,
+                queue, background), prefs);
+        FrontLink link = new FrontLink(STATE_DIR, back, () -> tray.frontConnected(frontConnected()));
+        front = link;
+        tray.frontActions(front::close, front::close);
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("--front")) { // the interface process, started by the back
+            Front.main(ControlChannel.PORT, java.util.Arrays.asList(args).contains("--show"));
+            return;
+        }
         System.setProperty("apple.awt.UIElement", "true"); // no Dock icon
         System.setProperty("apple.awt.application.appearance", "system"); // title bars and dialogs follow dark mode
         if (Platform.WINDOWS) { // the painted windows look the same everywhere; folder picker and dialogs look native
@@ -74,7 +83,7 @@ public final class InstaTray {
         Files.createDirectories(STATE_DIR);
         InstaTray app = new InstaTray();
         app.start();
-        ControlChannel.serve(server, app::control);
+        ControlChannel.serve(server, app::control, app.front);
     }
 
     private void start() throws Exception {
@@ -102,29 +111,29 @@ public final class InstaTray {
         queue.start();
         intake.skipWhatIsCopied();
         tray.statusIdle();
+        queue.startPublishedDates();
+        if (prefs.frontAtStart()) front.start(false); // hidden: the window opens at once when asked
         background.scheduleWithFixedDelay(intake::poll, 1, 1, TimeUnit.SECONDS);
         Log.write("InstaTray started. Output: " + prefs.videosDir() + (prefs.subfolders() ? "/<Site>" : ""));
+    }
+
+    private boolean frontConnected() {
+        return front != null && front.connected();
     }
 
     private void downloadCopiedNow() {
         intake.downloadCopiedNow();
     }
 
-    /** On the EDT. */
+    /** The window, shown by the front (started if it isn't running). */
     private void showWindow() {
-        if (downloads == null) {
-            downloads = new DownloadsWindow(queue, intake, prefs, () -> settingsDialog.open(),
-                    job -> new ActionsDialog(downloads.frame(), new JobFiles(prefs, cookies), queue, job).open());
-            settingsDialog = new SettingsDialog(downloads.frame(), prefs, new Setup(prefs, cookies, tools, queue, background));
-            Log.write("Window built");
-        }
-        downloads.show(JobView.Filter.ALL);
+        front.show();
     }
 
     /**
      * The control channel's commands. An empty line (a second launch) shows the window; the others exist so the
      * queue can be exercised from a terminal: queue, tooltip, notice, accept, get TEXT, pause, resume, top KEY,
-     * cancel KEY, remove KEY, menu.
+     * cancel KEY, remove KEY, menu, front (connected or none), closefront, playable FILE (what "Ver" opens).
      */
     private String control(String cmd) {
         String[] parts = cmd.split("\\s+", 2);
@@ -141,6 +150,9 @@ public final class InstaTray {
             case "notice" -> { JobView.Notice n = intake.notice(); return n == null ? "none" : n.kind() + " | " + n.text() + " | " + n.action(); }
             case "accept" -> intake.acceptNotice();
             case "get" -> { return intake.handle(arg, true) ? "ok" : "no supported link"; } // like the window field
+            case "front" -> { return front.connected() ? "connected" : "none"; }
+            case "closefront" -> front.close(); // like the menu's "Cerrar interfaz"
+            case "playable" -> { return Opener.playablePath(java.nio.file.Paths.get(arg)).toString(); }
             case "menu" -> { if (!tray.toggleMenu()) return "no native bar"; } // to capture the click highlight
             case "pause" -> queue.setPaused(true);
             case "resume" -> queue.setPaused(false);

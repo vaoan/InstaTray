@@ -64,3 +64,5 @@ Se borrará 1 archivo de residuos (%s) para siempre. ¿Seguir?	1 leftover file (
 Se borrarán %d archivos de residuos (%s) para siempre. ¿Seguir?	%d leftover files (%s) will be deleted for good. Continue?
 Apagada: sus enlaces copiados no se bajan	Off: its copied links are not downloaded
 Bajar los enlaces de esta red social	Download this site's links
+Cargar también la ventana	Load the window too
+Apagada, solo arranca lo que descarga: la ventana tarda un poco más en abrir.	Off, only the downloading part starts: the window takes a little longer to open.

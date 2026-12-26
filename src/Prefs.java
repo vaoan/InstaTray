@@ -25,6 +25,10 @@ class Prefs {
 
         /** value null: the key is removed. */
         void save(String key, String value);
+
+        /** A choice that is not saved ("watching"); the front's store still passes it on to the back. */
+        default void session(String key, String value) {
+        }
     }
 
     static final Store DISK = new Store() {
@@ -79,10 +83,23 @@ class Prefs {
     private final Map<Site, Path> chosenCookies = new ConcurrentHashMap<>();
     private volatile Lang.Choice language;
     private volatile Theme.Mode appearance;
+    /** Ajustes → Inicio → "Cargar también la ventana": the back starts the front (hidden) with itself. */
+    private volatile boolean frontAtStart;
+    /** The window's list order. */
+    private volatile JobQuery.Sort sort;
 
     Prefs(Store store) {
         this.store = store;
-        Properties p = store.load();
+        read(store.load());
+    }
+
+    /** The front: the back's choices as they are now (from its state), without saving or passing anything on. */
+    void refresh(Properties p) {
+        read(p);
+        watching = Boolean.parseBoolean(p.getProperty("watching", "true"));
+    }
+
+    private void read(Properties p) {
         notifications = Boolean.parseBoolean(p.getProperty("notifications", "true"));
         subfolders = Boolean.parseBoolean(p.getProperty("subfolders", "false"));
         embeds = Boolean.parseBoolean(p.getProperty("embeds", "false"));
@@ -92,15 +109,26 @@ class Prefs {
         retryDelaySec = Integer.parseInt(p.getProperty("retryDelaySec", "30"));
         videosDir = Paths.get(p.getProperty("videosDir", Platform.defaultVideosDir().toString()));
         quality = Quality.parse(p.getProperty("quality"));
+        Map<Site, Quality> qualities = new java.util.EnumMap<>(Site.class);
         for (Site site : Site.values()) {
             String q = p.getProperty("quality." + site.name());
-            if (q != null) siteQualities.put(site, Quality.parse(q));
+            if (q != null) qualities.put(site, Quality.parse(q));
         }
+        siteQualities.keySet().retainAll(qualities.keySet());
+        siteQualities.putAll(qualities);
+        Set<Site> off = java.util.EnumSet.noneOf(Site.class);
+        Map<Site, Path> chosen = new java.util.EnumMap<>(Site.class);
         for (Site site : Site.named()) {
-            if ("off".equals(p.getProperty("site." + site.name()))) sitesOff.add(site);
+            if ("off".equals(p.getProperty("site." + site.name()))) off.add(site);
             String file = p.getProperty("cookies." + site.name(), "");
-            if (!file.isBlank()) chosenCookies.put(site, Paths.get(file));
+            if (!file.isBlank()) chosen.put(site, Paths.get(file));
         }
+        sitesOff.retainAll(off);
+        sitesOff.addAll(off);
+        chosenCookies.keySet().retainAll(chosen.keySet());
+        chosenCookies.putAll(chosen);
+        frontAtStart = Boolean.parseBoolean(p.getProperty("frontAtStart", "true"));
+        sort = JobQuery.Sort.parse(p.getProperty("sort"));
         language = Lang.Choice.parse(p.getProperty("language", "system"));
         appearance = Theme.Mode.parse(p.getProperty("appearance", "system"));
     }
@@ -112,6 +140,7 @@ class Prefs {
 
     private void changed(String key, Object value) {
         if (value != SESSION_ONLY) store.save(key, value == null ? null : value.toString());
+        else store.session(key, snapshot().getProperty(key));
         listeners.forEach(l -> l.accept(key));
     }
 
@@ -304,6 +333,91 @@ class Prefs {
         appearance = mode;
         Theme.setMode(mode);
         changed("appearance", mode.name().toLowerCase(Locale.ROOT));
+    }
+
+    // ---------------------------------------------------------------- the front (PROTOCOL.md: "prefs" and "set")
+
+    boolean frontAtStart() {
+        return frontAtStart;
+    }
+
+    void setFrontAtStart(boolean on) {
+        frontAtStart = on;
+        changed("frontAtStart", on);
+    }
+
+    JobQuery.Sort sort() {
+        return sort;
+    }
+
+    void setSort(JobQuery.Sort s) {
+        sort = s;
+        changed("sort", s.name());
+    }
+
+    /** Every choice as settings.properties writes it ("watching" too, which is not saved). */
+    Properties snapshot() {
+        Properties p = new Properties();
+        p.setProperty("watching", String.valueOf(watching));
+        p.setProperty("notifications", String.valueOf(notifications));
+        p.setProperty("subfolders", String.valueOf(subfolders));
+        p.setProperty("embeds", String.valueOf(embeds));
+        p.setProperty("fast", String.valueOf(fast));
+        p.setProperty("details", String.valueOf(detailsOpen));
+        p.setProperty("maxRetries", String.valueOf(maxRetries));
+        p.setProperty("retryDelaySec", String.valueOf(retryDelaySec));
+        p.setProperty("videosDir", videosDir.toString());
+        p.setProperty("quality", quality.name());
+        siteQualities.forEach((site, q) -> p.setProperty("quality." + site.name(), q.name()));
+        for (Site site : sitesOff) p.setProperty("site." + site.name(), "off");
+        chosenCookies.forEach((site, file) -> p.setProperty("cookies." + site.name(), file.toString()));
+        p.setProperty("language", language.name().toLowerCase(Locale.ROOT));
+        p.setProperty("appearance", appearance.name().toLowerCase(Locale.ROOT));
+        p.setProperty("frontAtStart", String.valueOf(frontAtStart));
+        p.setProperty("sort", sort.name());
+        return p;
+    }
+
+    /**
+     * The back: a choice the front made (its "set"), in settings.properties form; value null = removed. Goes through
+     * the setter, so it is saved, logged and told to the listeners (the tray menu) as if made here. Unknown keys are
+     * ignored (a newer front).
+     */
+    void apply(String key, String value) {
+        try {
+            boolean on = Boolean.parseBoolean(value);
+            switch (key) {
+                case "watching" -> setWatching(on);
+                case "notifications" -> setNotifications(on);
+                case "subfolders" -> setSubfolders(on);
+                case "embeds" -> setEmbeds(on);
+                case "fast" -> setFast(on);
+                case "details" -> setDetailsOpen(on);
+                case "maxRetries" -> setMaxRetries(Integer.parseInt(value));
+                case "retryDelaySec" -> setRetryDelaySec(Integer.parseInt(value));
+                case "videosDir" -> {
+                    if (value != null && !value.isBlank()) setVideosDir(Paths.get(value));
+                }
+                case "quality" -> setQuality(Quality.parse(value));
+                case "language" -> setLanguage(Lang.Choice.parse(value));
+                case "appearance" -> setAppearance(Theme.Mode.parse(value));
+                case "frontAtStart" -> setFrontAtStart(on);
+                case "sort" -> setSort(JobQuery.Sort.parse(value));
+                default -> {
+                    int dot = key.indexOf('.');
+                    Site site = dot < 0 ? null : Wire.site(key.substring(dot + 1));
+                    if (site == null) return;
+                    switch (key.substring(0, dot)) {
+                        case "quality" -> setSiteQuality(site, value == null ? null : Quality.parse(value));
+                        case "site" -> setSiteOn(site, !"off".equals(value));
+                        case "cookies" -> setChosenCookies(site, value == null || value.isBlank() ? null : Paths.get(value));
+                        default -> {
+                        }
+                    }
+                }
+            }
+        } catch (NumberFormatException ignored) {
+        }
     }
 
     /** At startup: the saved language and theme take effect. */

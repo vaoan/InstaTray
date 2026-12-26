@@ -9,7 +9,7 @@ arranca sin ventana, no avisa cuando algo sale bien y reintenta sola lo que fall
 
 ## Uso
 
-1. Doble clic en **`~/Documents/InstaTray.app`** (acceso directo a `GitHub/InstaTray/InstaTray.app`).
+1. Doble clic en **`~/Documents/InstaTray.app`** (acceso directo a la app instalada en `~/Applications/InstaTray.app`).
    Solo aparece la flecha en la barra de menú, **sin ventana**.
 2. Copia el enlace de un video y se descarga solo. El ícono muestra el progreso.
 3. Los videos quedan en **`Documentos/Videos`**, o en la carpeta que elijas.
@@ -18,9 +18,23 @@ arranca sin ventana, no avisa cuando algo sale bien y reintenta sola lo que fall
 - **Campo "Pega un enlace…":** pega uno o varios enlaces y pulsa Enter o *Descargar*. Es como copiarlos, pero también vuelve a bajar lo ya descargado y prueba el extractor genérico (video embebido) aunque esa opción esté apagada. Si no encuentra un video compatible, lo dice debajo del campo y el texto se queda ahí para corregirlo.
 - **Enlaces que no se bajan solos:** copiar algo que ya bajaste no lo descarga de nuevo, y lo que ya estaba copiado al abrir InstaTray tampoco se baja. Sin notificaciones: al abrir la ventana, un aviso arriba de los filtros lo dice («Ya lo habías descargado», con el icono de la red y el título del video que ya tienes) y ofrece *Bajar de nuevo* o *Descargar*; la ✕ lo descarta. Si los archivos siguen en la carpeta no se reemplazan y la fila dice "Ya estaba en la carpeta". Bajar un enlace otra vez reemplaza su fila anterior.
 - **Menú de la esfera:** una línea de estado (qué se está bajando, qué falló o «Listo — copia un enlace de video»); *Vigilar portapapeles*, *Avisar si una descarga falla*, *Descargar enlace
-  copiado ahora*, *Mostrar ventana*; *Abrir carpeta de videos*, *Ver registro*; *Salir*. Lo demás (subcarpetas,
+  copiado ahora*, *Mostrar ventana*, *Cerrar interfaz*; *Abrir carpeta de videos*, *Ver registro*; *Salir del todo*. Lo demás (subcarpetas,
   video embebido, pausa) está en Ajustes o en la ventana.
-- **Cerrar la ventana** no cierra el programa. Para salir del todo usa *Salir* en el menú de la esfera.
+- **Cerrar la ventana** no cierra el programa. *Cerrar interfaz* apaga la ventana por completo (su memoria vuelve al
+  sistema) y todo lo demás sigue igual. *Salir del todo* apaga las dos partes (ver "Fondo e interfaz").
+
+## Fondo e interfaz
+
+InstaTray son dos programas que se hablan por un canal local:
+- **El fondo** es la app: el ícono y su menú, el portapapeles, la cola, las descargas, los ajustes, el historial y los
+  avisos. Funciona solo.
+- **La interfaz** es la ventana, Ajustes y Acciones. No guarda nada: todo lo pide al fondo. Se puede cerrar
+  (*Cerrar interfaz*) sin que nada se detenga, y *Mostrar ventana* la vuelve a abrir.
+
+Al arrancar, el fondo abre la interfaz escondida para que la ventana aparezca al instante. Si apagas Ajustes →
+Inicio → *Cargar también la ventana*, solo arranca el fondo y la interfaz se carga la primera vez que pides la ventana.
+Funciona igual en Windows y en Mac. El canal está descrito en `PROTOCOL.md`, para que cualquiera de las dos partes se
+pueda reescribir en otro lenguaje sin tocar la otra.
 
 ## Windows
 
@@ -173,7 +187,8 @@ Descargas con un nombre que mencione el sitio (como las exporta la extensión: `
 
 Está hecha para casi no notarse mientras espera. Medido en reposo, en macOS, con la ventana cerrada: unos **33 MB** de
 RAM (más ~18 MB del pequeño ayudante nativo de la barra de menú) y alrededor de **0,1 % de CPU**. Para eso:
-- La ventana y Ajustes se construyen la primera vez que los abres, no al arrancar.
+- La ventana y Ajustes viven en otro proceso, la interfaz (ver "Fondo e interfaz"): con la ventana abierta usa más
+  memoria, y *Cerrar interfaz* se la devuelve toda al sistema. El fondo nunca carga ventanas.
 - El portapapeles lo vigila el ayudante nativo mirando solo el contador de cambios de macOS; el contenido se lee
   únicamente cuando cambió.
 - Nada se repite en reposo: la ventana deja de actualizarse cuando está cerrada y la cola duerme hasta que llega algo.
@@ -201,6 +216,7 @@ Todas se guardan en `~/Library/Application Support/InstaTray/settings.properties
 | Descarga rápida | sí | Baja en paralelo (8 a la vez) los pedazos de los videos que vienen en pedazos: Twitch, Kick, videos largos. En un VOD de Twitch fue ~60 % más rápido. En videos de un solo archivo (Instagram, TikTok) no cambia nada. Apágala si algún sitio empieza a fallar por demasiadas conexiones. Al cancelar se borran también los pedazos sueltos (`….part-Frag12`), para que un reintento en otra calidad no los mezcle |
 | Buscar video embebido en otras páginas | no | Las páginas que ningún extractor conoce pasan al extractor genérico de yt-dlp (ver "Video embebido") |
 | Abrir al iniciar sesión (*Inicio*) | según el instalador | Hace que el sistema abra InstaTray al iniciar sesión (ver "Arrancar al iniciar sesión"). Si el inicio automático apunta a **otra copia** de la app, la fila lo dice y un clic lo cambia a esta |
+| Cargar también la ventana (*Inicio*) | encendido | Al arrancar, el fondo abre también la interfaz escondida para que la ventana salga al instante. Apagado: solo arranca el fondo y la ventana tarda un poco más la primera vez |
 | Reintentos automáticos | 2 (0–5) | Si falla por algo temporal, reintenta en silencio |
 | Espera entre reintentos | 30 s (10 s, 30 s, 1 min, 5 min) | Crece en cada intento: 1×, 2×, 3×… |
 | Calidad predeterminada (*Calidad*) | Máxima | Resolución más alta que se baja: *Máxima*, 2160p (4K), 1440p, 1080p, 720p, 480p o 360p |
@@ -239,8 +255,27 @@ abierta; en Ajustes → *Tema* puedes dejarla siempre clara o siempre oscura. La
 todavía no se sabe el avance («preparando…») un bloque de brillo va y viene. La animación solo corre con la ventana
 abierta y una descarga en curso.
 
-**Filtros:** *Todas*, *Descargando*, *En cola*, *Listas* y *Fallidas*, cada uno con su número. Las canceladas
-cuentan como fallidas.
+**Filtros:** *Todas*, *Descargando*, *En cola*, *Listas* y *Fallidas*, cada uno con su número (con la búsqueda
+aplicada). Las canceladas cuentan como fallidas.
+
+**Buscar:** el campo debajo de los filtros entiende palabras normales y las combina:
+- palabras del título, del enlace, del nombre del archivo o del motivo de un fallo (sin importar tildes ni mayúsculas);
+- el nombre de una red social (`youtube`, `tiktok`, `twitter`…); varias juntas valen como «o»;
+- una fecha de descarga: `hoy`, `ayer`, `semana` (7 días), `mes` (30), `año` (365), también en inglés;
+- `borrados`: descargas cuyo video ya no está en la carpeta;
+- `-palabra` para quitar las que la tienen, y `"frase exacta"` entre comillas.
+
+Debajo, una línea gris dice lo que entendió y cuántas quedan («YouTube · hoy · «pan» — 3 de 120»). La búsqueda la
+hace el fondo; la ventana solo muestra el resultado. *Reintentar todas* y *Quitar todas* actúan solo sobre lo que se
+ve.
+
+**Orden:** el menú junto al campo ordena las terminadas por *Más recientes*, *Más antiguas*, *Publicadas hace poco*,
+*Publicadas hace más*, *Título (A–Z)* o *Más pesadas*. Lo que baja y lo que espera se queda arriba, en el orden de la
+cola. El orden elegido se recuerda.
+
+**Fecha de publicación:** cuándo el sitio publicó el video. Se guarda al bajarlo, y para las descargas anteriores el
+fondo la pregunta al sitio, de una en una y solo cuando no hay nada bajando. Si el sitio no la da, se vuelve a intentar
+al siguiente arranque; los sitios de gallery-dl no la tienen.
 
 **Cada fila:** la esfera del color del sitio, el **título del video** (o el enlace si todavía no se conoce), una
 línea gris con el estado y, mientras baja, una barra de progreso. A la derecha, siempre en la misma columna, sus
@@ -250,7 +285,7 @@ botones (el azul es el principal):
 |---|---|---|
 | Descargando | *Abrir página* · ✕ (cancelar) | sitio · 45 % · velocidad · quedan 0:12 |
 | En cola | *Poner primero* · *Abrir página* · ✕ (quitar) | sitio · en cola (2.º), o «reintento en 20 s» |
-| Lista | *Ver* · *Mostrar en Finder* · 🗑 | ✓ Listo · hace 5 min · 12.0 MB |
+| Lista | *Ver* · *Mostrar en Finder* · 🗑 | ✓ Listo · hace 5 min · 12.0 MB · publicado 20/12/2026 |
 | Lista sin archivo de video | *Abrir página* · *Reintentar* · 🗑 | ✓ Listo |
 | Lista, pero el video ya no está (lo moviste o borraste) | *Abrir página* · *Reintentar* · 🗑 | ✕ El video ya no está en la carpeta (en rojo, como una fallida). Se revisa cada 3 s mientras la ventana está abierta |
 | Fallida o cancelada | *Abrir página* · *Reintentar* · 🗑 | ✕ motivo del fallo |
@@ -357,9 +392,11 @@ cd ~/Documents/GitHub/InstaTray
 2. Dibuja el ícono con `AeroIcon`, lo empaqueta con `iconutil` en `.icns` y deja `icon.png`.
 3. Arma `InstaTray.app`: lanzador `src/launcher.sh` (revisa e instala requisitos), `setup.command` (instalador de Homebrew), `Info.plist` con `LSUIElement` (sin ícono en el Dock) e id `local.instatray`.
 4. Firma la app de forma local (ad-hoc, `codesign -s -`).
-5. Crea o actualiza el enlace `~/Documents/InstaTray.app`.
+5. Copia la app a `~/Applications/InstaTray.app` y crea o actualiza el enlace `~/Documents/InstaTray.app` hacia esa
+   copia. No se ejecuta desde el repositorio: macOS no deja que una app guardada dentro de Documentos cree enlaces a
+   archivos de Documentos, y sin eso *Ver* no abre en QuickTime.
 
-Si el programa está abierto, ciérralo antes de recompilar (*Salir*, o `pkill -f InstaTray.jar`).
+Si el programa está abierto, ciérralo antes de recompilar (*Salir del todo*, o `pkill -f InstaTray.jar`).
 
 ## Estructura
 

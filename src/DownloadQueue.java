@@ -100,6 +100,55 @@ final class DownloadQueue implements QueueHost, TrayUi.Source, ToolSetup.Gate {
         }
     }
 
+    /**
+     * Finished downloads saved before dates were recorded (or whose site didn't say during the download): asks the
+     * site for the date, one video at a time, only while nothing downloads and the tools aren't being installed, a
+     * few seconds apart. "-" (never asked again) only when it can't be known at all (gallery-dl sites); an empty
+     * answer is retried at the next start, since it may just be the network. Daemon thread; sleeps between answers.
+     */
+    void startPublishedDates() {
+        Thread t = new Thread(() -> {
+            Set<Long> asked = new java.util.HashSet<>();
+            try {
+                Thread.sleep(20_000); // after the startup work
+                while (true) {
+                    Job next = null;
+                    if (current == null && !toolsBusy && queueSnapshot().isEmpty()) {
+                        for (Job j : jobsSnapshot()) {
+                            if (j.status == Job.Status.DONE && j.published.isEmpty() && asked.add(j.id)) {
+                                next = j;
+                                break;
+                            }
+                        }
+                    }
+                    if (next == null) {
+                        Thread.sleep(60_000);
+                        continue;
+                    }
+                    if (next.link.site().engine() == instatray.core.Engine.GALLERY_DL) {
+                        next.published = "-";
+                    } else {
+                        String date = Fetch.publishedDate(new Fetch.Request(next.link, prefs.videosDir(), null,
+                                cookies.of(next.link), java.time.Duration.ofSeconds(45), Quality.BEST), ToolSetup.locate());
+                        if (date == null) {
+                            Log.write("Published date of " + next.link.key() + ": not found");
+                            Thread.sleep(5_000);
+                            continue;
+                        }
+                        next.published = date;
+                        Log.write("Published date of " + next.link.key() + ": " + date);
+                    }
+                    save();
+                    Thread.sleep(3_000);
+                }
+            } catch (InterruptedException ignored) {
+            }
+        }, "published-dates");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
     private void save() {
         List<String> lines;
         synchronized (jobs) {
@@ -600,6 +649,11 @@ final class DownloadQueue implements QueueHost, TrayUi.Source, ToolSetup.Gate {
             public void title(String title) {
                 job.title = title;
                 ui.refreshTooltip();
+            }
+
+            @Override
+            public void published(String yyyymmdd) {
+                job.published = yyyymmdd;
             }
 
             @Override

@@ -170,11 +170,11 @@ final class ActionsDialog {
     }
 
     private void watch() {
-        if (shown != null && shown.exists()) Opener.open(shown.file().toString());
+        if (shown != null && shown.exists()) queue.open(shown.file().toString());
     }
 
     private void reveal() {
-        if (shown != null && shown.exists()) Opener.reveal(shown.file());
+        if (shown != null && shown.exists()) queue.reveal(shown.file());
     }
 
     /** The grey line under "Extraer sonido": what it does, then what it did. */
@@ -206,7 +206,7 @@ final class ActionsDialog {
             soundHelp.setText(soundText());
             soundHelp.setToolTipText(result.file() == null ? null : result.file().toString());
             extract.setEnabled(shown != null && shown.exists());
-            if (result.outcome() == AudioExtract.Outcome.ALREADY_THERE) Opener.reveal(result.file());
+            if (result.outcome() == AudioExtract.Outcome.ALREADY_THERE) queue.reveal(result.file());
             if (dialog.isVisible()) fit();
         });
     }

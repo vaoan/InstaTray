@@ -4,7 +4,7 @@ Descargar enlace copiado ahora	Download copied link now
 Mostrar ventana	Show window
 Abrir carpeta de videos	Open videos folder
 Ver registro	Show log
-Salir	Quit
+Salir del todo	Quit everything
 InstaTray — cola en pausa, 1 pendiente	InstaTray — queue paused, 1 waiting
 InstaTray — cola en pausa, %d pendientes	InstaTray — queue paused, %d waiting
 InstaTray — sin descargas	InstaTray — no downloads
@@ -13,3 +13,4 @@ InstaTray — %d en cola	InstaTray — %d queued
 reintento %d	retry %d
 InstaTray — %d en cola, actualizando herramientas	InstaTray — %d queued, updating tools
 Listo — pega un enlace en la ventana	Ready — paste a link in the window
+Cerrar interfaz	Close interface

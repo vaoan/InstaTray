@@ -48,6 +48,9 @@ final class TrayUi implements Ui {
     private volatile NativeBar bar;
     private MenuItem statusItem;
     private CheckboxMenuItem watchItem, notifyItem;
+    /** "Cerrar interfaz": enabled while the front (another process) is connected. */
+    private MenuItem closeFrontItem;
+    private Runnable closeFront = () -> {}, beforeQuit = () -> {};
     private final Map<String, BufferedImage> iconCache = new ConcurrentHashMap<>();
     private volatile String lastIconKey = "IDLE:null:-1";
     private volatile String lastTooltip = "";
@@ -64,6 +67,21 @@ final class TrayUi implements Ui {
 
     void onClipboardChange(Runnable listener) {
         clipboardListener = listener;
+    }
+
+    /** The front's two menu actions: close it (downloads go on), and what to do before quitting everything. Before build. */
+    void frontActions(Runnable closeFront, Runnable beforeQuit) {
+        this.closeFront = closeFront;
+        this.beforeQuit = beforeQuit;
+    }
+
+    /** The front came or went (any thread). */
+    void frontConnected(boolean on) {
+        EventQueue.invokeLater(() -> {
+            if (closeFrontItem == null) return;
+            closeFrontItem.setEnabled(on);
+            menuChanged();
+        });
     }
 
     /** Puts the icon up (on the EDT). Nothing else here may be called before. */
@@ -98,11 +116,15 @@ final class TrayUi implements Ui {
         menu.add(notifyItem);
         menu.add(item(Lang.key("Descargar enlace copiado ahora"), downloadCopiedLink));
         menu.add(item(Lang.key("Mostrar ventana"), showWindow));
+        closeFrontItem = item(Lang.key("Cerrar interfaz"), () -> closeFront.run());
+        closeFrontItem.setEnabled(false);
+        menu.add(closeFrontItem);
         menu.addSeparator();
         menu.add(item(Lang.key("Abrir carpeta de videos"), () -> Opener.openPath(prefs.videosDir())));
         menu.add(item(Lang.key("Ver registro"), () -> Opener.openPath(Log.file())));
         menu.addSeparator();
-        menu.add(item(Lang.key("Salir"), () -> {
+        menu.add(item(Lang.key("Salir del todo"), () -> {
+            beforeQuit.run();
             SystemTray.getSystemTray().remove(trayIcon);
             System.exit(0);
         }));

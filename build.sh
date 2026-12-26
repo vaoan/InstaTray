@@ -76,10 +76,19 @@ echo "Built $(pwd)/dist/InstaTray-Windows.zip"
 
 codesign --force --deep -s - InstaTray.app
 
-# Double-click shortcut in ~/Documents
+# Installed copy in ~/Applications. Not run from the repo: an app inside ~/Documents is refused every hard link
+# touching ~/Documents (macOS privacy, silently, no prompt), which "Ver" needs (QuickTime's ~/Movies link). The same
+# bundle copied outside Documents is allowed (checked 2026-12-26).
+INSTALLED="$HOME/Applications/InstaTray.app"
+mkdir -p "$HOME/Applications"
+rm -rf "$INSTALLED"
+cp -R InstaTray.app "$INSTALLED"
+echo "Installed: $INSTALLED"
+
+# Double-click shortcut in ~/Documents, to the installed copy
 LINK="$HOME/Documents/InstaTray.app"
 if [ -L "$LINK" ] || [ ! -e "$LINK" ]; then
-  ln -sfn "$(pwd)/InstaTray.app" "$LINK"
+  ln -sfn "$INSTALLED" "$LINK"
   echo "Shortcut: $LINK"
 fi
 touch InstaTray.app # refresh Finder icon cache
