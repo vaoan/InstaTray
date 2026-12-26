@@ -1,0 +1,169 @@
+// The layout of Ajustes and Acciones (Form.java), after macOS System Settings: a grey caps header over a rounded
+// card per section, one row per option (title + grey help on the left, the control on the right), pages that
+// scroll with the thin glass bar, and the tabs as pills.
+
+import { Theme, Glass, Fonts } from "theme.slint";
+import { PillButton } from "widgets.slint";
+
+// Form.PAD: the rows' side padding. Form.CONTROL_W: what menus and plain buttons share, so controls form a column.
+export global Form {
+    out property <length> pad: 14px;
+    out property <length> control-w: 120px;
+    out property <length> help-size: 11px;
+    // the page's side margins; the scroll bar lives in the right one, so the cards never change width
+    out property <length> side: 20px;
+}
+
+// "APARIENCIA": the section's header, grey bold caps, 14 px above and 6 below, aligned with the rows' text.
+export component Header {
+    in property <string> text;
+    VerticalLayout {
+        padding-top: 14px;
+        padding-bottom: 6px;
+        padding-left: Form.pad;
+        Text {
+            text: root.text.to-uppercase();
+            font-size: Form.help-size;
+            font-weight: 700;
+            color: Theme.c.secondary;
+        }
+    }
+}
+
+// A grey line of help outside a card (the Calidad / Cookies tabs' first lines).
+export component Hint {
+    in property <string> text;
+    in property <length> top: 12px;
+    in property <length> bottom: 0px;
+    VerticalLayout {
+        padding-top: root.top;
+        padding-bottom: root.bottom;
+        padding-left: Form.pad;
+        padding-right: Form.pad;
+        Text {
+            text: root.text;
+            font-size: Form.help-size;
+            color: Theme.c.secondary;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// The rounded section background (System Settings' grouped list): its rows go one under the other.
+export component Card inherits Rectangle {
+    border-radius: 8px;
+    background: Theme.c.row;
+    border-width: 1px;
+    border-color: Theme.dark ? #ffffff14 : #00000016;
+    VerticalLayout {
+        @children
+    }
+}
+
+// One row of a card: title over help on the left, the control (the children) right-aligned and centred. Every
+// row but the first has an inset hairline above it.
+export component Option inherits Rectangle {
+    in property <string> title;
+    in property <string> help;
+    in property <bool> first: true;
+    in property <color> title-color: Theme.c.text;
+    in property <string> help-tip;
+    // one line each, cut with "…" (a title or a path that must not wrap)
+    in property <bool> single-line;
+    min-height: layout.preferred-height;
+    if !first: Rectangle {
+        x: Form.pad;
+        y: 0;
+        width: parent.width - 2 * Form.pad;
+        height: 1px;
+        background: Theme.c.separator;
+    }
+    layout := HorizontalLayout {
+        padding-left: Form.pad;
+        padding-right: Form.pad;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: title;
+                font-size: Fonts.base;
+                color: title-color;
+                wrap: single-line ? no-wrap : word-wrap;
+                overflow: elide;
+            }
+            if help != "": help-text := Text {
+                text: help;
+                font-size: Form.help-size;
+                color: Theme.c.secondary;
+                wrap: single-line ? no-wrap : word-wrap;
+                overflow: elide;
+                Tooltip { text: @markdown("\{root.help-tip}"); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            @children
+        }
+    }
+}
+
+// A value on the right of a row (Acciones' qualities): bold text.
+export component Value inherits Text {
+    font-size: Fonts.base;
+    font-weight: 700;
+    color: Theme.c.text;
+    horizontal-alignment: right;
+}
+
+// A tab of the window: a pill, filled while its page is the one showing.
+export component Tab inherits PillButton {
+    in property <bool> on;
+    primary: on;
+    width: self.preferred-width + 8px;
+    height: 28px;
+}
+
+// A page that scrolls when it doesn't fit: the content keeps its width, the thin capsule sits in the right margin.
+export component FormScroll inherits Rectangle {
+    in property <length> content-height;
+    in-out property <length> viewport-y <=> flick.content-y;
+    out property <length> content-width: root.width - 2 * Form.side;
+    property <bool> overflows: content-height > flick.height + 0.5px;
+    flick := Flickable {
+        content-height: max(content-height, self.height);
+        @children
+    }
+    if overflows: Rectangle {
+        x: root.width - Form.side + (Form.side - 10px) / 2;
+        width: 10px;
+        property <length> thumb-h: max(24px, root.height * root.height / content-height);
+        property <length> travel: root.height - thumb-h;
+        property <length> scroll-range: content-height - root.height;
+        Rectangle {
+            x: 2px;
+            y: 2px + (scroll-range > 0 ? -flick.content-y / scroll-range * (travel - 4px) : 0);
+            width: 6px;
+            height: thumb-h;
+            border-radius: 3px;
+            background: Glass.thumb;
+        }
+        TouchArea {
+            property <length> start-y;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    self.start-y = flick.content-y;
+                }
+            }
+            moved => {
+                if self.pressed && travel > 4px {
+                    flick.content-y = max(-scroll-range, min(0, self.start-y - (self.mouse-y - self.pressed-y) * scroll-range / (travel - 4px)));
+                }
+            }
+        }
+    }
+}

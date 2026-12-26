@@ -1,0 +1,150 @@
+// "Acciones" of one download (ActionsDialog.java): watch it, whether the file is still where it was saved, its
+// sound, its quality against Ajustes and what the site offers today, and "Borrar y volver a bajar". Same layout as
+// Ajustes. Everything it shows is set by actions.rs; every click is a callback there.
+
+import { Theme, Fonts } from "theme.slint";
+import { GlyphKind } from "glyph.slint";
+import { PillButton } from "widgets.slint";
+import { Form, Header, Card, Option, Value, FormScroll } from "form.slint";
+import { ConfirmSheet } from "confirm.slint";
+
+export component ActionsWindow inherits Window {
+    title: @tr("Acciones");
+    icon: app-icon;
+    background: Theme.c.window;
+    default-font-size: Fonts.base;
+    min-width: 520px;
+    min-height: 240px;
+    preferred-width: 614px;
+    in property <length> height-cap: 100000px;
+    preferred-height: min(fit-height, height-cap);
+    out property <length> fit-height: content.preferred-height;
+
+    in property <image> app-icon;
+    in property <string> video-title;
+    in property <string> video-tip;
+    in property <string> site-text;
+    in property <string> reveal-text;
+    in property <bool> can-watch;
+    in property <string> file-state;
+    in property <bool> file-gone;
+    in property <string> file-path;
+    in property <string> file-tip;
+    in property <bool> can-delete;
+    in property <string> sound-help;
+    in property <string> sound-tip;
+    in property <bool> can-extract;
+    in property <string> file-quality;
+    in property <string> setting-quality;
+    in property <string> setting-help;
+    in property <string> planned-quality;
+    in property <string> redownload-help;
+    in property <bool> can-redownload;
+    in property <bool> confirm-open;
+    in property <string> confirm-question;
+    in property <bool> confirm-yes-default;
+
+    callback watch();
+    callback reveal();
+    callback delete-file();
+    callback extract();
+    callback redownload();
+    callback confirm-answered(bool);
+    callback close-window();
+    // the content grew or shrank (an answer arrived, the language changed): fit the window again
+    callback refit();
+    changed fit-height => { root.refit(); }
+    public function focus-keys() { keys.focus(); }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape || (e.modifiers.control && (e.text == "w" || e.text == "W")) {
+                root.close-window();
+                return accept;
+            }
+            reject
+        }
+        scroll := FormScroll {
+            content-height: content.preferred-height;
+            content := VerticalLayout {
+                x: Form.side;
+                y: 0;
+                width: scroll.content-width;
+                height: self.preferred-height;
+                padding-bottom: 20px;
+
+                Header { text: @tr("Video"); }
+                Card {
+                    Option {
+                        title: video-title;
+                        single-line: true;
+                        help: site-text;
+                        help-tip: video-tip;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PillButton { text: reveal-text; glyph: GlyphKind.magnifier; enabled: can-watch; clicked => { root.reveal(); } }
+                            PillButton { width: self.preferred-width + 10px; text: @tr("Ver"); glyph: GlyphKind.play; primary: true; enabled: can-watch; clicked => { root.watch(); } }
+                        }
+                    }
+                }
+                Header { text: @tr("Archivo"); }
+                Card {
+                    Option {
+                        title: file-state;
+                        title-color: file-gone ? Theme.c.bad : Theme.c.text;
+                        help: file-path;
+                        single-line: true;
+                        help-tip: file-tip;
+                        PillButton { text: @tr("Borrar archivo"); glyph: GlyphKind.trash; enabled: can-delete; clicked => { root.delete-file(); } }
+                    }
+                }
+                Header { text: @tr("Sonido"); }
+                Card {
+                    Option {
+                        title: @tr("Extraer sonido");
+                        help: sound-help;
+                        help-tip: sound-tip;
+                        PillButton { width: max(self.preferred-width, 70px); text: @tr("Extraer"); enabled: can-extract; clicked => { root.extract(); } }
+                    }
+                }
+                Header { text: @tr("Calidad"); }
+                Card {
+                    Option {
+                        title: @tr("Del archivo");
+                        help: @tr("La resolución del video que está en la carpeta.");
+                        Value { text: file-quality; }
+                    }
+                    Option {
+                        first: false;
+                        title: @tr("En Ajustes");
+                        help: setting-help;
+                        Value { text: setting-quality; }
+                    }
+                    Option {
+                        first: false;
+                        title: @tr("Si se baja hoy");
+                        help: @tr("Lo que el sitio ofrece ahora con la calidad de Ajustes.");
+                        Value { text: planned-quality; }
+                    }
+                }
+                Header { text: @tr("Volver a bajar"); }
+                Card {
+                    Option {
+                        title: @tr("Borrar y volver a bajar");
+                        help: redownload-help;
+                        PillButton { text: @tr("Volver a bajar"); glyph: GlyphKind.retry; primary: true; enabled: can-redownload; clicked => { root.redownload(); } }
+                    }
+                }
+            }
+        }
+    }
+
+    if confirm-open: ConfirmSheet {
+        question: confirm-question;
+        yes-default: confirm-yes-default;
+        icon: app-icon;
+        yes-text: @tr("Sí");
+        no-text: @tr("No");
+        answered(yes) => { root.confirm-answered(yes); }
+    }
+}

@@ -1,0 +1,456 @@
+// The app's only list window (DownloadsWindow.java): a link field, status chips, search and menus, the notice
+// card, one painted row per download with its buttons in a fixed column, the collapsible "Detalles" and a footer
+// whose actions depend on the chip. Everything it shows is set by downloads.rs; every click is a callback there.
+
+import { Theme, Glass, Fonts, Grid } from "theme.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
+import { PillButton, Chip, Choice, Field, Switch, GlassScroll, MenuList, MenuEntry } from "widgets.slint";
+import { JobRow, RowData } from "rows.slint";
+import { NoticeCard } from "notice.slint";
+import { ConfirmSheet } from "confirm.slint";
+
+export struct ChipData {
+    label: string,
+    count: int,
+    on: bool,
+}
+
+// A clickable grey (or text-coloured) label in the footer.
+export struct FooterItem {
+    label: string,
+    mark: GlyphKind,
+}
+
+component FooterLink inherits Text {
+    callback clicked;
+    font-size: Fonts.small;
+    vertical-alignment: center;
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component DownloadsWindow inherits Window {
+    title: "InstaTray";
+    icon: app-icon;
+    min-width: 660px;   // room for the search box next to its three menus
+    min-height: 360px;
+    preferred-width: 720px;
+    preferred-height: 492px;
+    background: Theme.c.window;
+    default-font-size: Fonts.base;
+
+    in property <image> app-icon;
+    // the link field and the line under it (6 s)
+    in-out property <string> link-text;
+    in property <string> field-message;
+    // the notice card
+    in property <bool> has-notice;
+    in property <image> notice-tile;
+    in property <string> notice-headline;
+    in property <string> notice-detail;
+    in property <string> notice-action;
+    // chips, search, menus
+    in property <[ChipData]> chips;
+    in-out property <string> search-text;
+    in property <string> site-text;
+    in property <[MenuEntry]> site-options;
+    in property <string> author-text;
+    in property <[MenuEntry]> author-options;
+    in property <string> sort-text;
+    in property <[MenuEntry]> sort-options;
+    in property <string> summary;
+    // the list
+    in property <[RowData]> rows;
+    in property <string> empty-text;
+    // Detalles
+    in property <bool> details-open;
+    in property <string> details-text;
+    in-out property <length> details-scroll;
+    out property <length> details-content-height: details-input.preferred-height;
+    out property <length> details-view-height: 150px;
+    // footer
+    in property <bool> watching;
+    in property <string> watch-text;
+    in property <string> folder-text;
+    in property <[FooterItem]> footer-actions;
+    // the row context menu
+    in property <[MenuEntry]> menu-entries;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    // the yes/no sheet
+    in property <bool> confirm-open;
+    in property <string> confirm-question;
+    in property <bool> confirm-yes-default: true;
+
+    callback submit();
+    callback open-settings();
+    callback chip-clicked(int);
+    callback search-edited();
+    callback site-picked(int);
+    callback author-picked(int);
+    callback sort-picked(int);
+    callback notice-accept();
+    callback notice-dismiss();
+    callback row-button(int /* row */, int /* which */);
+    callback row-pressed(int, bool /* shift */, bool /* toggle */);
+    callback row-double-clicked(int);
+    callback row-menu(int, length, length);
+    callback menu-picked(int);
+    callback list-enter();
+    callback list-delete();
+    callback list-move(int);
+    callback footer-action(int);
+    callback toggle-watch();
+    callback open-folder();
+    callback copy-details();
+    callback close-details();
+    callback confirm-answered(bool);
+    callback close-window();
+
+    public function show-menu() { menu-popup.show(); }
+    public function focus-list() { list-keys.focus(); }
+    // keeps row i in view (arrow keys)
+    public function scroll-to-row(i: int) {
+        if i * Grid.row-h + scroll.viewport-y < 0 {
+            scroll.viewport-y = -i * Grid.row-h;
+        } else if (i + 1) * Grid.row-h + scroll.viewport-y > scroll.visible-height {
+            scroll.viewport-y = scroll.visible-height - (i + 1) * Grid.row-h;
+        }
+    }
+
+    window-keys := FocusScope {
+        key-pressed(e) => {
+            // ⌘ on macOS, Ctrl on Windows
+            if e.modifiers.control && (e.text == "w" || e.text == "W") {
+                root.close-window();
+                return accept;
+            }
+            if e.modifiers.control && e.text == "," {
+                root.open-settings();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // ------------------------------------------------ toolbar: the two buttons sit over the rows' columns
+            Rectangle {
+                background: Glass.chrome;
+                Rectangle { y: 0; height: 1px; background: Glass.chrome-top; }
+                Rectangle { y: parent.height - 1px; height: 1px; background: Glass.hairline; }
+                HorizontalLayout {
+                    padding-top: 12px;
+                    padding-left: 14px;
+                    padding-bottom: 11px;
+                    padding-right: Grid.right-inset;
+                    spacing: 12px;
+                    link := Field {
+                        height: 28px;
+                        placeholder: @tr("Pega un enlace…");
+                        text <=> root.link-text;
+                        accepted => { root.submit(); }
+                    }
+                    HorizontalLayout {
+                        spacing: Grid.gap;
+                        PillButton {
+                            width: Grid.button-w; height: 28px;
+                            text: @tr("Descargar");
+                            primary: true;
+                            clicked => { root.submit(); }
+                        }
+                        PillButton {
+                            width: Grid.button-w; height: 28px;
+                            text: @tr("Ajustes");
+                            glyph: GlyphKind.gear;
+                            clicked => { root.open-settings(); }
+                        }
+                    }
+                }
+            }
+
+            // ------------------------------------------------ band: messages, notice, chips, search and menus
+            Rectangle {
+                background: Glass.band;
+                vertical-stretch: 0;
+                VerticalLayout {
+                    padding-top: 9px;
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-bottom: 9px;
+                    if field-message != "": HorizontalLayout {
+                        vertical-stretch: 0;
+                        padding-left: 2px;
+                        padding-bottom: 4px;
+                        Text {
+                            text: field-message;
+                            font-size: Fonts.small;
+                            color: Theme.c.secondary;
+                        }
+                    }
+                    if has-notice: VerticalLayout {
+                        padding-bottom: 8px;
+                        NoticeCard {
+                            tile: notice-tile;
+                            headline: notice-headline;
+                            detail: notice-detail;
+                            action: notice-action;
+                            dismiss-tip: @tr("Descartar");
+                            accept => { root.notice-accept(); }
+                            dismiss => { root.notice-dismiss(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for chip[i] in chips: Chip {
+                            label: chip.label;
+                            count: chip.count;
+                            on: chip.on;
+                            clicked => { root.chip-clicked(i); }
+                        }
+                    }
+                    // a row of its own under the chips: the chips never get squeezed out
+                    HorizontalLayout {
+                        padding-top: 8px;
+                        spacing: 8px;
+                        search := Field {
+                            height: 26px;
+                            min-width: 80px;
+                            horizontal-stretch: 1;
+                            font-size: Fonts.small;
+                            inset: 10px;
+                            placeholder: @tr("Buscar…");
+                            tip: @tr("Palabras del título o del enlace, una red social (youtube), @autor, una fecha (hoy, ayer, semana, mes, año), «borrados», -palabra para quitar, \"frase exacta\".");
+                            text <=> root.search-text;
+                            edited => { root.search-edited(); }
+                            accepted => { root.search-edited(); }
+                        }
+                        Choice {
+                            width: 150px; height: 26px;
+                            text: site-text;
+                            options: site-options;
+                            tip: @tr("Solo un sitio");
+                            picked(i) => { root.site-picked(i); }
+                        }
+                        Choice {
+                            width: 160px; height: 26px;
+                            text: author-text;
+                            options: author-options;
+                            tip: @tr("Solo un autor (quien subió el video)");
+                            picked(i) => { root.author-picked(i); }
+                        }
+                        Choice {
+                            width: 170px; height: 26px;
+                            text: sort-text;
+                            options: sort-options;
+                            tip: @tr("Orden de la lista");
+                            picked(i) => { root.sort-picked(i); }
+                        }
+                    }
+                    if summary != "": HorizontalLayout {
+                        vertical-stretch: 0;
+                        padding-left: 2px;
+                        padding-top: 6px;
+                        Text {
+                            text: summary;
+                            font-size: Fonts.small;
+                            color: Theme.c.secondary;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+
+            // ------------------------------------------------ the list
+            Rectangle {
+                background: Theme.c.row;
+                vertical-stretch: 1;
+                list-keys := FocusScope {
+                    y: 6px;
+                    height: parent.height - 6px;
+                    key-pressed(e) => {
+                        if e.text == Key.Return {
+                            root.list-enter();
+                            return accept;
+                        }
+                        if e.text == Key.Backspace || e.text == Key.Delete {
+                            root.list-delete();
+                            return accept;
+                        }
+                        if e.text == Key.UpArrow {
+                            root.list-move(-1);
+                            return accept;
+                        }
+                        if e.text == Key.DownArrow {
+                            root.list-move(1);
+                            return accept;
+                        }
+                        reject
+                    }
+                    scroll := GlassScroll {
+                        content-height: rows.length * Grid.row-h;
+                        for row[i] in rows: JobRow {
+                            x: 0;
+                            y: i * Grid.row-h;
+                            width: scroll.content-width;
+                            data: row;
+                            actions-tip: @tr("Acciones");
+                            button(which) => { root.row-button(i, which); }
+                            pressed(shift, toggle) => {
+                                list-keys.focus();
+                                root.row-pressed(i, shift, toggle);
+                            }
+                            double-clicked => { root.row-double-clicked(i); }
+                            menu(x, y) => {
+                                list-keys.focus();
+                                root.row-menu(i, self.absolute-position.x - root.absolute-position.x + x,
+                                    self.absolute-position.y - root.absolute-position.y + y);
+                            }
+                        }
+                    }
+                    if rows.length == 0: Text {
+                        text: empty-text;
+                        font-size: Fonts.base;
+                        color: Theme.c.secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // ------------------------------------------------ Detalles: the tool output of the selected row
+            Rectangle {
+                visible: details-open;
+                background: Theme.c.row;
+                height: details-open ? 1px + root.details-view-height + bar.preferred-height : 0px;
+                Rectangle { y: 0; height: 1px; background: Theme.c.separator; }
+                details-flick := Flickable {
+                    y: 1px;
+                    height: root.details-view-height;
+                    content-height: max(details-input.preferred-height + 12px, self.height);
+                    content-width: max(details-input.preferred-width + 16px, self.width);
+                    content-y <=> root.details-scroll;
+                    details-input := TextInput {
+                        x: 8px; y: 6px;
+                        text: details-text;
+                        read-only: true;
+                        single-line: false;
+                        font-family: Theme.mono-family;
+                        font-size: 11px;
+                        color: Theme.c.text;
+                        selection-background-color: Glass.accent.with-alpha(0.35);
+                    }
+                }
+                bar := HorizontalLayout {
+                    y: 1px + root.details-view-height;
+                    height: self.preferred-height;
+                    alignment: end;
+                    padding: 4px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    PillButton {
+                        text: @tr("Copiar");
+                        clicked => { root.copy-details(); }
+                    }
+                    PillButton {
+                        text: @tr("Cerrar");
+                        glyph: GlyphKind.cross;
+                        clicked => { root.close-details(); }
+                    }
+                }
+            }
+
+            // ------------------------------------------------ footer
+            Rectangle {
+                background: Glass.footer;
+                Rectangle { y: 0; height: 1px; background: Glass.hairline; }
+                Rectangle { y: 1px; height: 1px; background: Glass.footer-light; }
+                HorizontalLayout {
+                    padding-top: 8px;
+                    padding-left: 14px;
+                    padding-bottom: 9px;
+                    padding-right: 14px;
+                    spacing: 0px;
+                    VerticalLayout {
+                        alignment: center;
+                        Switch {
+                            on: watching;
+                            tip: @tr("Vigilar portapapeles");
+                            toggled => { root.toggle-watch(); }
+                        }
+                    }
+                    Rectangle { width: 6px; }
+                    FooterLink {
+                        text: watch-text;
+                        color: watching ? Theme.c.text : Theme.c.secondary;
+                        clicked => { root.toggle-watch(); }
+                    }
+                    Text {
+                        text: " · ";
+                        font-size: Fonts.small;
+                        vertical-alignment: center;
+                        color: Theme.c.secondary;
+                    }
+                    // the folder path gives way ("…") to everything else
+                    FooterLink {
+                        text: folder-text;
+                        color: Theme.c.secondary;
+                        overflow: elide;
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                        clicked => { root.open-folder(); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        horizontal-stretch: 0;
+                        for action[i] in footer-actions: HorizontalLayout {
+                            horizontal-stretch: 0;
+                            if i > 0: Text {
+                                text: " · ";
+                                font-size: Fonts.small;
+                                vertical-alignment: center;
+                                color: Theme.c.secondary;
+                            }
+                            if action.mark != GlyphKind.none: VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 0;
+                                padding-right: 3px;
+                                Glyph {
+                                    width: 10px; height: 10px;
+                                    kind: action.mark;
+                                    ink: Theme.c.secondary;
+                                }
+                            }
+                            FooterLink {
+                                text: action.label;
+                                color: Theme.c.secondary;
+                                clicked => { root.footer-action(i); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    menu-popup := PopupWindow {
+        x: root.menu-x;
+        y: root.menu-y;
+        MenuList {
+            width: max(180px, self.preferred-width);
+            entries: root.menu-entries;
+            picked(i) => { root.menu-picked(i); menu-popup.close(); }
+        }
+    }
+
+    if confirm-open: ConfirmSheet {
+        question: confirm-question;
+        yes-default: confirm-yes-default;
+        icon: app-icon;
+        yes-text: @tr("Sí");
+        no-text: @tr("No");
+        answered(yes) => { root.confirm-answered(yes); }
+    }
+}

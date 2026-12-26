@@ -1,0 +1,221 @@
+//! What Ajustes says (the pure half of SettingsDialog.java): the menus' options and texts, the cookie rows' lines,
+//! the login entry's help, the leftovers' question and the tools' line. Tested; settings.rs only shows them.
+
+use instatray::autostart::{State, Status};
+use instatray::hosts::{CookieRow, Residue};
+use instatray::lang::{self, t};
+use instatray::prefs::Appearance;
+use instatray::names;
+use instatray_engine::Quality;
+
+/// "Si falla, reintentar": how many times.
+pub const RETRIES: [u32; 6] = [0, 1, 2, 3, 4, 5];
+/// "Espera entre reintentos", in seconds.
+pub const DELAYS: [u32; 4] = [10, 30, 60, 300];
+pub const APPEARANCES: [Appearance; 3] = [Appearance::System, Appearance::Light, Appearance::Dark];
+pub const LANGUAGES: [lang::Choice; 3] = [lang::Choice::System, lang::Choice::Es, lang::Choice::En];
+
+pub fn retries_text(n: u32) -> String {
+    if n == 1 {
+        t("1 vez")
+    } else {
+        lang::f("%d veces", &[&n])
+    }
+}
+
+pub fn delay_text(sec: u32) -> String {
+    if sec < 60 {
+        format!("{sec} s")
+    } else {
+        format!("{} min", sec / 60)
+    }
+}
+
+pub fn appearance_text(a: Appearance) -> String {
+    match a {
+        Appearance::System => t("Sistema"),
+        Appearance::Light => t("Claro"),
+        Appearance::Dark => t("Oscuro"),
+    }
+}
+
+/// The two language names stay as their own speakers write them.
+pub fn language_text(c: lang::Choice) -> String {
+    match c {
+        lang::Choice::System => t("Sistema"),
+        lang::Choice::Es => "Español".into(),
+        lang::Choice::En => "English".into(),
+    }
+}
+
+/// "Máxima", "1080p", "2160p (4K)" (Form.qualityText).
+pub fn quality_text(q: Quality) -> String {
+    match q {
+        Quality::BEST => t("Máxima"),
+        Quality::P2160 => "2160p (4K)".into(),
+        _ => q.label(),
+    }
+}
+
+/// A site's menu in Calidad: None first ("Predeterminada (…)" naming the general cap), then every cap.
+pub fn site_picks() -> Vec<Option<Quality>> {
+    std::iter::once(None).chain(Quality::values().iter().copied().map(Some)).collect()
+}
+
+pub fn site_pick_text(pick: Option<Quality>, general: Quality) -> String {
+    match pick {
+        None => lang::f("Predeterminada (%s)", &[&quality_text(general)]),
+        Some(q) => quality_text(q),
+    }
+}
+
+/// The grey line under a site in Cookies: off, the file picked, the one found in Downloads, or none.
+pub fn cookie_file_text(row: &CookieRow) -> String {
+    if !row.on {
+        return t("Apagada: sus enlaces copiados no se bajan");
+    }
+    let Some(file) = &row.file else { return t("Sin cookies") };
+    let name = names::shorten(&file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), 44);
+    if row.chosen {
+        name
+    } else {
+        lang::f("En Descargas: %s", &[&name])
+    }
+}
+
+/// "Abrir al iniciar sesión": the switch, its help line and the help's tooltip. The switch is on whenever the
+/// system opens InstaTray at login, also another copy: the help then names that copy, and a click makes it this one.
+pub fn autostart_view(s: &Status) -> (bool, String, String) {
+    let on = matches!(s.state, State::ON | State::OTHER);
+    let chars: Vec<char> = s.other.chars().collect();
+    let other = if chars.len() > 52 { format!("…{}", chars[chars.len() - 51..].iter().collect::<String>()) } else { s.other.clone() };
+    let help = match s.state {
+        State::OTHER => lang::f("Ahora abre otra copia: %s. Pulsa para que abra esta.", &[&other]),
+        State::UNAVAILABLE => t("Solo con la app instalada."),
+        _ => t("InstaTray se abre sola cuando inicias sesión."),
+    };
+    let tip = if s.state == State::OTHER { s.other.clone() } else { String::new() };
+    (on, help, tip)
+}
+
+/// What a click on the switch asks for: OFF → on; OTHER → on, for this copy; ON → off. None: nothing to do.
+pub fn autostart_click(s: &Status) -> Option<bool> {
+    match s.state {
+        State::UNAVAILABLE => None,
+        st => Some(st != State::ON),
+    }
+}
+
+/// What "Limpiar residuos" does, until it is used.
+pub fn clean_help() -> String {
+    t("Descargas a medias, pedazos sueltos y copias temporales de cookies.")
+}
+
+/// Appended to every answer when the videos folder could not be searched.
+pub fn unreadable_note(r: &Residue) -> String {
+    if r.folder_unreadable {
+        format!(" {}", t("(La carpeta de videos no se revisó: es una carpeta general o macOS no dejó.)"))
+    } else {
+        String::new()
+    }
+}
+
+/// None when there is nothing to delete; else the question (asked with No by default).
+pub fn residue_question(r: &Residue) -> Option<String> {
+    let size = names::bytes(r.bytes as f64);
+    match r.files.len() {
+        0 => None,
+        1 => Some(lang::f("Se borrará 1 archivo de residuos (%s) para siempre. ¿Seguir?", &[&size])),
+        n => Some(lang::f("Se borrarán %d archivos de residuos (%s) para siempre. ¿Seguir?", &[&n, &size])),
+    }
+}
+
+pub fn tools_text(missing: &[String]) -> String {
+    if missing.is_empty() {
+        t("Todo instalado ✓")
+    } else {
+        lang::f("Falta: %s", &[&missing.join(", ")])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use instatray_engine::Site;
+    use std::path::PathBuf;
+
+    fn row(file: Option<&str>, chosen: bool, on: bool) -> CookieRow {
+        CookieRow { site: Site::YOUTUBE, name: "YouTube".into(), file: file.map(PathBuf::from), chosen, on }
+    }
+
+    #[test]
+    fn texts() {
+        let _l = crate::LANG.lock().unwrap();
+        lang::force(false);
+        assert_eq!(RETRIES.map(retries_text)[..3], ["0 veces", "1 vez", "2 veces"]);
+        assert_eq!(DELAYS.map(delay_text), ["10 s", "30 s", "1 min", "5 min"]);
+        assert_eq!(quality_text(Quality::BEST), "Máxima");
+        assert_eq!(quality_text(Quality::P2160), "2160p (4K)");
+        assert_eq!(quality_text(Quality::P720), "720p");
+        assert_eq!(site_picks().len(), Quality::values().len() + 1);
+        assert_eq!(site_pick_text(None, Quality::P1080), "Predeterminada (1080p)");
+        assert_eq!(site_pick_text(Some(Quality::P720), Quality::P1080), "720p");
+        assert_eq!(appearance_text(Appearance::Dark), "Oscuro");
+        assert_eq!(LANGUAGES.map(language_text), ["Sistema", "Español", "English"]);
+        assert_eq!(tools_text(&[]), "Todo instalado ✓");
+        assert_eq!(tools_text(&["ffmpeg".into(), "deno".into()]), "Falta: ffmpeg, deno");
+        lang::force(true);
+        assert_eq!(retries_text(3), "3 times");
+        assert_eq!(site_pick_text(None, Quality::BEST), "Default (Best)");
+        assert_eq!(LANGUAGES.map(language_text), ["System", "Español", "English"]);
+        lang::force(false);
+    }
+
+    #[test]
+    fn cookie_lines() {
+        let _l = crate::LANG.lock().unwrap();
+        lang::force(false);
+        assert_eq!(cookie_file_text(&row(Some("/tmp/www.instagram.com_cookies.txt"), false, true)), "En Descargas: www.instagram.com_cookies.txt");
+        assert_eq!(cookie_file_text(&row(Some("/tmp/youtube.txt"), true, true)), "youtube.txt");
+        assert_eq!(cookie_file_text(&row(None, false, true)), "Sin cookies");
+        assert_eq!(cookie_file_text(&row(Some("/tmp/youtube.txt"), true, false)), "Apagada: sus enlaces copiados no se bajan");
+        let long = format!("/tmp/{}.txt", "a".repeat(60));
+        let text = cookie_file_text(&row(Some(&long), true, true));
+        assert_eq!(text.chars().count(), 44);
+        assert!(text.ends_with('…'));
+    }
+
+    #[test]
+    fn login_entry() {
+        let _l = crate::LANG.lock().unwrap();
+        lang::force(false);
+        let st = |state, other: &str| Status { state, other: other.into() };
+        let (on, help, tip) = autostart_view(&st(State::ON, ""));
+        assert!(on && help == "InstaTray se abre sola cuando inicias sesión." && tip.is_empty());
+        assert!(!autostart_view(&st(State::OFF, "")).0);
+        let other = format!("/Applications/{}/InstaTray.app", "x".repeat(60));
+        let (on, help, tip) = autostart_view(&st(State::OTHER, &other));
+        assert!(on && tip == other);
+        assert!(help.starts_with("Ahora abre otra copia: …") && help.contains("x/InstaTray.app. Pulsa"), "{help}");
+        let (on, help, _) = autostart_view(&st(State::UNAVAILABLE, ""));
+        assert!(!on && help == "Solo con la app instalada.");
+        assert_eq!(autostart_click(&st(State::OFF, "")), Some(true));
+        assert_eq!(autostart_click(&st(State::OTHER, "x")), Some(true));
+        assert_eq!(autostart_click(&st(State::ON, "")), Some(false));
+        assert_eq!(autostart_click(&st(State::UNAVAILABLE, "")), None);
+    }
+
+    #[test]
+    fn leftovers() {
+        let _l = crate::LANG.lock().unwrap();
+        lang::force(false);
+        let none = Residue::default();
+        assert_eq!(residue_question(&none), None);
+        assert_eq!(unreadable_note(&none), "");
+        let one = Residue { files: vec!["/tmp/a.part".into()], bytes: 2 * 1024 * 1024, folder_unreadable: true };
+        assert_eq!(residue_question(&one).unwrap(), "Se borrará 1 archivo de residuos (2.0 MB) para siempre. ¿Seguir?");
+        assert!(unreadable_note(&one).starts_with(" (La carpeta de videos no se revisó"));
+        let two = Residue { files: vec!["/tmp/a.part".into(), "/tmp/b.ytdl".into()], bytes: 3 * 1024, ..Residue::default() };
+        assert_eq!(residue_question(&two).unwrap(), "Se borrarán 2 archivos de residuos (3 KB) para siempre. ¿Seguir?");
+    }
+}

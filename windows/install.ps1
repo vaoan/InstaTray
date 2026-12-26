@@ -1,7 +1,7 @@
 # InstaTray for Windows: installs what the app needs and creates the Start menu shortcut.
 # build.sh puts this script inside "Install InstaTray.cmd" (double-click), which runs it: it is never opened as a
 # .ps1. It can be opened again: it updates what is already there.
-#   Java 21+ (Temurin), Python 3, ffmpeg and deno with winget; yt-dlp and gallery-dl in the app's own Python
+#   Python 3, ffmpeg and deno with winget; yt-dlp and gallery-dl in the app's own Python
 #   environment (%LOCALAPPDATA%\InstaTray\tools), which is where the app looks for them.
 $ErrorActionPreference = 'Stop'
 # INSTATRAY_CMD: the .cmd that was opened (set by its first lines); the app and the icon are in "files", next to it
@@ -46,41 +46,6 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     Say (Msg 'Falta winget ("Instalador de aplicación" de Microsoft Store). Instálalo y vuelve a abrir este instalador.' `
         'winget is missing ("App Installer" from the Microsoft Store). Install it and open this installer again.')
     Start-Process 'ms-windows-store://pdp/?productid=9NBLGGH4NNS1'
-    Quit 1
-}
-
-# ---- Java 21 or newer (javaw.exe: no console window)
-function Java-Major($javaw) {
-    $java = Join-Path (Split-Path $javaw) 'java.exe'
-    if (-not (Test-Path $java)) { return 0 }
-    # java prints its version on stderr: with 'Stop', Windows PowerShell 5.1 turns that line into a terminating error
-    $ErrorActionPreference = 'Continue'
-    $out = (& $java -version 2>&1 | Out-String)
-    if ($out -match 'version "(\d+)') { return [int]$Matches[1] }
-    return 0
-}
-function Find-Javaw {
-    $found = @()
-    $cmd = Get-Command javaw -ErrorAction SilentlyContinue
-    if ($cmd) { $found += $cmd.Source }
-    foreach ($root in @("$env:ProgramFiles\Eclipse Adoptium", "$env:ProgramFiles\Microsoft", "$env:ProgramFiles\Java")) {
-        if (Test-Path $root) {
-            $found += Get-ChildItem $root -Recurse -Filter javaw.exe -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName }
-        }
-    }
-    foreach ($j in $found) { if ((Java-Major $j) -ge 21) { return $j } }
-    return $null
-}
-$javaw = Find-Javaw
-if (-not $javaw) {
-    Say (Msg 'Instalando Java…' 'Installing Java…')
-    Winget-Install 'EclipseAdoptium.Temurin.21.JRE'
-    Refresh-Path
-    $javaw = Find-Javaw
-}
-if (-not $javaw) {
-    Say (Msg 'No se pudo instalar Java 21. Instálalo a mano (Temurin 21) y vuelve a abrir este instalador.' `
-        'Could not install Java 21. Install it by hand (Temurin 21) and open this installer again.')
     Quit 1
 }
 
@@ -130,16 +95,21 @@ foreach ($tool in @(@{ name = 'ffmpeg'; id = 'Gyan.FFmpeg' }, @{ name = 'deno'; 
 # ---- the app and its shortcut
 Say (Msg 'Copiando InstaTray…' 'Copying InstaTray…')
 New-Item -ItemType Directory -Force -Path $app | Out-Null
-# the running copy: the back (InstaTray.exe; older versions: javaw with the jar) and its window (javaw)
-Get-Process -Name 'InstaTray' -ErrorAction SilentlyContinue | Stop-Process -Force
+# the running copy: the back (InstaTray.exe) and its window (InstaTrayWindow.exe; older versions: javaw with the jar)
+Get-Process -Name 'InstaTray', 'InstaTrayWindow' -ErrorAction SilentlyContinue | Stop-Process -Force
 Get-CimInstance Win32_Process -Filter "Name = 'javaw.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like '*InstaTray.jar*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Copy-Item (Join-Path $here 'InstaTray.exe') $app -Force
-Copy-Item (Join-Path $here 'InstaTray.jar') $app -Force
-Copy-Item (Join-Path $here 'InstaTray.ico') $app -Force
+Start-Sleep -Seconds 1 # a stopped program's file can stay locked for a moment
+# the back starts the window next to itself (InstaTrayWindow.exe)
+foreach ($file in @('InstaTray.exe', 'InstaTrayWindow.exe', 'InstaTray.ico')) {
+    Copy-Item (Join-Path $here $file) $app -Force
+}
+# what older versions left: the Java window and the Java the back started it with
+foreach ($old in @('InstaTray.jar', 'java.txt')) {
+    $p = Join-Path $app $old
+    if (Test-Path $p) { Remove-Item $p -Force }
+}
 $exe = Join-Path $app 'InstaTray.exe'
-# the back starts the window with this Java (javaw: no console)
-Set-Content -Path (Join-Path $app 'java.txt') -Value $javaw -Encoding UTF8
 
 $shell = New-Object -ComObject WScript.Shell
 function Make-Shortcut($path) {

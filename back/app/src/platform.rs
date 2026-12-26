@@ -2,7 +2,7 @@
 //! Everything takes the OS as an argument so both sides are testable on either system; the no-argument
 //! shortcuts use the running OS. (Port of Platform.java.)
 //!
-//! macOS: tools from Homebrew. Windows: Java, Python, ffmpeg and deno from winget; yt-dlp and gallery-dl in the
+//! macOS: tools from Homebrew. Windows: Python, ffmpeg and deno from winget; yt-dlp and gallery-dl in the
 //! app's own Python venv (the catch-all probes import their Python packages).
 
 use std::collections::HashMap;

@@ -3,43 +3,35 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-JDK="${JAVA_HOME:-/opt/homebrew/opt/openjdk}"
-JAVAC="$JDK/bin/javac"
-JAR="$JDK/bin/jar"
-JAVA="$JDK/bin/java"
-
 rm -rf build InstaTray.app
-mkdir -p build/classes
+mkdir -p build
 
-# --release 21: runs on any recent Java that Homebrew installs
-"$JAVAC" --release 21 -d build/classes core/src/instatray/core/*.java src/*.java # core = the engine library
-cat lang/en/*.tsv > build/classes/en.tsv # English texts (Lang), one file per source file
-"$JAR" --create --file build/InstaTray.jar --main-class InstaTray -C build/classes .
+# Rust (back/): the back (menu-bar item, clipboard, queue, downloads), the window (the front) and the icon renderer.
+# No Java: the engine's Java library (core/) is only published for Unichat (pom.xml, JitPack), test.sh tests it.
+CARGO="$(command -v cargo || echo /opt/homebrew/opt/rustup/bin/cargo)"
+export PATH="$(dirname "$CARGO"):$PATH" # rustup's cargo finds rustc next to it
+(cd back && "$CARGO" build -q --release -p instatray -p instatray-window -p instatray-icon)
+REL=back/target/release
 
-# Icon: render PNGs with Java, pack with iconutil
-"$JAVA" -cp build/classes -Djava.awt.headless=true AeroIcon build/InstaTray.iconset
+# Icon: render PNGs (instatray-icon, the port of AeroIcon's), pack with iconutil
+"$REL/instatray-icon" iconset build/InstaTray.iconset
 iconutil -c icns build/InstaTray.iconset -o build/InstaTray.icns
 cp build/InstaTray.iconset/icon_512x512@2x.png icon.png
 
 APP=InstaTray.app/Contents
 mkdir -p "$APP/MacOS" "$APP/Resources"
-cp build/InstaTray.jar "$APP/Resources/"
+cp "$REL/instatray-back" "$APP/MacOS/instatray-back"
+cp "$REL/instatray-window" "$APP/MacOS/instatray-window" # the back starts it next to itself
 
-# Native menu-bar item (narrower than Java's TrayIcon); without swiftc the app falls back to TrayIcon
+# Native menu-bar item (the back drives it); without swiftc there is no menu-bar item
 if command -v swiftc >/dev/null; then
   swiftc -O src/InstaTrayBar.swift -o "$APP/Resources/InstaTrayBar"
 else
-  echo "swiftc not found: InstaTrayBar not built (Java tray icon will be used)"
+  echo "swiftc not found: InstaTrayBar not built (no menu-bar item)"
 fi
 cp build/InstaTray.icns "$APP/Resources/"
 
-# The back (Rust, back/): menu-bar item, clipboard, queue, downloads. The front (the jar) is only the window.
-CARGO="$(command -v cargo || echo /opt/homebrew/opt/rustup/bin/cargo)"
-export PATH="$(dirname "$CARGO"):$PATH" # rustup's cargo finds rustc next to it
-(cd back && "$CARGO" build -q --release -p instatray)
-cp back/target/release/instatray-back "$APP/MacOS/instatray-back"
-
-# Launcher checks/installs the requirements (Homebrew, Java, yt-dlp, ffmpeg, deno) and starts the back detached
+# Launcher checks/installs the requirements (Homebrew, yt-dlp, gallery-dl, ffmpeg, deno) and starts the back detached
 cp src/launcher.sh "$APP/MacOS/InstaTray"
 cp src/setup.command "$APP/Resources/setup.command"
 chmod +x "$APP/MacOS/InstaTray" "$APP/Resources/setup.command"
@@ -67,7 +59,7 @@ EOF
 echo "Built $(pwd)/InstaTray.app"
 
 # Windows package, zipped. At the top only "Install InstaTray.cmd" (user asked: obvious what to click, and no
-# .ps1 files, which nobody knows how to open); the jar, the .ico and the uninstaller go in files/. Names in English (user asked).
+# .ps1 files, which nobody knows how to open); the two programs, the .ico and the uninstaller go in files/. Names in English (user asked).
 # Each .cmd = windows/header.cmd + its PowerShell script, with CRLF line ends (cmd needs them).
 WIN=dist/InstaTray-Windows
 rm -rf dist
@@ -75,11 +67,12 @@ mkdir -p "$WIN/files"
 windows_cmd() { cat windows/header.cmd "$1" | awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' > "$2"; }
 windows_cmd windows/install.ps1 "$WIN/Install InstaTray.cmd"
 windows_cmd windows/uninstall.ps1 "$WIN/files/Uninstall InstaTray.cmd"
-cp build/InstaTray.jar "$WIN/files/"
-# the back for Windows, cross-built (mingw-w64 from Homebrew links it)
-(cd back && "$CARGO" build -q --release -p instatray --target x86_64-pc-windows-gnu)
-cp back/target/x86_64-pc-windows-gnu/release/instatray-back.exe "$WIN/files/InstaTray.exe"
-"$JAVA" -cp build/classes -Djava.awt.headless=true AeroIcon --ico "$WIN/files/InstaTray.ico"
+# the back and the window for Windows, cross-built (mingw-w64 from Homebrew links them); names as install.ps1 expects
+(cd back && "$CARGO" build -q --release -p instatray -p instatray-window --target x86_64-pc-windows-gnu)
+WREL=back/target/x86_64-pc-windows-gnu/release
+cp "$WREL/instatray-back.exe" "$WIN/files/InstaTray.exe"
+cp "$WREL/instatray-window.exe" "$WIN/files/InstaTrayWindow.exe" # frontlink.rs WINDOW_EXE_WINDOWS
+"$REL/instatray-icon" ico "$WIN/files/InstaTray.ico"
 (cd dist && zip -qr InstaTray-Windows.zip InstaTray-Windows)
 echo "Built $(pwd)/dist/InstaTray-Windows.zip"
 

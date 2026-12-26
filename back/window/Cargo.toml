@@ -1,0 +1,31 @@
+[package]
+name = "instatray-window"
+version = "2.0.0"
+edition.workspace = true
+license.workspace = true
+description = "InstaTray's interface (the front): the downloads window, Ajustes and Acciones, in Slint"
+
+[lib]
+name = "instatray_window"
+path = "src/lib.rs"
+
+[[bin]]
+name = "instatray-window"
+path = "src/main.rs"
+
+[dependencies]
+instatray = { path = "../app" }
+instatray-engine = { path = "../engine" }
+instatray-icon = { path = "../icon" }
+serde_json = { version = "1", features = ["preserve_order"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "unstable-winit-030"] }
+# (unstable-winit-030: the winit Slint runs on, for the macOS activation policy (no Dock icon) and raising the window)
+png = "0.17"
+rfd = { version = "0.15", default-features = false }
+
+[dev-dependencies]
+regex = "1"
+
+[build-dependencies]
+slint-build = "1.19"

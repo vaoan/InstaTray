@@ -5,7 +5,7 @@
 //!
 //! This file only starts the app and puts its parts together: Prefs (what the user chose), TrayUi (the icon),
 //! DownloadQueue (the downloads), LinkIntake (clipboard and typed links), ToolSetup (the download tools) and
-//! FrontLink (the windows, which live in another process — the Java front — talking to this one through
+//! FrontLink (the windows, which live in another process — instatray-window — talking to this one through
 //! PROTOCOL.md). Closing the front stops nothing here. (Port of InstaTray.java.)
 
 

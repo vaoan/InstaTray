@@ -9,9 +9,11 @@ InstaTray runs as two processes:
 
 This document is the contract between them, and the two sides are written in different languages from it: the back
 is Rust (`back/app/src/backlink.rs` answers the ops, `wire.rs` writes the shapes, `channel.rs` the port, `main.rs`
-the text commands), the front is Java (`src/RemoteHost.java` + `src/Front.java`, shapes read in `src/Wire.java`).
-`test/RemoteTest.java` runs the Java front against the Rust back's `back/app/examples/fake_back.rs` (real channel
-code, fake hosts) in another process. Keep all of them in step with this file.
+the text commands), the front is `instatray-window`, Rust + Slint (`back/window/src/remote.rs` sends the ops and
+keeps the mirror of the state, `wire.rs` reads the shapes, `front.rs` the events). Each side is a different crate
+written from this file: the window's tests (`remote.rs`, against a fake listener) check the front's half;
+`back/app/examples/fake_back.rs` (real channel code, fake hosts; `fake_back 0` prints its port) serves a live
+window (`instatray-window --port N --show`) for checks by hand. Keep all of them in step with this file.
 
 ## Transport
 
@@ -27,7 +29,7 @@ code, fake hosts) in another process. Keep all of them in step with this file.
 
 ## Lifecycle
 
-1. The back starts (login item, the app's launcher). If the setting `frontAtStart` is on (default) it starts a
+1. The back starts (login item, the app's launcher). If the setting `frontAtStart` is on (default off) it starts a
    front, hidden. "Mostrar ventana" / a second launch / a click on the Windows icon: the connected front gets
    `show`, or a new front is started showing its window.
 2. The front connects and sends `{"hello":"front","v":1}`. The back answers `{"hello":"back","v":1,"pid":1234}`.
@@ -38,10 +40,12 @@ code, fake hosts) in another process. Keep all of them in step with this file.
 4. Events from the back carry `ev` and no `id`:
    - `{"ev":"show"}`: show the downloads window (build it if needed) and bring it to the front.
    - `{"ev":"quit"}`: exit now (menu "Cerrar interfaz", "Salir del todo", another front connected).
-5. When the connection closes, the front exits. The back keeps running.
+5. When the connection closes, the front exits. The back keeps running. Closing the window also ends the front
+   (the back sees the connection close), unless `frontAtStart` is on: then it only hides.
 
-The front starts the same way the back was started: same runtime and options, `InstaTray --front [--show]`
-(a rewritten front would be started with its own command; the back only needs it to connect).
+The back starts the front as `instatray-window [--show]` from its own folder (macOS: `Contents/MacOS/`; Windows:
+`InstaTrayWindow.exe`, else cargo's `instatray-window.exe`). `--port N` (default 48623) is for tests; the back
+only needs the front to connect.
 
 ## Rows (jobs)
 
@@ -60,7 +64,7 @@ The front starts the same way the back was started: same runtime and options, `I
 - `author`: who posted the video (yt-dlp's uploader, else channel, creator, uploader id); `""` not known yet (the back
   may still look it up), `"-"` the site doesn't say or it can't be asked (gallery-dl sites).
 - `notBefore`: epoch ms before which a waiting retry won't start (same clock: same machine).
-- `message`: Spanish text, translated by the front through its Lang tables (`lang/en/*.tsv`).
+- `message`: Spanish text, translated by the front through the shared tables (`lang/en/*.tsv`).
 
 ## Ops
 
@@ -123,7 +127,7 @@ The window's list is decided by the back. The front sends what the user chose wi
 `filtered` (only when a `filter` was sent):
 
 - `status`: the chip, `ALL`, `DOWNLOADING`, `QUEUED`, `DONE` or `FAILED` (FAILED includes CANCELLED).
-- `text`: the search box, plain words (the back's: `back/app/src/query.rs`; the same rules in `src/JobQuery.java` for the window's previews), accents and
+- `text`: the search box, plain words (the back's: `back/app/src/query.rs`; the window's previews run the same code), accents and
   case ignored, all conditions must hold:
   - a site name (`youtube`, `tiktok`, `x`/`twitter`…): only those sites, several = any of them;
   - `hoy|today`, `ayer|yesterday` (calendar days, local time), `semana|week` (7 days), `mes|month` (30),

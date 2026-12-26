@@ -14,8 +14,8 @@ pub fn display(site: Site) -> String {
 /// name. Only the catch-alls differ from the library's label.
 pub fn folder_name(site: Site) -> &'static str {
     match site {
-        Site::OTHER | Site::OTHER_GALLERY => "Otros sitios",
-        Site::EMBED => "Video embebido",
+        Site::OTHER | Site::OTHER_GALLERY => crate::lang::key("Otros sitios"),
+        Site::EMBED => crate::lang::key("Video embebido"),
         _ => site.label(),
     }
 }

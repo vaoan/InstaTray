@@ -1,5 +1,5 @@
-//! The back's side of the interface process (the front: window, Ajustes, Acciones, written in Java;
-//! PROTOCOL.md). Starts it, takes its connection from the control channel, tells it to show or quit, and says
+//! The back's side of the interface process (the front: window, Ajustes, Acciones; `instatray-window`, the
+//! crate back/window; PROTOCOL.md). Starts it, takes its connection from the control channel, tells it to show or quit, and says
 //! when it comes and goes (the tray's "Cerrar interfaz"). The back works the same with no front at all.
 //! (Port of FrontLink.java.)
 
@@ -33,6 +33,8 @@ pub struct FrontLink {
 impl FrontLink {
     /// on_change(connected): a front connected or went away (any thread).
     pub fn new(state_dir: PathBuf, back: Back, on_change: impl Fn(bool) + Send + Sync + 'static) -> Arc<FrontLink> {
+        // the Java front's class-data archive (tens of MB), left by versions before instatray-window
+        let _ = std::fs::remove_file(state_dir.join("instatray-front.jsa"));
         Arc::new(FrontLink {
             state_dir,
             back,
@@ -69,7 +71,7 @@ impl FrontLink {
             }
         }
         let Some(cmd) = command(show) else {
-            crate::log::write("ERROR starting the interface: no Java or no InstaTray.jar");
+            crate::log::write("ERROR starting the interface: instatray-window is missing");
             return;
         };
         let mut c = Command::new(&cmd[0]);
@@ -164,71 +166,68 @@ impl Handoff for Arc<FrontLink> {
 
 // ---------------------------------------------------------------- how the front is started
 
-/// Light on memory (it mostly waits): one-thread serial GC, a small heap handed back when idle, only the quick
-/// C1 compiler, and its own class-data archive (made on the first run) for cheaper starts. Same as the Java back
-/// had (launcher.sh).
-fn jvm_options(state_dir: &Path) -> Vec<String> {
-    let mut o = platform::strings(&[
-        "-XX:+UseSerialGC",
-        "-Xmx256m",
-        "-XX:MinHeapFreeRatio=10",
-        "-XX:MaxHeapFreeRatio=30",
-        "-XX:TieredStopAtLevel=1",
-        "-XX:+AutoCreateSharedArchive",
-    ]);
-    o.push(format!("-XX:SharedArchiveFile={}", state_dir.join("instatray-front.jsa").display()));
-    if !platform::WINDOWS {
-        o.push("-Dapple.awt.UIElement=true".into());
-        o.push("-Xdock:name=InstaTray".into());
+/// The front's program on macOS (Contents/MacOS/, next to instatray-back) and in cargo's target folder.
+pub const WINDOW_EXE: &str = "instatray-window";
+/// The front's program on Windows, next to InstaTray.exe (install.ps1 copies both).
+pub const WINDOW_EXE_WINDOWS: &str = "InstaTrayWindow.exe";
+
+/// Where the front's program may be, in `dir` (the back's own folder): the installed name first, then cargo's.
+pub fn window_candidates(dir: &Path, windows: bool) -> Vec<PathBuf> {
+    if windows {
+        vec![dir.join(WINDOW_EXE_WINDOWS), dir.join(format!("{WINDOW_EXE}.exe"))]
+    } else {
+        vec![dir.join(WINDOW_EXE)]
     }
-    o
 }
 
-/// java + options + "-cp InstaTray.jar InstaTray --front [--show]"; None when Java or the jar is missing.
-pub fn command(show: bool) -> Option<Vec<String>> {
-    let java = java()?;
-    let jar = jar()?;
-    let mut cmd = vec![java.to_string_lossy().into_owned()];
-    cmd.extend(jvm_options(&platform::state_dir()));
-    cmd.extend(["-cp".into(), jar.to_string_lossy().into_owned(), "InstaTray".into(), "--front".into()]);
+/// "instatray-window [--show]" from `dir`; None when the program is not there. The back always listens on the
+/// default port (channel::PORT), which is also the front's default: no --port.
+pub fn command_in(dir: &Path, windows: bool, show: bool) -> Option<Vec<String>> {
+    let exe = window_candidates(dir, windows).into_iter().find(|p| p.is_file())?;
+    let mut cmd = vec![exe.to_string_lossy().into_owned()];
     if show {
         cmd.push("--show".into());
     }
     Some(cmd)
 }
 
-/// The jar of the front: next to this program (Windows, cargo runs with INSTATRAY_JAR) or in the bundle's
-/// Resources (macOS: Contents/MacOS/instatray-back → Contents/Resources/InstaTray.jar).
-fn jar() -> Option<PathBuf> {
-    if let Some(j) = std::env::var_os("INSTATRAY_JAR").map(PathBuf::from).filter(|p| p.is_file()) {
-        return Some(j);
-    }
+/// The front's command line, from this program's folder.
+pub fn command(show: bool) -> Option<Vec<String>> {
     let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    [dir.join("InstaTray.jar"), dir.join("../Resources/InstaTray.jar")].into_iter().find(|p| p.is_file())
+    command_in(exe.parent()?, platform::WINDOWS, show)
 }
 
-/// The Java that runs the front: INSTATRAY_JAVA (launcher.sh sets it), java.txt next to this program (the
-/// Windows installer writes javaw.exe's path there), else the usual places.
-fn java() -> Option<PathBuf> {
-    if let Some(j) = std::env::var_os("INSTATRAY_JAVA").map(PathBuf::from).filter(|p| p.is_file()) {
-        return Some(j);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("instatray-frontlink-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
     }
-    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
-        if let Ok(text) = std::fs::read_to_string(dir.join("java.txt")) {
-            let p = PathBuf::from(text.trim());
-            if p.is_file() {
-                return Some(p);
-            }
-        }
+
+    #[test]
+    fn mac_command() {
+        let d = temp("mac");
+        assert_eq!(command_in(&d, false, true), None);
+        std::fs::write(d.join(WINDOW_EXE), "").unwrap();
+        let exe = d.join(WINDOW_EXE).to_string_lossy().into_owned();
+        assert_eq!(command_in(&d, false, false), Some(vec![exe.clone()]));
+        assert_eq!(command_in(&d, false, true), Some(vec![exe, "--show".into()]));
+        std::fs::remove_dir_all(&d).unwrap();
     }
-    let candidates: Vec<PathBuf> = if platform::WINDOWS {
-        platform::bin_dirs().into_iter().map(|d| d.join("javaw.exe")).collect()
-    } else {
-        ["/opt/homebrew/opt/openjdk/bin/java", "/usr/local/opt/openjdk/bin/java", "/usr/bin/java"]
-            .iter()
-            .map(PathBuf::from)
-            .collect()
-    };
-    candidates.into_iter().find(|p| p.is_file())
+
+    #[test]
+    fn windows_command_prefers_the_installed_name() {
+        let d = temp("win");
+        std::fs::write(d.join("instatray-window.exe"), "").unwrap();
+        let cargo = d.join("instatray-window.exe").to_string_lossy().into_owned();
+        assert_eq!(command_in(&d, true, false), Some(vec![cargo]));
+        std::fs::write(d.join(WINDOW_EXE_WINDOWS), "").unwrap();
+        let installed = d.join(WINDOW_EXE_WINDOWS).to_string_lossy().into_owned();
+        assert_eq!(command_in(&d, true, true), Some(vec![installed, "--show".into()]));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

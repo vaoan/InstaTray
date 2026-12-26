@@ -19,6 +19,10 @@ public class LangTest {
     /** The same in the Rust back: the Spanish literal given to t, lang::t/f/key or a Ui's status. */
     static final Pattern RUST_CALL = Pattern.compile(
             "(?:(?<![\\w:])t|lang::(?:t|f|key)|\\.status)\\(\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+    /** The window (Rust + Slint, back/window): t / lang::t/f/key / key in .rs, @tr in .slint (as its lang_check.rs). */
+    static final Pattern WINDOW_RUST_CALL = Pattern.compile(
+            "(?:(?:^|[^\\w:])t|lang::(?:t|f|key)|[^\\w:]key)\\(\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+    static final Pattern SLINT_CALL = Pattern.compile("@tr\\(\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
     static final Pattern PLACEHOLDER = Pattern.compile("%(?:\\d+\\$)?[-#+ 0,(]*\\d*(?:\\.\\d+)?[a-zA-Z%]");
 
     public static void main(String[] args) throws Exception {
@@ -50,6 +54,9 @@ public class LangTest {
                 }
             }
         }
+        // the window (Rust + Slint, back/window), once it is there
+        scan(Paths.get("back", "window", "src"), ".rs", WINDOW_RUST_CALL, en, used, missing);
+        scan(Paths.get("back", "window", "ui"), ".slint", SLINT_CALL, en, used, missing);
         T.check("everyTextTranslated", missing.isEmpty(), "\n  " + String.join("\n  ", missing));
         List<String> stale = en.keySet().stream().filter(k -> !used.contains(k)).sorted().toList();
         T.check("noUnusedTranslations", stale.isEmpty(), "\n  " + String.join("\n  ", stale));
@@ -78,6 +85,24 @@ public class LangTest {
         Map<String, String> parsed = Lang.parse(new BufferedReader(new StringReader("# c\na\\nb\tx\\ty\n\nno tab\n")));
         T.check("parseEscapes", parsed.size() == 1 && "x\ty".equals(parsed.get("a\nb")), parsed.toString());
         T.done();
+    }
+
+    /** Every literal `call` finds in the `ext` files of `dir` (one level; up to #[cfg(test)]); none if no dir. */
+    static void scan(Path dir, String ext, Pattern call, Map<String, String> en, Set<String> used, List<String> missing)
+            throws java.io.IOException {
+        if (!Files.isDirectory(dir)) return;
+        try (var files = Files.list(dir)) {
+            for (Path p : files.filter(f -> f.toString().endsWith(ext)).sorted().toList()) {
+                String code = Files.readString(p, StandardCharsets.UTF_8);
+                int tests = code.indexOf("#[cfg(test)]");
+                Matcher m = call.matcher(tests < 0 ? code : code.substring(0, tests));
+                while (m.find()) {
+                    String es = unjava(m.group(1));
+                    used.add(es);
+                    if (!en.containsKey(es)) missing.add(p.getFileName() + ": " + es);
+                }
+            }
+        }
     }
 
     static List<String> placeholders(String s) {

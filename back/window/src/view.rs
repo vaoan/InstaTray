@@ -1,0 +1,601 @@
+//! What the downloads window shows for a row: its buttons, its grey status line, its bar; the chips' and footer's
+//! labels; the notice card's lines (port of JobView.java). Pure functions over the front's rows, tested headless.
+
+use crate::wire::Job;
+use crate::Grid;
+use chrono::{Local, NaiveDate, TimeZone};
+use instatray::job::{Filter, Notice, NoticeKind, Status, ALREADY_THERE};
+use instatray::lang::{self, key, t};
+use instatray::names;
+use instatray::query::Sort;
+use instatray_engine::links;
+
+/// The buttons' icons (Glyph.java; drawn by glyph.slint).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glyph {
+    Cross,
+    Up,
+    Play,
+    Magnifier,
+    Globe,
+    Retry,
+    Trash,
+    More,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+pub enum Action {
+    CANCEL,
+    TOP,
+    REMOVE,
+    PLAY,
+    REVEAL,
+    OPEN_PAGE,
+    RETRY,
+    DELETE,
+    DELETE_FILE,
+    ACTIONS,
+}
+
+impl Action {
+    /// Spanish key.
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::CANCEL => key("Cancelar"),
+            Action::TOP => key("Poner primero"),
+            Action::REMOVE => key("Quitar"),
+            Action::PLAY => key("Ver"),
+            Action::REVEAL => reveal_label(cfg!(windows)),
+            Action::OPEN_PAGE => key("Abrir página"),
+            Action::RETRY => key("Reintentar"),
+            Action::DELETE => key("Borrar de la lista"),
+            Action::DELETE_FILE => key("Borrar archivo"),
+            Action::ACTIONS => key("Acciones"),
+        }
+    }
+
+    pub fn text(self) -> String {
+        t(self.label())
+    }
+
+    pub fn glyph(self) -> Glyph {
+        match self {
+            Action::CANCEL | Action::REMOVE => Glyph::Cross,
+            Action::TOP => Glyph::Up,
+            Action::PLAY => Glyph::Play,
+            Action::REVEAL => Glyph::Magnifier,
+            Action::OPEN_PAGE => Glyph::Globe,
+            Action::RETRY => Glyph::Retry,
+            Action::DELETE | Action::DELETE_FILE => Glyph::Trash,
+            Action::ACTIONS => Glyph::More,
+        }
+    }
+}
+
+/// "Mostrar en Finder" / "Mostrar en carpeta" ("Mostrar en el Explorador" was cut off in the button column).
+pub fn reveal_label(windows: bool) -> &'static str {
+    if windows {
+        key("Mostrar en carpeta")
+    } else {
+        key("Mostrar en Finder")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Normal,
+    Ok,
+    Bad,
+    Muted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bar {
+    None,
+    Determinate,
+    Indeterminate,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+pub enum FooterAction {
+    PAUSE,
+    CANCEL_ALL,
+    RETRY_ALL,
+    DELETE_ALL_FAILED,
+    REMOVE_ALL_DONE,
+    DETAILS,
+}
+
+/// The chip's Spanish key.
+pub fn filter_label(f: Filter) -> &'static str {
+    match f {
+        Filter::ALL => key("Todas"),
+        Filter::DOWNLOADING => key("Descargando"),
+        Filter::QUEUED => key("En cola"),
+        Filter::DONE => key("Listas"),
+        Filter::FAILED => key("Fallidas"),
+    }
+}
+
+/// The sort menu's Spanish key.
+pub fn sort_label(s: Sort) -> &'static str {
+    match s {
+        Sort::NEWEST => key("Más recientes"),
+        Sort::OLDEST => key("Más antiguas"),
+        Sort::PUBLISHED_NEWEST => key("Publicadas hace poco"),
+        Sort::PUBLISHED_OLDEST => key("Publicadas hace más"),
+        Sort::TITLE => key("Título (A–Z)"),
+        Sort::SIZE => key("Más pesadas"),
+    }
+}
+
+/// The blue button, or None for an empty slot.
+pub fn primary(j: &Job) -> Option<Action> {
+    match j.status {
+        Status::DOWNLOADING => None,
+        Status::QUEUED => Some(Action::TOP),
+        Status::DONE if j.files.is_empty() || j.missing => Some(Action::OPEN_PAGE),
+        Status::DONE => Some(Action::PLAY),
+        Status::FAILED | Status::CANCELLED => Some(Action::OPEN_PAGE),
+    }
+}
+
+/// The plain button; every row has one, so the columns read as a complete grid.
+pub fn secondary(j: &Job) -> Action {
+    match j.status {
+        Status::DOWNLOADING | Status::QUEUED => Action::OPEN_PAGE,
+        Status::DONE if j.files.is_empty() || j.missing => Action::RETRY, // gone: like a failure
+        Status::DONE => Action::REVEAL,
+        Status::FAILED | Status::CANCELLED => Action::RETRY,
+    }
+}
+
+/// The icon-only column, on every row: ✕ takes a job out of the queue; 🗑 on a finished one deletes its file first
+/// (the row stays, as "gone"), and once there is no file takes it off the list (one button, two steps, each
+/// confirmed).
+pub fn dismiss(j: &Job) -> Action {
+    match j.status {
+        Status::DOWNLOADING => Action::CANCEL,
+        Status::QUEUED => Action::REMOVE,
+        _ if can_delete_file(j) => Action::DELETE_FILE,
+        _ => Action::DELETE,
+    }
+}
+
+/// "Borrar archivo" (Acciones, context menu): a finished download whose file is still there.
+pub fn can_delete_file(j: &Job) -> bool {
+    j.status == Status::DONE && !j.files.is_empty() && !j.missing
+}
+
+/// "Delete the file for good?" naming it (Dialogs.confirmDeleteFile); asked with No by default.
+pub fn delete_file_question(j: &Job) -> String {
+    let name = j.files.first().and_then(|f| std::path::Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned());
+    lang::f(
+        "Se borrará %s para siempre (no va a la Papelera). La descarga queda en la lista. ¿Seguir?",
+        &[&name.unwrap_or_default()],
+    )
+}
+
+/// Rows the Delete key may take out of the list: everything but the download in progress.
+pub fn removable_by_key(j: &Job) -> bool {
+    j.status != Status::DOWNLOADING
+}
+
+pub fn title(j: &Job) -> String {
+    if j.title.trim().is_empty() {
+        j.link.url.clone()
+    } else {
+        j.title.clone()
+    }
+}
+
+/// The grey line. queue_position: 1-based place among waiting jobs (QUEUED only); tools_busy: the queue is on
+/// hold while the download tools are being installed or replaced.
+pub fn subtitle(j: &Job, queue_position: usize, now: i64, tools_busy: bool) -> String {
+    let site = names::label(&j.link);
+    match j.status {
+        Status::DOWNLOADING => {
+            let mut s = site;
+            s.push_str(" · ");
+            if j.percent >= 0 {
+                s.push_str(&format!("{}{}", j.percent, if lang::is_english() { "%" } else { " %" }));
+            } else {
+                s.push_str(&t("preparando…"));
+            }
+            if !j.speed.trim().is_empty() {
+                s.push_str(&format!(" · {}", j.speed));
+            }
+            if !j.eta.trim().is_empty() {
+                s.push_str(&format!(" · {}", lang::f("quedan %s", &[&j.eta])));
+            }
+            s
+        }
+        Status::QUEUED if j.not_before > now => {
+            format!("{site} · {}", lang::f("reintento en %d s", &[&((j.not_before - now) / 1000).max(1)]))
+        }
+        Status::QUEUED if tools_busy => format!("{site} · {}", t("actualizando herramientas…")),
+        Status::QUEUED => format!("{site} · {}", lang::f("en cola (%s)", &[&lang::ordinal(queue_position as i64)])),
+        Status::DONE if j.missing => format!("✕ {} · {}", t("El video ya no está en la carpeta"), ago(j.created, now)),
+        Status::DONE => {
+            let done = if j.message == ALREADY_THERE { t(ALREADY_THERE) } else { t("Listo") };
+            let size = if j.bytes >= 0 { format!(" · {}", names::bytes(j.bytes as f64)) } else { String::new() };
+            format!("✓ {done} · {}{size}{}", ago(j.created, now), posted_by(j))
+        }
+        // the reason was saved in the language of the moment; t() converts it if it is a whole table entry
+        Status::FAILED => format!("✕ {}", if j.message.trim().is_empty() { t("Falló") } else { t(&j.message) }),
+        Status::CANCELLED => t("Cancelado"),
+    }
+}
+
+/// " · publicado 20/12/2026 por horse dentist", " · por …", " · publicado …" or "".
+pub fn posted_by(j: &Job) -> String {
+    match (j.has_published(), j.has_author()) {
+        (true, true) => format!(" · {}", lang::f("publicado %s por %s", &[&published_date(&j.published), &j.author])),
+        (true, false) => format!(" · {}", lang::f("publicado %s", &[&published_date(&j.published)])),
+        (false, true) => format!(" · {}", lang::f("por %s", &[&j.author])),
+        (false, false) => String::new(),
+    }
+}
+
+/// "20261220" -> "20/12/2026" (English: "Dec 20, 2026"); anything else as it is.
+pub fn published_date(yyyymmdd: &str) -> String {
+    match NaiveDate::parse_from_str(yyyymmdd, "%Y%m%d") {
+        Ok(d) if lang::is_english() => d.format("%b %-d, %Y").to_string(),
+        Ok(d) => d.format("%d/%m/%Y").to_string(),
+        Err(_) => yyyymmdd.to_string(),
+    }
+}
+
+fn ago(then: i64, now: i64) -> String {
+    let min = (now - then) / 60_000;
+    if min < 1 {
+        return t("ahora");
+    }
+    if min < 60 {
+        return lang::f("hace %d min", &[&min]);
+    }
+    if min < 24 * 60 {
+        return lang::f("hace %d h", &[&(min / 60)]);
+    }
+    if min < 48 * 60 {
+        return t("ayer");
+    }
+    let day = Local.timestamp_millis_opt(then).single().map(|d| d.date_naive()).unwrap_or_default();
+    if lang::is_english() {
+        day.format("%b %-d").to_string()
+    } else {
+        day.format("%d/%m").to_string()
+    }
+}
+
+/// Downloading rows always show a bar; before the tool reports a percentage it sweeps back and forth.
+pub fn bar_mode(j: &Job) -> Bar {
+    match (j.status, j.percent >= 0) {
+        (Status::DOWNLOADING, true) => Bar::Determinate,
+        (Status::DOWNLOADING, false) => Bar::Indeterminate,
+        _ => Bar::None,
+    }
+}
+
+pub fn tone(j: &Job) -> Tone {
+    match j.status {
+        Status::DONE if j.missing => Tone::Bad,
+        Status::DONE => Tone::Ok,
+        Status::FAILED => Tone::Bad,
+        Status::CANCELLED => Tone::Muted,
+        _ => Tone::Normal,
+    }
+}
+
+pub fn footer(f: Filter) -> Vec<FooterAction> {
+    use FooterAction::*;
+    match f {
+        Filter::ALL => vec![PAUSE, DETAILS],
+        Filter::DOWNLOADING | Filter::QUEUED => vec![PAUSE, CANCEL_ALL, DETAILS],
+        Filter::FAILED => vec![RETRY_ALL, DELETE_ALL_FAILED, DETAILS],
+        Filter::DONE => vec![REMOVE_ALL_DONE, DETAILS],
+    }
+}
+
+pub fn footer_label(a: FooterAction, paused: bool, details_open: bool) -> String {
+    match a {
+        FooterAction::PAUSE if paused => format!("▶ {}", t("Reanudar")),
+        FooterAction::PAUSE => format!("⏸ {}", t("Pausar")),
+        FooterAction::CANCEL_ALL => format!("✕ {}", t("Cancelar todas")),
+        FooterAction::RETRY_ALL => format!("↻ {}", t("Reintentar todas")),
+        FooterAction::DELETE_ALL_FAILED => format!("🗑 {}", t("Borrar todas")),
+        FooterAction::REMOVE_ALL_DONE => format!("🗑 {}", t("Quitar todas de la lista")),
+        FooterAction::DETAILS => format!("{}{}", t("Detalles"), if details_open { " ▾" } else { " ▸" }),
+    }
+}
+
+pub fn empty_text(f: Filter) -> String {
+    match f {
+        Filter::ALL => t("Copia el enlace de un video y aparecerá aquí."),
+        Filter::DOWNLOADING => t("No se está descargando nada."),
+        Filter::QUEUED => t("No hay nada en cola."),
+        Filter::DONE => t("Todavía no hay descargas listas."),
+        Filter::FAILED => t("No hay descargas fallidas."),
+    }
+}
+
+/// 1-based place of a row among the jobs waiting in the queue (0 when it isn't waiting).
+pub fn queue_position(queue: &[&Job], id: u64) -> usize {
+    let mut n = 0;
+    for q in queue {
+        if q.status == Status::QUEUED {
+            n += 1;
+        }
+        if q.id == id {
+            return n;
+        }
+    }
+    0
+}
+
+// ---------------------------------------------------------------- the notice card
+
+/// The card's bold line.
+pub fn headline(n: &Notice) -> String {
+    let many = n.links.len() > 1;
+    match n.kind {
+        NoticeKind::ALREADY_DONE if many => lang::f("%d enlaces ya descargados", &[&n.links.len()]),
+        NoticeKind::ALREADY_DONE => t("Ya lo habías descargado"),
+        NoticeKind::COPIED_BEFORE if many => lang::f("%d enlaces copiados antes de abrir InstaTray", &[&n.links.len()]),
+        NoticeKind::COPIED_BEFORE => t("Copiado antes de abrir InstaTray"),
+    }
+}
+
+/// The card's grey line: "Site · title" when the earlier download's title is known (title_of: key → title), else
+/// "Site · id"; with several links, their sites.
+pub fn detail(n: &Notice, title_of: impl Fn(&str) -> Option<String>) -> String {
+    if n.links.len() > 1 {
+        let mut sites: Vec<String> = Vec::new();
+        for l in &n.links {
+            let s = names::label(l);
+            if !sites.contains(&s) {
+                sites.push(s);
+            }
+        }
+        return sites.join(", ");
+    }
+    let l = &n.links[0];
+    let shown = title_of(&l.key).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| links::short_key(&l.key));
+    format!("{} · {shown}", names::label(l))
+}
+
+// ---------------------------------------------------------------- the button column
+
+pub const RIGHT_INSET: i32 = 14;
+pub const BUTTON_W: i32 = 150;
+pub const BUTTON_H: i32 = 24;
+pub const GAP: i32 = 6;
+pub const TRASH_W: i32 = 26;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+/// [primary, secondary, trash, actions] in a row of this size: the same column for every row. Left to right: ⋯
+/// (Acciones), icon, blue, plain, so the two wide buttons end flush with the window edge like the toolbar's.
+/// rows.slint places them with the same arithmetic from the Grid global (install_grid).
+pub fn button_bounds(row_w: i32, row_h: i32) -> [Rect; 4] {
+    let y = (row_h - BUTTON_H) / 2;
+    let second_x = row_w - RIGHT_INSET - BUTTON_W;
+    let first_x = second_x - GAP - BUTTON_W;
+    let trash_x = first_x - GAP - TRASH_W;
+    let actions_x = trash_x - GAP - TRASH_W;
+    let r = |x, w| Rect { x, y, w, h: BUTTON_H };
+    [r(first_x, BUTTON_W), r(second_x, BUTTON_W), r(trash_x, TRASH_W), r(actions_x, TRASH_W)]
+}
+
+/// The Grid global from the constants above.
+pub fn install_grid(g: &Grid) {
+    g.set_right_inset(RIGHT_INSET as f32);
+    g.set_button_w(BUTTON_W as f32);
+    g.set_button_h(BUTTON_H as f32);
+    g.set_gap(GAP as f32);
+    g.set_trash_w(TRASH_W as f32);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use instatray_engine::{Link, Site};
+    use crate::LANG; // lang is process-wide: every test that switches it takes this one lock
+    const NOW: i64 = 1_800_000_000_000;
+
+    fn job(status: Status) -> Job {
+        let link = Link::new(Site::YOUTUBE, format!("yt:{}", status.name()), format!("https://youtu.be/{}", status.name()));
+        let mut m = crate::wire::Obj::new();
+        m.insert("site".into(), "YOUTUBE".into());
+        let mut j = Job::read(&m).unwrap();
+        j.link = link;
+        j.created = NOW;
+        j.status = status;
+        j
+    }
+
+    fn acts(j: &Job) -> String {
+        format!("{:?}/{:?}/{:?}", primary(j), secondary(j), dismiss(j))
+    }
+
+    #[test]
+    fn buttons_per_status() {
+        let mut done = job(Status::DONE);
+        done.files = vec!["/v/a.mp4".into()];
+        assert_eq!(acts(&job(Status::DOWNLOADING)), "None/OPEN_PAGE/CANCEL");
+        assert_eq!(acts(&job(Status::QUEUED)), "Some(TOP)/OPEN_PAGE/REMOVE");
+        assert_eq!(acts(&done), "Some(PLAY)/REVEAL/DELETE_FILE");
+        assert_eq!(acts(&job(Status::FAILED)), "Some(OPEN_PAGE)/RETRY/DELETE");
+        assert_eq!(acts(&job(Status::CANCELLED)), "Some(OPEN_PAGE)/RETRY/DELETE");
+        assert_eq!(acts(&job(Status::DONE)), "Some(OPEN_PAGE)/RETRY/DELETE", "done without files offers the page");
+        // every row fills the plain and the icon column (only the downloading row lends the blue one to its bar)
+        for st in Status::ALL {
+            assert_eq!(primary(&job(st)).is_some(), st != Status::DOWNLOADING, "{st:?}");
+        }
+        assert!(!removable_by_key(&job(Status::DOWNLOADING)));
+        assert!(removable_by_key(&done) && removable_by_key(&job(Status::QUEUED)));
+        assert!(Filter::FAILED.matches(Status::CANCELLED));
+
+        // a finished download whose file is gone looks like a failure, with Reintentar
+        let mut gone = job(Status::DONE);
+        gone.files = vec!["/v/gone.mp4".into()];
+        gone.missing = true;
+        assert_eq!(primary(&gone), Some(Action::OPEN_PAGE));
+        assert_eq!(secondary(&gone), Action::RETRY);
+        assert_eq!(tone(&gone), Tone::Bad);
+        // 🗑: first the file (the row stays, gone), then the row
+        assert_eq!(dismiss(&done), Action::DELETE_FILE);
+        assert_eq!(dismiss(&gone), Action::DELETE);
+        assert!(!can_delete_file(&gone));
+        gone.missing = false;
+        assert!(can_delete_file(&gone));
+        assert!(!can_delete_file(&job(Status::DONE)) && !can_delete_file(&job(Status::FAILED)));
+        assert_eq!((primary(&gone), secondary(&gone), tone(&gone)), (Some(Action::PLAY), Action::REVEAL, Tone::Ok));
+    }
+
+    #[test]
+    fn texts() {
+        let _l = LANG.lock().unwrap();
+        lang::force(false);
+        let mut done = job(Status::DONE);
+        assert_eq!(title(&done), "https://youtu.be/DONE");
+        done.title = "Pan casero".into();
+        assert_eq!(title(&done), "Pan casero");
+
+        let mut dl = job(Status::DOWNLOADING);
+        dl.percent = 45;
+        dl.speed = "2.1 MB/s".into();
+        dl.eta = "0:12".into();
+        assert_eq!(subtitle(&dl, 0, NOW, false), "YouTube · 45 % · 2.1 MB/s · quedan 0:12");
+        assert_eq!(subtitle(&job(Status::DOWNLOADING), 0, NOW, false), "YouTube · preparando…");
+        let mut q = job(Status::QUEUED);
+        assert_eq!(subtitle(&q, 2, NOW, false), "YouTube · en cola (2.º)");
+        q.not_before = NOW + 12_000;
+        assert_eq!(subtitle(&q, 2, NOW, false), "YouTube · reintento en 12 s");
+        assert_eq!(subtitle(&q, 2, NOW, true), "YouTube · reintento en 12 s", "the retry wins over tools busy");
+        assert_eq!(subtitle(&job(Status::QUEUED), 1, NOW, true), "YouTube · actualizando herramientas…");
+        assert_eq!(subtitle(&job(Status::DOWNLOADING), 0, NOW, true), "YouTube · preparando…");
+
+        let mut d = job(Status::DONE);
+        d.created = NOW - 5 * 60_000;
+        d.bytes = 12_582_912;
+        assert_eq!(subtitle(&d, 0, NOW, false), "✓ Listo · hace 5 min · 12.0 MB");
+        d.bytes = -1;
+        assert_eq!(subtitle(&d, 0, NOW, false), "✓ Listo · hace 5 min");
+        d.message = ALREADY_THERE.into();
+        assert_eq!(subtitle(&d, 0, NOW, false), "✓ Ya estaba en la carpeta · hace 5 min");
+        d.message.clear();
+        d.created = NOW - 20_000;
+        assert_eq!(subtitle(&d, 0, NOW, false), "✓ Listo · ahora");
+        d.created = NOW - 3 * 3_600_000;
+        assert_eq!(subtitle(&d, 0, NOW, false), "✓ Listo · hace 3 h");
+        d.published = "20261220".into();
+        d.author = "horse dentist".into();
+        assert_eq!(posted_by(&d), " · publicado 20/12/2026 por horse dentist");
+        d.author = "-".into();
+        assert_eq!(posted_by(&d), " · publicado 20/12/2026");
+        d.published = "-".into();
+        assert_eq!(posted_by(&d), "");
+
+        let mut f = job(Status::FAILED);
+        assert_eq!(subtitle(&f, 0, NOW, false), "✕ Falló");
+        f.message = "No deja bajar este video fuera de su página".into();
+        assert_eq!(subtitle(&f, 0, NOW, false), "✕ No deja bajar este video fuera de su página");
+        assert_eq!(subtitle(&job(Status::CANCELLED), 0, NOW, false), "Cancelado");
+        let mut gone = job(Status::DONE);
+        gone.missing = true;
+        assert!(subtitle(&gone, 0, NOW, false).starts_with("✕ "));
+
+        let tones: Vec<Tone> = [Status::QUEUED, Status::DOWNLOADING, Status::DONE, Status::FAILED, Status::CANCELLED]
+            .iter()
+            .map(|s| tone(&job(*s)))
+            .collect();
+        assert_eq!(tones, [Tone::Normal, Tone::Normal, Tone::Ok, Tone::Bad, Tone::Muted]);
+
+        use FooterAction::*;
+        assert_eq!(footer(Filter::ALL), [PAUSE, DETAILS]);
+        assert_eq!(footer(Filter::DOWNLOADING), [PAUSE, CANCEL_ALL, DETAILS]);
+        assert_eq!(footer(Filter::QUEUED), [PAUSE, CANCEL_ALL, DETAILS]);
+        assert_eq!(footer(Filter::FAILED), [RETRY_ALL, DELETE_ALL_FAILED, DETAILS]);
+        assert_eq!(footer(Filter::DONE), [REMOVE_ALL_DONE, DETAILS]);
+        assert_eq!(empty_text(Filter::ALL), "Copia el enlace de un video y aparecerá aquí.");
+        assert_eq!(empty_text(Filter::FAILED), "No hay descargas fallidas.");
+
+        // notices about links the watcher did not download
+        let la = Link::new(Site::X, "x:1".into(), "https://x.com/a/status/1".into());
+        let lb = Link::new(Site::X, "x:2".into(), "https://x.com/b/status/2".into());
+        let done1 = Notice { kind: NoticeKind::ALREADY_DONE, links: vec![la.clone()] };
+        let done2 = Notice { kind: NoticeKind::ALREADY_DONE, links: vec![la.clone(), lb.clone()] };
+        let before1 = Notice { kind: NoticeKind::COPIED_BEFORE, links: vec![la.clone()] };
+        let before2 = Notice { kind: NoticeKind::COPIED_BEFORE, links: vec![la.clone(), lb] };
+        assert_eq!(done1.text(), "Ya descargado: X 1");
+        assert_eq!(done2.text(), "2 enlaces ya descargados");
+        assert_eq!(done1.action(), "Bajar de nuevo");
+        assert_eq!(before1.text(), "Copiado antes de abrir InstaTray: X 1");
+        assert_eq!(before2.text(), "2 enlaces copiados antes de abrir InstaTray");
+        assert_eq!(headline(&done1), "Ya lo habías descargado");
+        assert_eq!(headline(&before1), "Copiado antes de abrir InstaTray");
+        assert_eq!(headline(&done2), "2 enlaces ya descargados");
+        assert_eq!(detail(&done1, |_| Some("Mi video".into())), "X · Mi video");
+        assert_eq!(detail(&done1, |_| None), "X · 1");
+        assert_eq!(detail(&done2, |_| Some("t".into())), "X");
+        assert_eq!(before1.action(), "Descargar");
+
+        // English: labels, ordinal, relative time, dates
+        lang::force(true);
+        assert_eq!(Action::TOP.text(), "Move to top");
+        assert_eq!(t(filter_label(Filter::FAILED)), "Failed");
+        assert!(subtitle(&job(Status::QUEUED), 2, NOW, false).ends_with("queued (2nd)"));
+        let mut d_en = job(Status::DONE);
+        d_en.created = NOW - 5 * 60_000;
+        assert!(subtitle(&d_en, 0, NOW, false).contains("Done · 5 min ago"));
+        assert_eq!(subtitle(&job(Status::QUEUED), 1, NOW, true), "YouTube · updating tools…");
+        assert_eq!(done1.text(), "Already downloaded: X 1");
+        assert_eq!(done1.action(), "Download again");
+        assert_eq!(footer_label(DETAILS, false, false), "Details ▸");
+        assert_eq!(published_date("20261220"), "Dec 20, 2026");
+        assert_eq!(t(sort_label(Sort::NEWEST)), "Newest");
+        lang::force(false);
+        assert_eq!(Action::TOP.text(), "Poner primero");
+        assert_eq!(footer_label(PAUSE, true, false), "▶ Reanudar");
+        assert_eq!(published_date("x"), "x");
+    }
+
+    #[test]
+    fn bars() {
+        let mut known = job(Status::DOWNLOADING);
+        known.percent = 10;
+        assert_eq!(bar_mode(&known), Bar::Determinate);
+        assert_eq!(bar_mode(&job(Status::DOWNLOADING)), Bar::Indeterminate);
+        assert_eq!(bar_mode(&job(Status::QUEUED)), Bar::None);
+        assert_eq!(bar_mode(&job(Status::DONE)), Bar::None);
+    }
+
+    #[test]
+    fn button_column() {
+        for w in [600, 900] {
+            let b = button_bounds(w, 52);
+            assert!(b[3].x + b[3].w + 6 == b[2].x && b[3].y == b[2].y && b[3].w == b[2].w, "{b:?}");
+            assert!(b[0].w == b[1].w && b[0].w == 150 && b[1].x + b[1].w == w - 14, "{b:?}");
+            assert!(b[0].y == b[1].y && b[1].y == b[2].y && b[2].x + b[2].w + 6 == b[0].x, "{b:?}");
+            assert!(b[0].x + b[0].w + 6 == b[1].x && b[0].h == 24 && b[0].y == (52 - 24) / 2, "{b:?}");
+        }
+        assert_eq!(button_bounds(700, 52), button_bounds(700, 52));
+    }
+
+    #[test]
+    fn queue_positions() {
+        let (mut a, mut b, mut c) = (job(Status::DOWNLOADING), job(Status::QUEUED), job(Status::QUEUED));
+        (a.id, b.id, c.id) = (1, 2, 3);
+        let q = [&a, &b, &c];
+        assert_eq!((queue_position(&q, 2), queue_position(&q, 3), queue_position(&q, 9)), (1, 2, 0));
+    }
+}

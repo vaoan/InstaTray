@@ -38,8 +38,8 @@ brew_native() {
   fi
 }
 
-echo "== $(msg "Instalando Java, yt-dlp, gallery-dl, ffmpeg y deno" "Installing Java, yt-dlp, gallery-dl, ffmpeg and deno") =="
-if ! brew_native install openjdk yt-dlp gallery-dl ffmpeg deno; then
+echo "== $(msg "Instalando yt-dlp, gallery-dl, ffmpeg y deno" "Installing yt-dlp, gallery-dl, ffmpeg and deno") =="
+if ! brew_native install yt-dlp gallery-dl ffmpeg deno; then
   msg "No se pudieron instalar los requisitos." "Could not install the requirements."; echo
   read -r -p "$(msg "Presiona Enter para cerrar." "Press Enter to close.")"
   exit 1

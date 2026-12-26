@@ -1,11 +1,12 @@
-//! The back/front channel's other end for the Java front's end-to-end test (test/RemoteTest.java): the real
-//! BackLink serving fake parts with fixed rows (the same as the windows' --preview, PreviewHost.java), recording
-//! what the front asks for. `fake_back PORT` (0 = any free port) prints the port it took, then serves. Besides the
-//! front's hello it answers text lines, so the test can look inside and change things:
+//! A back for trying the window without the real one: the real BackLink serving fake parts with fixed rows,
+//! recording what the front asks for (`instatray-window --port N --show` against it). `fake_back PORT` (0 = any
+//! free port) prints the port it took, then serves. Besides the front's hello it answers text lines, to look
+//! inside and change things:
 //!   calls                      what the front asked for, " | "-separated
 //!   pref KEY                   the back's value of a setting ("null" when unset)
 //!   watching true|false        the tray switch flipped in the back
 //!   percent KEY N              a row's progress
+//!   status KEY STATUS          a row's status (QUEUED, DOWNLOADING, DONE, FAILED, CANCELLED)
 //!   dropfinished               the first finished row goes away
 //!   published DATE             the first finished row's publication date
 //!   id KEY                     a row's id
@@ -244,6 +245,11 @@ fn main() {
             "percent" => {
                 if let Some(j) = fake.find(a) {
                     j.state().percent = b.parse().unwrap_or(0);
+                }
+            }
+            "status" => {
+                if let (Some(j), Some(st)) = (fake.find(a), Status::parse(b)) {
+                    j.state().status = st;
                 }
             }
             "dropfinished" => {

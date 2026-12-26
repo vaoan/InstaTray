@@ -32,10 +32,10 @@ done
 
 if [ -z "$BREW" ]; then
   # Homebrew's installer asks for the administrator password, so it runs in Terminal where it can be typed
-  text="$(msg "InstaTray necesita Homebrew para instalar Java, yt-dlp, gallery-dl y ffmpeg.
+  text="$(msg "InstaTray necesita Homebrew para instalar yt-dlp, gallery-dl, ffmpeg y deno.
 
 Se abrirá la Terminal con el instalador oficial de Homebrew; te pedirá tu contraseña de administrador." \
-"InstaTray needs Homebrew to install Java, yt-dlp, gallery-dl and ffmpeg.
+"InstaTray needs Homebrew to install yt-dlp, gallery-dl, ffmpeg and deno.
 
 Terminal will open with Homebrew's official installer; it will ask for your administrator password.")"
   cancel="$(msg "Cancelar" "Cancel")"
@@ -56,7 +56,6 @@ brew_native() {
 
 PREFIX="$(brew_native --prefix)"
 missing=()
-[ -x "$PREFIX/opt/openjdk/bin/java" ] || missing+=(openjdk)
 for tool in yt-dlp gallery-dl ffmpeg deno; do
   [ -x "$PREFIX/bin/$tool" ] || missing+=("$tool")
 done
@@ -77,6 +76,5 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 
 # The back (Contents/MacOS/instatray-back, Rust) is the menu-bar item, the clipboard and the downloads; it starts the
-# window (the front, Java) only when asked, with this Java. It runs detached so this script can exit.
-export INSTATRAY_JAVA="$PREFIX/opt/openjdk/bin/java"
+# window (the front, Contents/MacOS/instatray-window) only when asked. It runs detached so this script can exit.
 nohup "$APP_DIR/Contents/MacOS/instatray-back" >/dev/null 2>&1 &

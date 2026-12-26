@@ -91,7 +91,7 @@ impl Filter {
 }
 
 /// Job.message of a download that finished without new data: its files were already in the folder.
-pub const ALREADY_THERE: &str = "Ya estaba en la carpeta";
+pub const ALREADY_THERE: &str = crate::lang::key("Ya estaba en la carpeta");
 /// Job.message of a job put back in the queue at start.
 pub const RESUMED: &str = "Retomado al abrir InstaTray";
 

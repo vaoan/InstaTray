@@ -1,0 +1,84 @@
+// The app's yes/no questions (Dialogs.java), as a sheet over the window: the app's icon, the question in the app's
+// language, Sí / No. The default button is the blue one and answers Enter; Esc answers No. Questions that delete
+// files default to No (yes-default false).
+
+import { Theme, Glass, Fonts } from "theme.slint";
+import { PillButton } from "widgets.slint";
+
+export component ConfirmSheet inherits Rectangle {
+    in property <string> question;
+    in property <bool> yes-default: true;
+    in property <image> icon;
+    in property <string> yes-text;
+    in property <string> no-text;
+    callback answered(bool);
+    // takes the keyboard as soon as it shows: Enter and Esc answer it
+    init => { keys.focus(); }
+
+    background: Glass.scrim;
+    // swallows clicks on the window behind
+    TouchArea { }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return {
+                root.answered(root.yes-default);
+                return accept;
+            }
+            if e.text == Key.Escape {
+                root.answered(false);
+                return accept;
+            }
+            accept
+        }
+    }
+    card := Rectangle {
+        width: min(420px, root.width - 40px);
+        height: layout.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: 12px;
+        background: Theme.c.row;
+        border-width: 1px;
+        border-color: Theme.c.button-border;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000050;
+        drop-shadow-offset-y: 6px;
+        layout := VerticalLayout {
+            padding: 20px;
+            spacing: 18px;
+            HorizontalLayout {
+                spacing: 16px;
+                alignment: start;
+                Image {
+                    width: 64px; height: 64px;
+                    source: icon;
+                    image-rendering: smooth;
+                }
+                Text {
+                    text: question;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    font-size: Fonts.base;
+                    color: Theme.c.text;
+                    horizontal-stretch: 1;
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                PillButton {
+                    width: max(90px, self.preferred-width);
+                    text: no-text;
+                    primary: !yes-default;
+                    clicked => { root.answered(false); }
+                }
+                PillButton {
+                    width: max(90px, self.preferred-width);
+                    text: yes-text;
+                    primary: yes-default;
+                    clicked => { root.answered(true); }
+                }
+            }
+        }
+    }
+}

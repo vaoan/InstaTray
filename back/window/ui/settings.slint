@@ -1,0 +1,344 @@
+// "Ajustes" (SettingsDialog.java): tabs General / Calidad / Cookies, a rounded card per section, one row per option
+// with its control in one right-hand column. Everything it shows is set by settings.rs; every click is a callback.
+
+import { AboutSlint, Palette as Std } from "std-widgets.slint";
+import { Theme, Fonts } from "theme.slint";
+import { PillButton, Choice, Switch, MenuEntry } from "widgets.slint";
+import { Form, Header, Hint, Card, Option, Tab, FormScroll } from "form.slint";
+import { ConfirmSheet } from "confirm.slint";
+
+// A site's menu in the Calidad tab: "Predeterminada (1080p)" or its own cap.
+export struct PickRow {
+    name: string,
+    text: string,
+    options: [MenuEntry],
+}
+
+// A site's row in the Cookies tab.
+export struct CookieLine {
+    name: string,
+    file: string,
+    tip: string,
+    chosen: bool,
+    on: bool,
+}
+
+export component SettingsWindow inherits Window {
+    title: @tr("Ajustes");
+    icon: app-icon;
+    background: Theme.c.window;
+    default-font-size: Fonts.base;
+    min-width: 560px;
+    min-height: 300px;
+    preferred-width: 640px;
+    // pack(), capped at the screen: settings.rs sets the cap and resizes when the General tab's height changes
+    in property <length> height-cap: 100000px;
+    preferred-height: min(fit-height, height-cap);
+    out property <length> fit-height: tabs.preferred-height + general.preferred-height;
+
+    in property <image> app-icon;
+    in-out property <int> page;
+    in property <bool> windows;
+    // General
+    in property <string> theme-text;
+    in property <[MenuEntry]> theme-options;
+    in property <string> language-text;
+    in property <[MenuEntry]> language-options;
+    in property <string> folder-text;
+    in property <bool> subfolders;
+    in property <bool> watching;
+    in property <bool> embeds;
+    in property <bool> fast;
+    in property <string> retries-text;
+    in property <[MenuEntry]> retries-options;
+    in property <string> delay-text;
+    in property <[MenuEntry]> delay-options;
+    in property <bool> startup;
+    in property <string> startup-help;
+    in property <string> startup-tip;
+    in property <bool> front-at-start;
+    in property <bool> notify;
+    in property <string> cookies-summary;
+    in property <string> clean-help;
+    in property <bool> clean-enabled: true;
+    in property <string> tools-text;
+    in property <bool> install-enabled: true;
+    in property <string> version-text;
+    // Calidad
+    in property <string> quality-text;
+    in property <[MenuEntry]> quality-options;
+    in property <[PickRow]> site-qualities;
+    // Cookies
+    in property <[CookieLine]> cookie-rows;
+    // the yes/no sheet
+    in property <bool> confirm-open;
+    in property <string> confirm-question;
+    in property <bool> confirm-yes-default;
+
+    callback theme-picked(int);
+    callback language-picked(int);
+    callback change-folder();
+    // a switch backed by one settings.properties key ("watching", "fast"…)
+    callback flip(string);
+    callback retries-picked(int);
+    callback delay-picked(int);
+    callback startup-toggled();
+    callback clean();
+    callback install();
+    callback quality-picked(int);
+    callback site-quality-picked(int, int);
+    callback cookie-remove(int);
+    callback cookie-choose(int);
+    callback cookie-toggled(int);
+    callback confirm-answered(bool);
+    callback close-window();
+    // the content grew or shrank (an answer arrived, the language changed): fit the window again
+    callback refit();
+    changed fit-height => { root.refit(); }
+    public function focus-keys() { keys.focus(); }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            // Esc and ⌘W (Ctrl+W on Windows) close it, as Keys.closeWith did
+            if e.text == Key.Escape || (e.modifiers.control && (e.text == "w" || e.text == "W")) {
+                root.close-window();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            tabs := HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                padding-top: 14px;
+                padding-bottom: 2px;
+                Tab { text: @tr("General"); on: page == 0; clicked => { page = 0; } }
+                Tab { text: @tr("Calidad"); on: page == 1; clicked => { page = 1; } }
+                Tab { text: @tr("Cookies"); on: page == 2; clicked => { page = 2; } }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                // ------------------------------------------------ General
+                general-scroll := FormScroll {
+                    visible: page == 0;
+                    content-height: general.preferred-height;
+                    general := VerticalLayout {
+                        x: Form.side;
+                        y: 0;
+                        width: general-scroll.content-width;
+                        height: self.preferred-height;
+                        padding-bottom: 20px;
+
+                        Header { text: @tr("Apariencia"); }
+                        Card {
+                            Option {
+                                title: @tr("Tema");
+                                help: @tr("Claro, oscuro o igual que el sistema.");
+                                Choice { width: Form.control-w; text: theme-text; options: theme-options; picked(i) => { root.theme-picked(i); } }
+                            }
+                            Option {
+                                first: false;
+                                title: @tr("Idioma");
+                                help: @tr("Español, inglés o el del sistema.");
+                                Choice { width: Form.control-w; text: language-text; options: language-options; picked(i) => { root.language-picked(i); } }
+                            }
+                        }
+                        Header { text: @tr("Carpeta"); }
+                        Card {
+                            Option {
+                                title: @tr("Carpeta de videos");
+                                help: folder-text;
+                                PillButton { width: Form.control-w; text: @tr("Cambiar…"); clicked => { root.change-folder(); } }
+                            }
+                            Option {
+                                first: false;
+                                title: @tr("Una subcarpeta por red social");
+                                help: @tr("Videos/Instagram, Videos/YouTube…");
+                                Switch { on: subfolders; toggled => { root.flip("subfolders"); } }
+                            }
+                        }
+                        Header { text: @tr("Descargas"); }
+                        Card {
+                            Option {
+                                title: @tr("Vigilar portapapeles");
+                                help: @tr("Descarga sola cada enlace de video que copies.");
+                                Switch { on: watching; toggled => { root.flip("watching"); } }
+                            }
+                            Option {
+                                first: false;
+                                title: @tr("Buscar video embebido en otras páginas");
+                                help: @tr("Reproductores, HLS y <video> de sitios que no están en la lista.");
+                                Switch { on: embeds; toggled => { root.flip("embeds"); } }
+                            }
+                            Option {
+                                first: false;
+                                title: @tr("Descarga rápida");
+                                help: @tr("Baja en paralelo los pedazos de los videos largos (Twitch, Kick…).");
+                                Switch { on: fast; toggled => { root.flip("fast"); } }
+                            }
+                            Option {
+                                first: false;
+                                title: @tr("Si falla, reintentar");
+                                help: @tr("Solo errores temporales: red, servidor, límite de peticiones.");
+                                Choice { width: Form.control-w; text: retries-text; options: retries-options; picked(i) => { root.retries-picked(i); } }
+                            }
+                            Option {
+                                first: false;
+                                title: @tr("Espera entre reintentos");
+                                help: @tr("Cada reintento espera un poco más.");
+                                Choice { width: Form.control-w; text: delay-text; options: delay-options; picked(i) => { root.delay-picked(i); } }
+                            }
+                        }
+                        Header { text: @tr("Inicio"); }
+                        Card {
+                            Option {
+                                title: @tr("Abrir al iniciar sesión");
+                                help: startup-help;
+                                help-tip: startup-tip;
+                                Switch { on: startup; toggled => { root.startup-toggled(); } }
+                            }
+                            Option {
+                                first: false;
+                                title: @tr("Cargar también la ventana");
+                                help: @tr("Apagada, solo arranca lo que descarga: la ventana tarda un poco más en abrir.");
+                                Switch { on: front-at-start; toggled => { root.flip("frontAtStart"); } }
+                            }
+                        }
+                        Header { text: @tr("Avisos"); }
+                        Card {
+                            Option {
+                                title: @tr("Avisar si una descarga falla");
+                                help: @tr("Las descargas que salen bien nunca avisan.");
+                                Switch { on: notify; toggled => { root.flip("notifications"); } }
+                            }
+                        }
+                        Header { text: @tr("Cookies"); }
+                        Card {
+                            Option {
+                                title: cookies-summary;
+                                help: @tr("Exporta las cookies de cada sitio a Descargas para videos privados.");
+                            }
+                        }
+                        Header { text: @tr("Mantenimiento"); }
+                        Card {
+                            Option {
+                                title: @tr("Limpiar residuos");
+                                help: clean-help;
+                                PillButton { width: Form.control-w; text: @tr("Limpiar…"); enabled: clean-enabled; clicked => { root.clean(); } }
+                            }
+                        }
+                        Header { text: @tr("Requisitos"); }
+                        Card {
+                            Option {
+                                title: tools-text;
+                                help: windows ? @tr("Instala lo que falte con winget y actualiza yt-dlp, gallery-dl, ffmpeg y deno.")
+                                    : @tr("Instala lo que falte con Homebrew y actualiza yt-dlp, gallery-dl, ffmpeg y deno.");
+                                PillButton { text: @tr("Instalar o actualizar"); primary: true; enabled: install-enabled; clicked => { root.install(); } }
+                            }
+                        }
+                        // Slint's royalty-free license asks for its "About" widget in the app's About screen
+                        Header { text: @tr("Acerca de"); }
+                        Card {
+                            Option {
+                                title: "InstaTray";
+                                help: version-text;
+                            }
+                            Rectangle {
+                                min-height: about.min-height + 20px;
+                                Rectangle {
+                                    x: Form.pad; y: 0; width: parent.width - 2 * Form.pad; height: 1px;
+                                    background: Theme.c.separator;
+                                }
+                                // the logo follows the system's light/dark (Slint's palette), not Ajustes → Tema:
+                                // on a badge of the palette's own background it reads well either way
+                                Rectangle {
+                                    width: 300px;
+                                    height: about.min-height;
+                                    x: (parent.width - self.width) / 2;
+                                    y: 10px;
+                                    border-radius: 8px;
+                                    background: Std.background;
+                                    about := AboutSlint { width: parent.width; height: parent.height; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ------------------------------------------------ Calidad
+                quality-scroll := FormScroll {
+                    visible: page == 1;
+                    content-height: quality.preferred-height;
+                    quality := VerticalLayout {
+                        x: Form.side;
+                        y: 0;
+                        width: quality-scroll.content-width;
+                        height: self.preferred-height;
+                        padding-bottom: 20px;
+                        Hint { text: @tr("La resolución más alta que se descarga. Si el video no la tiene más baja, se baja la que haya."); }
+                        Header { text: @tr("General"); }
+                        Card {
+                            Option {
+                                title: @tr("Calidad predeterminada");
+                                help: @tr("La usan todas las redes sin una propia.");
+                                Choice { width: Form.control-w; text: quality-text; options: quality-options; picked(i) => { root.quality-picked(i); } }
+                            }
+                        }
+                        Header { text: @tr("Por red social"); }
+                        Card {
+                            for row[r] in site-qualities: Option {
+                                first: r == 0;
+                                title: row.name;
+                                Choice { width: 190px; text: row.text; options: row.options; picked(i) => { root.site-quality-picked(r, i); } }
+                            }
+                        }
+                    }
+                }
+
+                // ------------------------------------------------ Cookies
+                cookies-scroll := FormScroll {
+                    visible: page == 2;
+                    content-height: cookies.preferred-height;
+                    cookies := VerticalLayout {
+                        x: Form.side;
+                        y: 0;
+                        width: cookies-scroll.content-width;
+                        height: self.preferred-height;
+                        padding-bottom: 20px;
+                        Hint { text: @tr("Elige el archivo de cookies de cada red social. Sin elegir, se usa el de Descargas."); }
+                        Hint { top: 2px; bottom: 8px; text: @tr("Apaga una red para que sus enlaces copiados no se bajen."); }
+                        if cookie-rows.length > 0: Card {
+                            for row[r] in cookie-rows: Option {
+                                first: r == 0;
+                                title: row.name;
+                                help: row.file;
+                                help-tip: row.tip;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: end;
+                                    if row.chosen: PillButton { text: @tr("Quitar"); clicked => { root.cookie-remove(r); } }
+                                    PillButton { text: @tr("Elegir…"); clicked => { root.cookie-choose(r); } }
+                                    VerticalLayout {
+                                        padding-left: 6px;
+                                        alignment: center;
+                                        Switch { on: row.on; tip: @tr("Bajar los enlaces de esta red social"); toggled => { root.cookie-toggled(r); } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if confirm-open: ConfirmSheet {
+        question: confirm-question;
+        yes-default: confirm-yes-default;
+        icon: app-icon;
+        yes-text: @tr("Sí");
+        no-text: @tr("No");
+        answered(yes) => { root.confirm-answered(yes); }
+    }
+}

@@ -1,10 +1,10 @@
 # InstaTray
 
-App de barra de menú para macOS **y Windows** (ver "Windows"): el fondo está escrito en Rust y la ventana en Java. Vigila el portapapeles y, cuando copias un enlace
+App de barra de menú para macOS **y Windows** (ver "Windows"): todo está escrito en Rust (el fondo y la ventana, con Slint). Vigila el portapapeles y, cuando copias un enlace
 de un video de **30 sitios** (Instagram, YouTube, TikTok, X, Twitch, Reddit, Facebook, Pixiv y más) **o de cualquier
 otro sitio que yt-dlp sepa bajar** (más de mil: Niconico, SoundCloud, Archive.org…), lo descarga
 en segundo plano con `yt-dlp` o `gallery-dl`, usando las cookies de ese sitio que tengas en Descargas. Si falta
-algo para funcionar (Homebrew, Java, yt-dlp, gallery-dl, ffmpeg, deno), **lo instala solo**. Está hecha para ser **lo más silenciosa posible**:
+algo para funcionar (Homebrew, yt-dlp, gallery-dl, ffmpeg, deno), **lo instala solo**. No hace falta Java. Está hecha para ser **lo más silenciosa posible**:
 arranca sin ventana, no avisa cuando algo sale bien y reintenta sola lo que falla.
 
 ## Uso
@@ -31,12 +31,15 @@ InstaTray son dos programas que se hablan por un canal local:
 - **El fondo** es la app: el ícono y su menú, el portapapeles, la cola, las descargas, los ajustes, el historial y los
   avisos. Funciona solo. Está escrito en **Rust** (carpeta `back/`), para que lo que siempre está abierto gaste lo
   mínimo.
-- **La interfaz** es la ventana, Ajustes y Acciones, en Java. No guarda nada: todo lo pide al fondo. Se puede cerrar
-  (*Cerrar interfaz*) sin que nada se detenga, y *Mostrar ventana* la vuelve a abrir.
+- **La interfaz** (`instatray-window`) es la ventana, Ajustes y Acciones, también en **Rust**, con la biblioteca de
+  interfaces [Slint](https://slint.dev) (carpeta `back/window`). Es nativa: no necesita Java ni nada instalado. No
+  guarda nada: todo lo pide al fondo. Se puede cerrar (*Cerrar interfaz*) sin que nada se detenga, y *Mostrar
+  ventana* la vuelve a abrir.
 
 Al arrancar solo se abre el fondo (lo que menos memoria gasta), y la interfaz se carga la primera vez que pides la
 ventana. Si enciendes Ajustes → Inicio → *Cargar también la ventana*, el fondo abre además la interfaz escondida para
-que la ventana aparezca al instante, a cambio de unos 45 MB más.
+que la ventana aparezca al instante, a cambio de unos 10 MB más (y unos 40 MB una vez abierta, porque al cerrarla
+queda cargada).
 Funciona igual en Windows y en Mac. El canal está descrito en `PROTOCOL.md`, para que cualquiera de las dos partes se
 pueda reescribir en otro lenguaje sin tocar la otra.
 
@@ -46,14 +49,16 @@ La misma app funciona en Windows 10 y 11, en el **área de notificación** (junt
 flecha ^). Todo es igual: ventana, Ajustes, filtros, cookies de Descargas, reintentos y avisos.
 
 **Instalar:** `./build.sh` (en el Mac) deja `dist/InstaTray-Windows.zip`. En Windows, descomprímelo y haz doble clic
-en **`Install InstaTray.cmd`**: es lo único que hay junto a la carpeta `files` (ahí van la app, el icono y el
-desinstalador; no hace falta abrirla para instalar). El instalador:
-- instala con **winget** lo que falte: Java 21 (Temurin, para la ventana), Python 3, ffmpeg y deno (winget viene con Windows 10/11;
+en **`Install InstaTray.cmd`**: es lo único que hay junto a la carpeta `files` (ahí van los dos programas,
+`InstaTray.exe` = el fondo e `InstaTrayWindow.exe` = la ventana, el icono y el desinstalador; no hace falta abrirla
+para instalar). El instalador:
+- instala con **winget** lo que falte: Python 3, ffmpeg y deno (Java ya no hace falta; winget viene con Windows 10/11;
   si no está, abre la Microsoft Store en "Instalador de aplicación");
 - pone **yt-dlp y gallery-dl** en un entorno de Python propio (`%LOCALAPPDATA%\InstaTray\tools`), que es lo que
   permite reconocer "cualquier otro sitio" y el video embebido;
 - copia la app a `%LOCALAPPDATA%\InstaTray`, crea el acceso directo del **menú Inicio** y pregunta si quieres que
-  se abra **al iniciar Windows**; al final la abre.
+  se abra **al iniciar Windows**; al final la abre. Si había una versión anterior, borra lo que esta ya no usa
+  (`InstaTray.jar`, `java.txt`).
 
 Volver a abrir el instalador actualiza todo. **`files\Uninstall InstaTray.cmd`** quita la app, sus herramientas y los
 accesos directos; no toca tus videos.
@@ -77,12 +82,13 @@ comandos y los scripts tienen pruebas automáticas, pero si algo falla, mira `%A
 
 Sin descargas, en la barra de menús se ve solo una **flecha de descarga**, como en las demás apps: macOS la pinta blanca sobre una barra oscura y negra sobre una clara. Los demás íconos son baldosas de vidrio estilo **Liquid Glass** (macOS 26): esquinas continuas, luz suave y un
 borde brillante, dibujadas por código en
-`src/AeroIcon.java`, sin imágenes externas. Vista previa de los estados: `icon-states.png`.
+`back/icon` (en Rust; antes `AeroIcon.java`, mismos píxeles), sin imágenes externas. Vista previa de los estados:
+`icon-states.png`.
 
 En la barra de menús el ícono lo dibuja un ayudante nativo pequeño (`InstaTrayBar`, en Swift), que ocupa solo lo
 que mide el ícono (22 pt + el espacio que macOS deja entre íconos = 38 pt). El fondo lo maneja y, si se cierra, lo
-vuelve a abrir. En Windows el fondo pone el ícono directamente en el área de notificación. Los íconos de la barra
-los dibuja el fondo (`back/icon`) igual que `src/AeroIcon.java`.
+vuelve a abrir. En Windows el fondo pone el ícono directamente en el área de notificación. Los mismos dibujos
+(`back/icon`) dan el ícono de la app, el `.ico` de Windows y las baldosas de cada red en la ventana.
 
 | Estado | Ícono |
 |---|---|
@@ -194,12 +200,14 @@ Está hecha para casi no notarse mientras espera. Medido en reposo, en macOS, co
 unos **5,5 MB** de memoria (el fondo anterior, en Java, usaba 64 MB), más ~10 MB del pequeño ayudante nativo de la
 barra de menú, y **0 % de CPU**. Para eso:
 - La ventana y Ajustes viven en otro proceso, la interfaz (ver "Fondo e interfaz"): con la ventana abierta usa más
-  memoria, y *Cerrar interfaz* se la devuelve toda al sistema. El fondo nunca carga ventanas.
+  memoria, y *Cerrar interfaz* (o cerrar la ventana) se la devuelve toda al sistema. El fondo nunca carga ventanas.
+  Con la ventana abierta la interfaz usa unos **48 MB** y ~0 % de CPU en reposo (la de Java usaba 126–177 MB);
+  escondida, unos 10 MB.
 - El portapapeles lo vigila el ayudante nativo mirando solo el contador de cambios de macOS; el contenido se lee
   únicamente cuando cambió.
 - Nada se repite en reposo: la ventana deja de actualizarse cuando está cerrada y la cola duerme hasta que llega algo.
-- La interfaz (Java) corre con un recolector de memoria de un hilo, un heap pequeño que se devuelve al sistema y un
-  archivo de clases precargadas (`instatray-front.jsa` en la carpeta de estado) que abarata los arranques siguientes.
+- La interfaz dibuja con el renderizador por software de Slint (el de OpenGL, femtovg, gastaba más: 61 MB contra
+  43) y usa la fuente del sistema, sin fuentes incluidas.
 
 ## Ajustes
 
@@ -207,7 +215,12 @@ Botón **Ajustes** de la ventana (o ⌘,). Los cambios se aplican al momento. Es
 Sistema de macOS: una tarjeta redondeada por sección y una fila por opción, con su nombre y una ayuda gris a la
 izquierda y el control a la derecha (interruptor, menú o botón), todos en la misma columna. Tiene tres pestañas:
 *General*, *Calidad* y *Cookies*. Si la pantalla es baja, la ventana no crece más que ella y su contenido se
-desplaza con una barra fina.
+desplaza con una barra fina. Ajustes y Acciones son ventanas aparte (no bloquean la principal); hay una de cada una y
+volver a pedirla la trae al frente.
+
+**Acerca de** (última tarjeta de *General*): muestra el sello «Made with Slint» de la biblioteca con la que está hecha la
+ventana; su licencia gratuita pide mostrarlo. El logo sigue el modo claro u oscuro del sistema, no el *Tema* de
+InstaTray.
 
 Todas se guardan en `~/Library/Application Support/InstaTray/settings.properties`.
 
@@ -217,12 +230,12 @@ Todas se guardan en `~/Library/Application Support/InstaTray/settings.properties
 | Idioma (*Apariencia*) | Sistema | *Español*, *English* o *Sistema* (el primer idioma preferido del sistema: español si es español, si no inglés). Cambia la ventana, Ajustes, el menú y los avisos al momento |
 | Vigilar portapapeles | sí | Pausa o reanuda la detección automática de enlaces |
 | Avisar si una descarga falla | sí | Notificación **solo** cuando algo falla definitivamente. Lo que sale bien nunca notifica |
-| Carpeta de videos (*Cambiar…*) | `Documentos/Videos` | Selector de carpetas nativo de macOS |
+| Carpeta de videos (*Cambiar…*) | `Documentos/Videos` | Selector de carpetas nativo del sistema |
 | Una subcarpeta por red social | no | `Videos/Instagram`, `Videos/YouTube`, `Videos/X`, `Videos/Twitch` |
 | Descarga rápida | sí | Baja en paralelo (8 a la vez) los pedazos de los videos que vienen en pedazos: Twitch, Kick, videos largos. En un VOD de Twitch fue ~60 % más rápido. En videos de un solo archivo (Instagram, TikTok) no cambia nada. Apágala si algún sitio empieza a fallar por demasiadas conexiones. Al cancelar se borran también los pedazos sueltos (`….part-Frag12`), para que un reintento en otra calidad no los mezcle |
 | Buscar video embebido en otras páginas | no | Las páginas que ningún extractor conoce pasan al extractor genérico de yt-dlp (ver "Video embebido") |
 | Abrir al iniciar sesión (*Inicio*) | según el instalador | Hace que el sistema abra InstaTray al iniciar sesión (ver "Arrancar al iniciar sesión"). Si el inicio automático apunta a **otra copia** de la app, la fila lo dice y un clic lo cambia a esta |
-| Cargar también la ventana (*Inicio*) | apagado | Al arrancar, el fondo abre también la interfaz escondida para que la ventana salga al instante (unos 45 MB más). Apagado: solo arranca el fondo y la ventana tarda un poco más la primera vez |
+| Cargar también la ventana (*Inicio*) | apagado | Al arrancar, el fondo abre también la interfaz escondida para que la ventana salga al instante (unos 10 MB más). Apagado: solo arranca el fondo y la ventana tarda un poco más la primera vez |
 | Reintentos automáticos | 2 (0–5) | Si falla por algo temporal, reintenta en silencio |
 | Espera entre reintentos | 30 s (10 s, 30 s, 1 min, 5 min) | Crece en cada intento: 1×, 2×, 3×… |
 | Calidad predeterminada (*Calidad*) | Máxima | Resolución más alta que se baja: *Máxima*, 2160p (4K), 1440p, 1080p, 720p, 480p o 360p |
@@ -380,7 +393,7 @@ En `~/Library/Application Support/InstaTray/`:
 
 ## Requisitos (se instalan solos)
 
-InstaTray necesita **Homebrew**, **Java** (`openjdk`), **yt-dlp**, **gallery-dl**, **ffmpeg** y **deno**. No hace falta instalarlos a mano:
+InstaTray necesita **Homebrew**, **yt-dlp**, **gallery-dl**, **ffmpeg** y **deno** (Java ya no: la ventana es nativa). No hace falta instalarlos a mano:
 
 - **Al abrir la app**, el lanzador (`Contents/MacOS/InstaTray`) revisa todo **antes** de arrancar el fondo:
   - Si falta algún paquete, avisa con una notificación ("Instalando lo que falta…"), ejecuta `brew install` y luego abre la app.
@@ -389,10 +402,9 @@ InstaTray necesita **Homebrew**, **Java** (`openjdk`), **yt-dlp**, **gallery-dl*
 - **Con la app abierta**, si yt-dlp, gallery-dl, ffmpeg o deno desaparecen, los reinstala con Homebrew. Mientras tanto la cola espera.
 - **Una vez por semana** actualiza yt-dlp y gallery-dl en silencio, porque los sitios cambian y las versiones viejas dejan de funcionar. Busca y baja la actualización con la cola en marcha; las descargas solo esperan el momento de reemplazar los archivos (la fila dice "actualizando herramientas…"). Si ya están al día, nunca esperan.
 - El registro de instalaciones está en `~/Library/Application Support/InstaTray/setup.log`. Las actualizaciones quedan en `instatray.log`.
-  - Si ves *Cannot install under Rosetta 2 in ARM default prefix*, el lanzador ya fuerza `brew`/`java` nativos en Apple Silicon; vuelve a abrir la app tras `./build.sh`.
+  - Si ves *Cannot install under Rosetta 2 in ARM default prefix*, el lanzador ya fuerza `brew` nativo en Apple Silicon; vuelve a abrir la app tras `./build.sh`.
 
 Para qué sirve cada uno:
-- **`openjdk`:** ejecuta la app. macOS solo trae un stub que no funciona.
 - **`yt-dlp`:** descarga los sitios de video.
 - **`gallery-dl`:** descarga los sitios de artistas (Pixiv, FANBOX, Fantia, DeviantArt, Misskey, Mastodon).
 - **`ffmpeg`:** une el video y el audio, y convierte webm a mp4.
@@ -405,17 +417,28 @@ cd ~/Documents/GitHub/InstaTray
 ./build.sh
 ```
 
-`build.sh` hace todo:
+`build.sh` hace todo (no necesita Java):
 
-1. Compila el motor (`core/src`) y `src/*.java` (la interfaz) para Java 21 o superior (`--release 21`) y genera `build/InstaTray.jar`. No hace falta Maven.
-   Compila el fondo en Rust (`back/`, con `cargo build --release`; hace falta [rustup](https://rustup.rs)) para macOS
-   y, para el zip de Windows, `InstaTray.exe` (`x86_64-pc-windows-gnu`, con `brew install mingw-w64`).
-2. Dibuja el ícono con `AeroIcon`, lo empaqueta con `iconutil` en `.icns` y deja `icon.png`.
-3. Arma `InstaTray.app`: lanzador `src/launcher.sh` (revisa e instala requisitos), `setup.command` (instalador de Homebrew), `Info.plist` con `LSUIElement` (sin ícono en el Dock) e id `local.instatray`.
-4. Firma la app de forma local (ad-hoc, `codesign -s -`).
+1. Compila en Rust (`back/`, con `cargo build --release`; hace falta [rustup](https://rustup.rs)) el fondo
+   (`instatray-back`), la ventana (`instatray-window`) y el dibujante de íconos (`instatray-icon`) para macOS y, para
+   el zip de Windows, `InstaTray.exe` e `InstaTrayWindow.exe` (`x86_64-pc-windows-gnu`, con `brew install mingw-w64`).
+2. Dibuja el ícono con `instatray-icon iconset`, lo empaqueta con `iconutil` en `.icns` y deja `icon.png`; el `.ico`
+   de Windows sale de `instatray-icon ico`.
+3. Arma `InstaTray.app`: en `Contents/MacOS` el lanzador `src/launcher.sh` (revisa e instala requisitos),
+   `instatray-back` e `instatray-window`; en `Resources` el ayudante `InstaTrayBar` (compilado con `swiftc`),
+   `setup.command` (instalador de Homebrew) y el ícono; `Info.plist` con `LSUIElement` (sin ícono en el Dock) e id
+   `local.instatray`.
+4. Firma la app con el certificado local «InstaTray Local Signing» si está en el llavero (así macOS recuerda los
+   permisos de Descargas y Documentos entre compilaciones); si no, ad-hoc (`codesign -s -`).
 5. Copia la app a `~/Applications/InstaTray.app` y crea o actualiza el enlace `~/Documents/InstaTray.app` hacia esa
    copia. No se ejecuta desde el repositorio: macOS no deja que una app guardada dentro de Documentos cree enlaces a
    archivos de Documentos, y sin eso *Ver* no abre en QuickTime.
+
+**Pruebas:** `./test.sh` corre las de Rust (`cargo test --workspace`: motor, fondo, íconos y ventana), compila el
+fondo falso del canal (`fake_back`) y, con Java 21 (solo para desarrollar), las del motor en Java (`core/test/`) y
+`LangTest` (que cada texto tenga su traducción). Imágenes de la ventana sin abrirla:
+`back/target/debug/instatray-window --preview <carpeta>`. Para probar la ventana sin el fondo real:
+`back/target/debug/examples/fake_back 0` dice su puerto, y luego `instatray-window --port <puerto> --show`.
 
 Si el programa está abierto, ciérralo antes de recompilar (*Salir del todo*, o `pkill -f instatray-back`).
 
@@ -424,37 +447,29 @@ Si el programa está abierto, ciérralo antes de recompilar (*Salir del todo*, o
 ```
 InstaTray/
 ├── build.sh               # compila y arma la .app + acceso directo, y dist/InstaTray-Windows.zip
-├── test.sh                # compila y corre las pruebas de test/, core/test/ y back/ (cargo test)
-├── back/                  # el fondo, en Rust (cargo workspace)
+├── test.sh                # corre las pruebas de back/ (cargo test), core/test/ y test/LangTest.java
+├── back/                  # todo el programa, en Rust (cargo workspace)
 │   ├── engine/            # el motor, igual al de core/ (pruebas de paridad contra Java en tests/)
-│   ├── app/               # la app: cola, portapapeles, ícono, canal, herramientas (src/main.rs arma las piezas)
-│   └── icon/              # los íconos de la barra (igual que AeroIcon)
+│   ├── app/               # el fondo: cola, portapapeles, ícono, canal, herramientas (src/main.rs arma las piezas)
+│   ├── window/            # la interfaz (instatray-window): la ventana, Ajustes y Acciones, con Slint
+│   │   ├── src/           # comportamiento: front.rs (proceso), remote.rs + wire.rs (canal), view.rs (qué dice
+│   │   │                  #   cada fila, con pruebas), downloads.rs, settings.rs, actions.rs, preview.rs (--preview)
+│   │   └── ui/            # el dibujo (.slint): theme (Liquid Glass), widgets, rows, downloads, settings, actions…
+│   └── icon/              # los íconos (barra, app, .ico, baldosas de la ventana); bin instatray-icon
 ├── core/                  # el motor de descargas como biblioteca (paquete instatray.core, solo el JDK)
 │   ├── src/instatray/core/ # Site, Links, Cookies, Probe, Fetch, Progress, Tools
 │   └── test/instatray/core/ # sus pruebas (herramientas falsas en carpetas temporales)
 ├── pom.xml + jitpack.yml  # publican solo el motor en JitPack
 ├── src/
-│   ├── InstaTray.java     # arranque de la interfaz (Front.java): la ventana habla con el fondo por PROTOCOL.md
-│   ├── RemoteHost.java, Wire.java, Json.java # el lado Java del canal
-│   ├── Prefs.java         # lo elegido en Ajustes, como lo ve la ventana (cada cambio se manda al fondo)
-│   ├── QueueHost.java, IntakeHost.java, ActionsHost.java, SetupHost.java # lo que cada ventana le pide al fondo
-│   ├── Opener.java, Proc.java, Pickers.java, Log.java, SiteNames.java, Format.java # utilidades
-│   ├── Job.java           # una descarga: estado, progreso, título, salida, reintentos
-│   ├── JobView.java       # qué muestra cada fila: filtro, botones, línea gris (sin Swing, con pruebas)
-│   ├── DownloadsWindow.java # la ventana (java DownloadsWindow --preview <carpeta>)
-│   ├── SettingsDialog.java  # Ajustes (java SettingsDialog --preview <carpeta>)
-│   ├── ActionsDialog.java   # Acciones de una descarga (java ActionsDialog --preview <carpeta>)
-│   ├── JobRows.java, NoticeBanner.java, Form.java, PillButton.java, Switch.java, Choice.java, Chip.java… # controles pintados, uno por archivo
-│   ├── Theme.java         # colores claro/oscuro (Ajustes → Tema)
-│   ├── Glass.java         # piel Liquid Glass: superficies, píldoras y animación de las barras
-│   ├── AeroIcon.java      # dibujo de los íconos por estado (y el .iconset)
+│   ├── Lang.java          # solo para LangTest (las traducciones están en lang/en/*.tsv)
 │   ├── InstaTrayBar.swift # ayudante nativo: el ícono y su menú en la barra (build.sh lo compila con swiftc)
-│   ├── Platform.java      # lo que cambia entre macOS y Windows para la ventana
 │   ├── launcher.sh        # lanzador del .app: instala lo que falte y arranca el fondo
 │   └── setup.command      # instalador de Homebrew + requisitos (se abre en Terminal)
 ├── icon.png               # ícono de la app 1024 px (generado)
-├── icon-states.png        # vista previa de estados (java AeroIcon --preview <png>)
-├── icon-palettes.png      # color de cada sitio (java AeroIcon --palettes <png>)
+├── icon-states.png        # vista previa de estados (generada con el antiguo AeroIcon.java)
+├── icon-palettes.png      # color de cada sitio (ídem)
+├── lang/en/               # los textos en inglés (español<TAB>inglés), para el fondo y la ventana
+├── test/LangTest.java     # revisa que cada texto en español tenga su línea en inglés
 ├── windows/               # instalador y desinstalador de Windows: build.sh mete cada .ps1 dentro de un .cmd
 ├── build/                 # generado
 ├── dist/                  # generado: InstaTray-Windows.zip
@@ -463,7 +478,7 @@ InstaTray/
 
 ## El motor como biblioteca
 
-Lo que reconoce enlaces, elige cookies y baja **un** video con yt-dlp o gallery-dl está en `core/` como una biblioteca aparte (paquete `instatray.core`, sin dependencias: solo el JDK, Java 21). InstaTray la usa tal cual, y otras apps también pueden usarla desde [JitPack](https://jitpack.io/#vaoan/InstaTray):
+Lo que reconoce enlaces, elige cookies y baja **un** video con yt-dlp o gallery-dl está en `core/` como una biblioteca aparte (paquete `instatray.core`, sin dependencias: solo el JDK, Java 21). InstaTray usa una copia idéntica en Rust (`back/engine`, con pruebas de paridad), y otras apps pueden usar la de Java desde [JitPack](https://jitpack.io/#vaoan/InstaTray):
 
 ```xml
 <repositories>
@@ -488,8 +503,8 @@ Cada versión es una etiqueta `core-X.Y.Z` del repositorio. Licencia: BSD Zero C
 | Síntoma | Causa | Solución aplicada |
 |---|---|---|
 | Doble clic y no pasa nada | La app ya estaba abierta | Instancia única (puerto local `48623`): un segundo doble clic muestra la ventana |
-| La ventana abre pero la esfera no sale en la barra | En macOS 26, si Java corre como proceso del `.app` (`exec`), el sistema no crea su ícono de barra | El lanzador arranca Java **desacoplado** (`nohup … &`) y termina |
-| El ícono no aparece al primer arranque | macOS pregunta si Java puede leer **Descargas**, y el programa esperaba esa respuesta en el hilo de la interfaz | Las cookies se buscan fuera del hilo de la interfaz. Si aparece el aviso, pulsa **Permitir** |
+| La ventana abre pero la esfera no sale en la barra | En macOS 26, si el programa corre como proceso del `.app` (`exec`), el sistema no crea su ícono de barra (pasaba con la versión en Java) | El lanzador arranca el fondo **desacoplado** (`nohup … &`) y termina |
+| El ícono no aparece al primer arranque | macOS pregunta si InstaTray puede leer **Descargas**, y el programa esperaba esa respuesta en el hilo de la interfaz | Las cookies se buscan fuera del hilo de la interfaz. Si aparece el aviso, pulsa **Permitir** |
 | El ícono no avanzaba del 0 % | `--print` pone a yt-dlp en modo silencioso y oculta el progreso | Se pasa `--no-quiet --progress` con una plantilla de progreso propia |
 | gallery-dl no mostraba porcentaje | Cuando su salida va a otro programa usa el modo "pipe", que no imprime progreso | Se fuerza `output.mode=terminal`, `output.shorten=false` y `downloader.progress=0`, y la salida se lee partiendo también en `\r` |
 | Quedaba un `.part` al cancelar | macOS no deja que el programa **liste** `Documentos`, y además yt-dlp recreaba el archivo si se borraba antes de que muriera | Se espera a que yt-dlp termine del todo y se borran por **ruta exacta** los archivos que anunció |
