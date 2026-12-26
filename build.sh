@@ -83,7 +83,11 @@ cp back/target/x86_64-pc-windows-gnu/release/instatray-back.exe "$WIN/files/Inst
 (cd dist && zip -qr InstaTray-Windows.zip InstaTray-Windows)
 echo "Built $(pwd)/dist/InstaTray-Windows.zip"
 
-codesign --force --deep -s - InstaTray.app
+# Signed with the local "InstaTray Local Signing" certificate when the login keychain has it (self-signed, made once;
+# see CLAUDE.md): macOS then keeps the Downloads/Documents permissions across builds, since they are tied to the
+# identifier + certificate. Ad-hoc otherwise (every build is a new app to macOS and asks again).
+SIGN=$(security find-identity -p codesigning 2>/dev/null | awk '/"InstaTray Local Signing"/ {print $2; exit}')
+codesign --force --deep -s "${SIGN:--}" InstaTray.app
 
 # Installed copy in ~/Applications. Not run from the repo: an app inside ~/Documents is refused every hard link
 # touching ~/Documents (macOS privacy, silently, no prompt), which "Ver" needs (QuickTime's ~/Movies link). The same

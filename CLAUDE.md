@@ -251,6 +251,12 @@ reason constants mapped in `DownloadQueue.reasonText`).
   **Never run the app from the repo** (it is inside ~/Documents): macOS silently refuses such an app every hard link
   touching ~/Documents (EPERM, no prompt; writes still work), which broke "Ver" (2026-12-26; the identical bundle
   outside Documents works). Diagnose with control `playable FILE`.
+- Signing (user approved, 2026-12-26): build.sh signs with the self-signed "InstaTray Local Signing" identity in the
+  login keychain (code signing only, 10 years, key usable by /usr/bin/codesign only; untrusted is fine for codesign),
+  so macOS keeps the Downloads/Documents permissions across builds (designated requirement = identifier +
+  certificate leaf). Without it, ad-hoc: every build is a new app and TCC asks again, blocking the thread that
+  touched the folder until answered. To recreate: `openssl req -x509` with EKU codeSigning → pkcs12 →
+  `security import … -T /usr/bin/codesign`.
 - Quit the running copy first: `pkill -f instatray-back` (only when control `queue` answers exactly `running`).
 - Rust: rustup's toolchain (`export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`; build.sh/test.sh find it), workspace
   `back/` = `engine`, `app`, `icon`. `cargo test --workspace` and `cargo clippy --workspace --all-targets` (also with
