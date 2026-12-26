@@ -4,7 +4,7 @@
 
 use crate::autostart;
 use crate::job::{Filter, JobRef, Notice};
-use crate::query::{self, QueryResult, Sort};
+use crate::query::{self, Menus, QueryResult, Sort};
 use instatray_engine::{Quality, Site};
 use std::path::PathBuf;
 
@@ -39,9 +39,9 @@ pub trait QueueHost: Send + Sync {
         job.output_text()
     }
 
-    /// The rows the window lists for a chip, the search box and an order, out of ordered.
-    fn filter(&self, status: Filter, search: &str, sort: Sort, ordered: &[JobRef]) -> QueryResult {
-        query::run(status, search, sort, ordered, crate::time::now_ms())
+    /// The rows the window lists for a chip, the search box, the site/author menus and an order, out of ordered.
+    fn filter(&self, status: Filter, search: &str, sort: Sort, menus: &Menus, ordered: &[JobRef]) -> QueryResult {
+        query::run(status, search, sort, menus, ordered, crate::time::now_ms())
     }
 }
 

@@ -133,16 +133,21 @@ reason constants mapped in `DownloadQueue.reasonText`).
     `JobRows.Clicks`), `Form` (cards/option rows of both dialogs), `Menus`, `Dialogs` (confirm), `Fonts`, `Previews`,
     `Keys` (window shortcuts; `closeWith` = Esc + ⌘W).
 - `src/Job.java` — one download: `id` (session-unique, how the channel names rows), status
-  (QUEUED/DOWNLOADING/DONE/FAILED/CANCELLED), percent, retry attempt, `notBefore`, title, `published`, yt-dlp output
-  (session only), announced destinations; persisted as TSV (10 columns: 9th title, 10th published `YYYYMMDD`/""/"-";
-  older 7/8/9-column lines still load). `bytes` (file size) is computed at load/after download, not saved.
-- Publication date (user asked): `Fetch` prints it before downloading → `Listener.published`; older DONE rows get
-  it from `DownloadQueue.startPublishedDates` (`Fetch.publishedDate`), one at a time, only while idle, 3 s apart; no
-  answer = retried next start (could be the network), gallery-dl sites = "-". Shown in the row ("publicado
-  20/12/2026") and used by the published sorts.
+  (QUEUED/DOWNLOADING/DONE/FAILED/CANCELLED), percent, retry attempt, `notBefore`, title, `published`, `author`, yt-dlp
+  output (session only), announced destinations; persisted as TSV (11 columns: 9th title, 10th published
+  `YYYYMMDD`/""/"-", 11th author/""/"-"; older 7–10-column lines still load). `bytes` (file size) is computed at load/after download, not saved.
+- Publication date and author (user asked): `Fetch` prints them before downloading (`PUBLISHED`, `AUTHOR` =
+  `Fetch.AUTHOR_FIELDS` `%(uploader,channel,creator,uploader_id)s`) → `Listener.published/author`; older DONE rows
+  missing either get both from `queue.rs` `start_details` (`Fetch.details`: one line "date TAB author"), one at a
+  time, only while idle, 3 s apart; no answer = retried next start (could be the network), what the site answered
+  without = "-", gallery-dl sites = "-" (no cheap way to ask). Shown in the row ("publicado 20/12/2026 por X"),
+  used by the published sorts and the author menu/search.
 - Search and order (user asked: "un filtro complejo que en el front se debe poder ver sencillo"): `JobQuery` (words
-  → sites (OR) / hoy·ayer·semana·mes·año / borrados / -word / "phrase"; `Sort` NEWEST…SIZE, unfinished rows stay
-  on top; setting `sort`) runs in the back: the window's search box + sort `Choice` under the chips call
+  → sites (OR) / @author / hoy·ayer·semana·mes·año / borrados / -word / "phrase"; `Sort` NEWEST…SIZE, unfinished
+  rows stay on top; setting `sort`) runs in the back (`query.rs`; `JobQuery.java` = same rules for previews, tests
+  on both sides with the same cases). Site and author menus next to the sort (user asked: "filtros por source, por
+  autor"; session only): `JobQuery.Menus`, options + counts come back as `filtered.sites/authors` (each counted with
+  the other menu, ≤ 50 authors). Window minimum width 660 for the box + three menus. the window's search box + sort `Choice` under the chips call
   `QueueHost.filter`, which `RemoteHost` sends as `filter` in `state` and gets back as `filtered`. Bulk footer
   actions only touch the shown rows.
 - `src/DownloadsWindow.java` — the only window: link field, filter chips, one painted row per job (buttons in a fixed
@@ -330,7 +335,9 @@ reason constants mapped in `DownloadQueue.reasonText`).
   with the window edge (user moved the icon column left for that); the toolbar's Descargar/Ajustes sit exactly over
   the blue/plain columns. Also:
   "borrar todas" as discreet footer text that depends on the filter (a red standalone button was rejected).
-  "Borrar"/"Quitar" never delete files. Follows system light/dark mode unless Ajustes → Tema fixes one.
+  🗑 on a finished row (user asked, 2026-12-26): first click = "Borrar archivo" (`DELETE_FILE`, confirm, No by
+  default; the row stays as gone), next click = "Borrar de la lista" (`DELETE`, confirm, Yes by default); the Delete
+  key also confirms. Footer "Borrar/Quitar todas" never delete files. Follows system light/dark mode unless Ajustes → Tema fixes one.
 - Tray tooltip: live "Site · title — 45% · 2.1 MB/s · quedan 0:12 · +N en cola" (`tooltip()`, throttled
   `refreshTooltip()`); yt-dlp gives title/speed/eta via `--print before_dl:TITLE …` (+ `--no-simulate`) and the
   progress template; back to "sin descargas" when idle.

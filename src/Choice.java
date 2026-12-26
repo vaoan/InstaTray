@@ -4,13 +4,13 @@ import javax.swing.*;
 /** A pop-up menu as a clear glass pill: "2 veces ⌄"; the options open in a menu under it. */
 final class Choice<T> extends JComponent {
     java.util.function.Consumer<T> onChange = v -> {};
-    private final T[] options;
+    private java.util.List<T> options;
     private final java.util.function.Function<T, String> text;
     private T value;
     private boolean hover;
 
     Choice(T[] options, java.util.function.Function<T, String> text) {
-        this.options = options;
+        this.options = java.util.List.of(options);
         this.text = text;
         value = options[0];
         setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -48,6 +48,13 @@ final class Choice<T> extends JComponent {
         return value;
     }
 
+    /** New options (the window's site and author menus follow the list); the value stays as it is. */
+    void setOptions(java.util.List<T> options) {
+        if (options.equals(this.options)) return;
+        this.options = java.util.List.copyOf(options);
+        repaint(); // labels may carry counts
+    }
+
     void set(T v) {
         value = v;
         repaint();
@@ -72,7 +79,9 @@ final class Choice<T> extends JComponent {
         g.setFont(Fonts.BASE);
         FontMetrics fm = g.getFontMetrics();
         g.setColor(p.buttonText());
-        g.drawString(text.apply(value), 14, (getHeight() - 2 + fm.getAscent() - fm.getDescent()) / 2);
+        // long author names give way to the chevron
+        g.drawString(PillButton.ellipsize(text.apply(value), fm, getWidth() - 14 - 30), 14,
+                (getHeight() - 2 + fm.getAscent() - fm.getDescent()) / 2);
         // chevron
         double cx = getWidth() - 17, cy = (getHeight() - 2) / 2.0;
         g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));

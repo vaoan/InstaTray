@@ -15,7 +15,7 @@ enum Glyph {
             case REVEAL -> MAGNIFIER;
             case OPEN_PAGE -> GLOBE;
             case RETRY -> RETRY;
-            case DELETE -> TRASH;
+            case DELETE, DELETE_FILE -> TRASH;
             case ACTIONS -> MORE;
         };
     }

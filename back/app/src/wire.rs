@@ -34,6 +34,7 @@ pub fn job(j: &JobRef) -> Value {
         "attempt": s.attempt,
         "title": s.title,
         "published": s.published,
+        "author": s.author,
         "speed": s.speed,
         "eta": s.eta,
         "bytes": s.bytes,

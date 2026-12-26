@@ -44,11 +44,14 @@ interface QueueHost {
     void redownload(Job job);
 
     /**
-     * The rows the window lists for a status chip, the search box and an order (JobQuery), out of ordered (the queue,
-     * then finished, newest first). Answered by the back: the front's host sends the query with each state.
+     * The rows the window lists for a status chip, the search box, the site/author menus and an order (JobQuery),
+     * out of ordered (the queue, then finished, newest first). Answered by the back: the front's host sends the query
+     * with each state.
      */
-    default JobQuery.Result filter(JobView.Filter status, String search, JobQuery.Sort sort, List<Job> ordered) {
-        return JobQuery.run(status, search, sort, ordered, System.currentTimeMillis(), java.time.ZoneId.systemDefault());
+    default JobQuery.Result filter(JobView.Filter status, String search, JobQuery.Sort sort, JobQuery.Menus menus,
+                                   List<Job> ordered) {
+        return JobQuery.run(status, search, sort, menus, ordered, System.currentTimeMillis(),
+                java.time.ZoneId.systemDefault());
     }
 
     /** "Ver" / "Abrir página": a file (macOS: through Opener.playablePath) or a web address. Done by the back. */

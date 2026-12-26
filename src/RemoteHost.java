@@ -49,6 +49,7 @@ final class RemoteHost implements QueueHost, IntakeHost, ActionsHost, SetupHost 
     private JobView.Filter filterStatus = JobView.Filter.ALL; // guarded by this
     private String filterText = ""; // guarded by this
     private JobQuery.Sort filterSort = JobQuery.Sort.NEWEST; // guarded by this
+    private JobQuery.Menus filterMenus = JobQuery.Menus.ALL; // guarded by this
     private JobQuery.Result filtered; // guarded by this
     private volatile long stateAt = 0;
     private Consumer<String> onEvent = e -> {
@@ -227,6 +228,8 @@ final class RemoteHost implements QueueHost, IntakeHost, ActionsHost, SetupHost 
         f.put("status", filterStatus.name());
         f.put("text", filterText);
         f.put("sort", filterSort.name());
+        f.put("site", filterMenus.site() == null ? "" : filterMenus.site().name());
+        f.put("author", filterMenus.author());
         Map<String, Object> m = call("state", "filter", f);
         stateAt = System.currentTimeMillis();
         if (m == null) return;
@@ -247,7 +250,21 @@ final class RemoteHost implements QueueHost, IntakeHost, ActionsHost, SetupHost 
             Map<JobView.Filter, Integer> counts = new java.util.EnumMap<>(JobView.Filter.class);
             Map<String, Object> cm = Json.obj(fm, "counts");
             for (JobView.Filter x : JobView.Filter.values()) counts.put(x, cm == null ? 0 : (int) Json.num(cm, x.name(), 0));
-            filtered = new JobQuery.Result(rows(Json.list(fm, "shown")), counts, Json.str(fm, "summary", ""));
+            Map<instatray.core.Site, Integer> sites = new LinkedHashMap<>();
+            for (Object o : Json.list(fm, "sites")) {
+                if (!(o instanceof Map<?, ?>)) continue;
+                @SuppressWarnings("unchecked") Map<String, Object> e = (Map<String, Object>) o;
+                instatray.core.Site s = Wire.site(Json.str(e, "site", ""));
+                if (s != null) sites.put(s, (int) Json.num(e, "count", 0));
+            }
+            Map<String, Integer> authors = new LinkedHashMap<>();
+            for (Object o : Json.list(fm, "authors")) {
+                if (!(o instanceof Map<?, ?>)) continue;
+                @SuppressWarnings("unchecked") Map<String, Object> e = (Map<String, Object>) o;
+                String name = Json.str(e, "name", "");
+                if (!name.isEmpty()) authors.put(name, (int) Json.num(e, "count", 0));
+            }
+            filtered = new JobQuery.Result(rows(Json.list(fm, "shown")), counts, Json.str(fm, "summary", ""), sites, authors);
         }
         Prefs p = prefs;
         if (p != null) p.refresh(props(m));
@@ -297,17 +314,19 @@ final class RemoteHost implements QueueHost, IntakeHost, ActionsHost, SetupHost 
     }
 
     @Override public synchronized JobQuery.Result filter(JobView.Filter status, String search, JobQuery.Sort sort,
-                                                         List<Job> ordered) {
+                                                         JobQuery.Menus menus, List<Job> ordered) {
         String text = search == null ? "" : search;
-        if (status != filterStatus || !text.equals(filterText) || sort != filterSort || filtered == null) {
+        if (status != filterStatus || !text.equals(filterText) || sort != filterSort || !menus.equals(filterMenus)
+                || filtered == null) {
             filterStatus = status;
             filterText = text;
             filterSort = sort;
+            filterMenus = menus;
             refresh(true);
         } else {
             refresh(false);
         }
-        if (filtered == null) return QueueHost.super.filter(status, text, sort, ordered); // the back did not answer
+        if (filtered == null) return QueueHost.super.filter(status, text, sort, menus, ordered); // the back did not answer
         return filtered;
     }
 

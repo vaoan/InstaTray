@@ -94,6 +94,11 @@ final class FetchOutput {
             if (date != null) l.published(date);
             return true;
         }
+        if (line.startsWith(Fetch.AUTHOR_PREFIX)) {
+            String author = Fetch.author(line.substring(Fetch.AUTHOR_PREFIX.length()));
+            if (author != null) l.author(author);
+            return true;
+        }
         if (line.startsWith(Fetch.FOUND_PREFIX)) {
             remember(line);
             l.line(line);

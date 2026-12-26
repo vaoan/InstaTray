@@ -40,7 +40,7 @@ public class JavaParity {
                         for (Link l : Links.find(x)) links.add(l.site() + " " + l.key() + " " + l.url());
                         yield "find=" + list(links) + " other=" + list(Links.otherCandidates(x)) + " html=" + Links.looksLikeHtml(x)
                             + " host=" + esc(Links.host(x)) + " base=" + esc(Links.baseDomain(Links.host(x)))
-                            + " left=" + Fetch.isLeftover(x) + " cc=" + Fetch.isCookieCopy(x) + " up=" + esc(Fetch.uploadDate(x))
+                            + " left=" + Fetch.isLeftover(x) + " cc=" + Fetch.isCookieCopy(x) + " up=" + esc(Fetch.uploadDate(x)) + " au=" + esc(Fetch.author(x))
                             + " abs=" + Fetch.isAbsolutePath(x);
                     }
                     case "key" -> {

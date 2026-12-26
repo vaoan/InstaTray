@@ -75,7 +75,46 @@ public class JobQueryTest {
         T.eq("publishedShown", "20/12/2026", JobView.publishedDate("20261220"));
         pan.missing = false;
         T.check("subtitleHasPublished", JobView.subtitle(pan, 0, NOW).contains("publicado 01/11/2026"), JobView.subtitle(pan, 0, NOW));
+        pan.author = "horse dentist";
+        T.check("subtitleHasAuthor", JobView.subtitle(pan, 0, NOW).endsWith("publicado 01/11/2026 por horse dentist"),
+                JobView.subtitle(pan, 0, NOW));
+        authorsAndMenus();
         T.done();
+    }
+
+    /** Same cases as back/app/src/query.rs authors_and_menus: both sides answer alike. */
+    static void authorsAndMenus() {
+        Job x1 = job(Site.X, "x:1", NOW - H, Job.Status.DONE, "uno"), x2 = job(Site.X, "x:2", NOW - 2 * H, Job.Status.DONE, "dos"),
+                y3 = job(Site.YOUTUBE, "yt:3", NOW - 3 * H, Job.Status.DONE, "tres"),
+                y4 = job(Site.YOUTUBE, "yt:4", NOW - 4 * H, Job.Status.FAILED, "cuatro"),
+                t5 = job(Site.TIKTOK, "tt:5", NOW - 5 * H, Job.Status.DONE, "cinco");
+        x1.author = "horse dentist";
+        x2.author = "Señor Gato";
+        y3.author = "horse dentist";
+        t5.author = "-";
+        List<Job> all = List.of(x1, x2, y3, y4, t5);
+        T.eq("@author", List.of("x:1", "yt:3"), keys(run("@horse", JobView.Filter.ALL, all)));
+        T.eq("@accents", List.of("x:2"), keys(run("@senor", JobView.Filter.ALL, all)));
+        T.eq("@quoted", List.of("x:1", "x:2", "yt:3"), keys(run("@\"horse dentist\" @gato", JobView.Filter.ALL, all)));
+        T.check("@summary", JobQuery.run(JobView.Filter.ALL, "@horse youtube", JobQuery.Sort.NEWEST, all, NOW, ZONE)
+                .summary().startsWith("YouTube · @horse"), "");
+        T.eq("@dash", List.of(), keys(run("@-", JobView.Filter.ALL, all)));
+        T.eq("wordFindsAuthor", List.of("x:1", "yt:3"), keys(run("dentist", JobView.Filter.ALL, all)));
+        JobQuery.Result r = JobQuery.run(JobView.Filter.ALL, "", JobQuery.Sort.NEWEST, JobQuery.Menus.ALL, all, NOW, ZONE);
+        T.eq("sites", List.of(Site.X, Site.YOUTUBE, Site.TIKTOK), List.copyOf(r.sites().keySet()));
+        T.eq("siteCounts", List.of(2, 2, 1), List.copyOf(r.sites().values()));
+        T.eq("authors", List.of("horse dentist", "Señor Gato"), List.copyOf(r.authors().keySet()));
+        T.eq("noMenuNoSummary", "", r.summary());
+        r = JobQuery.run(JobView.Filter.ALL, "", JobQuery.Sort.NEWEST, new JobQuery.Menus(Site.X, ""), all, NOW, ZONE);
+        T.eq("menuSite", List.of("x:1", "x:2"), keys(r.shown()));
+        T.eq("menuSiteAuthors", List.of(1, 1), List.copyOf(r.authors().values()));
+        T.check("menuSummary", r.summary().endsWith("2 de 5") && !r.summary().contains("—"), r.summary());
+        JobQuery.Menus horse = new JobQuery.Menus(null, "horse dentist");
+        r = JobQuery.run(JobView.Filter.ALL, "", JobQuery.Sort.NEWEST, horse, all, NOW, ZONE);
+        T.eq("menuAuthor", List.of("x:1", "yt:3"), keys(r.shown()));
+        T.eq("menuAuthorSites", List.of(Site.X, Site.YOUTUBE), List.copyOf(r.sites().keySet()));
+        r = JobQuery.run(JobView.Filter.FAILED, "", JobQuery.Sort.NEWEST, horse, all, NOW, ZONE);
+        T.check("menuChipCounts", r.counts().get(JobView.Filter.DONE) == 2 && r.shown().isEmpty(), "");
     }
 
     static List<Job> run(String q, JobView.Filter f, List<Job> all) {

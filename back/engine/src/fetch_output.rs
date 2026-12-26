@@ -118,6 +118,12 @@ impl FetchOutput {
             }
             return true;
         }
+        if let Some(a) = line.strip_prefix(fetch::AUTHOR_PREFIX) {
+            if let Some(author) = fetch::author(Some(a)) {
+                l.author(&author);
+            }
+            return true;
+        }
         if line.starts_with(fetch::FOUND_PREFIX) {
             self.remember(line);
             l.line(line);

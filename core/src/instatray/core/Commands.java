@@ -58,6 +58,7 @@ final class Commands {
                 "--print", "after_move:filepath",
                 "--print", "before_dl:" + Fetch.TITLE_PREFIX + "%(title)s",
                 "--print", "before_dl:" + Fetch.PUBLISHED_PREFIX + "%(upload_date)s",
+                "--print", "before_dl:" + Fetch.AUTHOR_PREFIX + Fetch.AUTHOR_FIELDS,
                 "--no-simulate");
     }
 
@@ -106,6 +107,15 @@ final class Commands {
     static List<String> publishedDate(Fetch.Request r, Tools tools, Path cookiesCopy) {
         List<String> cmd = new ArrayList<>(List.of(tools.ytDlp(), "--no-warnings", "--no-playlist",
                 "--skip-download", "--print", "%(upload_date)s"));
+        if (catchAll(r.link().site())) cmd.addAll(List.of("--playlist-items", "1"));
+        if (cookiesCopy != null) cmd.addAll(List.of("--cookies", cookiesCopy.toString()));
+        return endingWithUrl(cmd, r);
+    }
+
+    /** The command line of {@link Fetch#details}: "date TAB author" on one line, nothing downloaded. */
+    static List<String> details(Fetch.Request r, Tools tools, Path cookiesCopy) {
+        List<String> cmd = new ArrayList<>(List.of(tools.ytDlp(), "--no-warnings", "--no-playlist",
+                "--skip-download", "--print", "%(upload_date)s\t" + Fetch.AUTHOR_FIELDS));
         if (catchAll(r.link().site())) cmd.addAll(List.of("--playlist-items", "1"));
         if (cookiesCopy != null) cmd.addAll(List.of("--cookies", cookiesCopy.toString()));
         return endingWithUrl(cmd, r);

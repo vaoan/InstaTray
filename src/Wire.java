@@ -43,6 +43,7 @@ final class Wire {
         j.attempt = (int) Json.num(m, "attempt", 0);
         j.title = Json.str(m, "title", "");
         j.published = Json.str(m, "published", "");
+        j.author = Json.str(m, "author", "");
         j.speed = Json.str(m, "speed", "");
         j.eta = Json.str(m, "eta", "");
         j.bytes = Json.num(m, "bytes", -1);

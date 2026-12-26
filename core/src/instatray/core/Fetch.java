@@ -29,6 +29,10 @@ public final class Fetch {
     public static final String TITLE_PREFIX = "TITLE ";
     /** Line yt-dlp prints before downloading: when the site published the video ("PUBLISHED 20261220"). */
     public static final String PUBLISHED_PREFIX = "PUBLISHED ";
+    /** Line yt-dlp prints before downloading: who posted the video ("AUTHOR horse dentist"). */
+    public static final String AUTHOR_PREFIX = "AUTHOR ";
+    /** yt-dlp's output template for the author: the first of these fields the site gives. */
+    public static final String AUTHOR_FIELDS = "%(uploader,channel,creator,uploader_id)s";
     /**
      * EMBED downloads print what the Generic extractor found on a line starting with this (passed to Listener.line):
      * "extractor · format · protocol · resolution · size · url".
@@ -101,6 +105,10 @@ public final class Fetch {
 
         /** When the site published the video, "YYYYMMDD" (yt-dlp's upload_date); not called when it doesn't say. */
         default void published(String yyyymmdd) {
+        }
+
+        /** Who posted the video (yt-dlp's uploader, else channel, creator, uploader id); not called when unknown. */
+        default void author(String name) {
         }
 
         /** Every other output line of the tool (progress and title lines excluded), as printed. */
@@ -251,6 +259,30 @@ public final class Fetch {
     }
 
     /** "20261220" when the text is a plausible yt-dlp upload_date, else null ("NA", empty, noise). */
+    /** A video's publication date and author, each null when the site doesn't say. */
+    public record Details(String published, String author) {
+    }
+
+    /**
+     * Publication date and author, asked without downloading (with the request's cookies). null = no answer (no
+     * yt-dlp, gallery-dl site, video gone, no network, past the limit: 45 s when the request has none); a Details
+     * with null fields = the site answered without them.
+     */
+    public static Details details(Request r, Tools tools) throws InterruptedException {
+        return Media.details(r, tools);
+    }
+
+    /** The command line of {@link #details}: one line "date TAB author", nothing downloaded. */
+    public static List<String> detailsCommand(Request r, Tools tools, Path cookiesCopy) {
+        return Commands.details(r, tools, cookiesCopy);
+    }
+
+    /** The author as yt-dlp printed it, or null when it gave none (blank, "NA"). */
+    public static String author(String text) {
+        String t = text == null ? "" : text.strip();
+        return t.isEmpty() || t.equals("NA") ? null : t;
+    }
+
     public static String uploadDate(String text) {
         String t = text == null ? "" : text.strip();
         return t.matches("(19|20)\\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])") ? t : null;

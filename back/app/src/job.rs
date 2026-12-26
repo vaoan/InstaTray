@@ -114,6 +114,8 @@ pub struct JobState {
     pub title: String,
     /// When the site published the video, "YYYYMMDD"; "" not known yet, "-" the site doesn't say.
     pub published: String,
+    /// Who posted the video; "" not known yet, "-" the site doesn't say (or it can't be asked: gallery-dl).
+    pub author: String,
     pub speed: String,
     pub eta: String,
     /// Size of the first downloaded file in bytes, -1 when unknown or missing (not persisted).
@@ -131,6 +133,10 @@ impl JobState {
 
     pub fn has_published(&self) -> bool {
         self.published.len() == 8
+    }
+
+    pub fn has_author(&self) -> bool {
+        !self.author.is_empty() && self.author != "-"
     }
 }
 
@@ -161,6 +167,7 @@ impl Job {
                 attempt: 0,
                 title: String::new(),
                 published: String::new(),
+                author: String::new(),
                 speed: String::new(),
                 eta: String::new(),
                 bytes: -1,
@@ -225,6 +232,7 @@ impl Job {
             clean(&s.page),
             clean(&s.title),
             clean(&s.published),
+            clean(&s.author),
         ]
         .join("\t")
     }
@@ -252,6 +260,9 @@ impl Job {
             }
             if f.len() > 9 {
                 s.published = f[9].to_string();
+            }
+            if f.len() > 10 {
+                s.author = f[10].to_string();
             }
         }
         Some(job)
@@ -334,12 +345,16 @@ mod tests {
 
     #[test]
     fn tsv_round_trip_and_old_lines() {
-        let line = "1700000000000\tyt:abc\thttps://youtu.be/abc\tYOUTUBE\tDONE\tok\t/a.mp4|/b.mp4\t\tPan casero\t20261220";
+        let line = "1700000000000\tyt:abc\thttps://youtu.be/abc\tYOUTUBE\tDONE\tok\t/a.mp4|/b.mp4\t\tPan casero\t20261220\thorse dentist";
         let j = Job::from_line(line).unwrap();
         assert_eq!(j.to_line(), line);
         let s = j.snapshot();
         assert_eq!(s.files, vec!["/a.mp4", "/b.mp4"]);
         assert!(s.has_published());
+        assert!(s.has_author() && s.author == "horse dentist");
+        // 10 columns (before the author): not known yet
+        let ten = Job::from_line(&line[..line.rfind('\t').unwrap()]).unwrap().snapshot();
+        assert!(ten.author.is_empty() && !ten.has_author() && ten.has_published());
         let old = Job::from_line("1\tyt:abc\thttps://youtu.be/abc\tYOUTUBE\tDOWNLOADING\tx\t").unwrap();
         let s = old.snapshot();
         assert_eq!(s.status, Status::QUEUED);
@@ -359,7 +374,7 @@ mod tests {
     fn clean_and_output() {
         let j = Job::new(Link::new(Site::YOUTUBE, "yt:a".into(), "https://youtu.be/a".into()), 5);
         j.state().title = "a\tb\nc".into();
-        assert!(j.to_line().ends_with("\ta b c\t"));
+        assert!(j.to_line().ends_with("\ta b c\t\t"));
         for i in 0..410 {
             j.add_output(&i.to_string());
         }

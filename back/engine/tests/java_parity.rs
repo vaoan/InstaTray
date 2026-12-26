@@ -60,7 +60,7 @@ fn answer(f: &[&str]) -> String {
             let found: Vec<String> =
                 links::find(&x).iter().map(|l| format!("{} {} {}", l.site.name(), l.key, l.url)).collect();
             format!(
-                "find={} other={} html={} host={} base={} left={} cc={} up={} abs={}",
+                "find={} other={} html={} host={} base={} left={} cc={} up={} au={} abs={}",
                 list(&found),
                 list(&links::other_candidates(&x)),
                 links::looks_like_html(&x),
@@ -69,6 +69,7 @@ fn answer(f: &[&str]) -> String {
                 fetch::is_leftover(&x),
                 fetch::is_cookie_copy(&x),
                 esc(fetch::upload_date(Some(&x)).as_deref()),
+                esc(fetch::author(Some(&x)).as_deref()),
                 fetch::is_absolute_path(&x)
             )
         }

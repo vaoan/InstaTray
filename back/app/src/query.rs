@@ -3,10 +3,12 @@
 //! - a site name ("youtube", "tiktok", "x"…): only those sites (several = any of them);
 //! - a time word: hoy/today, ayer/yesterday, semana/week (7 days), mes/month (30 days), año/year (365 days);
 //! - borrados/borrado/missing: finished downloads whose file is gone;
+//! - @name / @"two words": posted by an author whose name contains it (several = any of them);
 //! - -word: rows that do NOT contain it; "two words": that exact phrase;
 //! - anything else: must appear in the title, link, file name, message or site (accents and case ignored).
 //!
-//! Combined with the status chip.
+//! Combined with the status chip and the window's two menus (one site, one author: `Menus`), which also get their
+//! choices from here (`Facets`).
 
 use crate::job::{Filter, JobRef, JobState};
 use crate::lang::{self, t};
@@ -63,6 +65,8 @@ impl Sort {
 #[derive(Debug, Default)]
 pub struct Parsed {
     pub sites: Vec<Site>,
+    /// Folded parts of author names (@name).
+    pub authors: Vec<String>,
     pub since: Option<Since>,
     pub missing: bool,
     pub words: Vec<String>,
@@ -71,15 +75,29 @@ pub struct Parsed {
 
 impl Parsed {
     pub fn is_empty(&self) -> bool {
-        self.sites.is_empty() && self.since.is_none() && !self.missing && self.words.is_empty() && self.excluded.is_empty()
+        self.sites.is_empty() && self.authors.is_empty() && self.since.is_none() && !self.missing && self.words.is_empty() && self.excluded.is_empty()
     }
 }
 
-/// shown: the rows to list, in order; counts: per chip, with the search applied; summary: "" when no search.
+/// The window's menus under the search box: one site and one author (exact name), None / "" = all.
+#[derive(Debug, Default, Clone)]
+pub struct Menus {
+    pub site: Option<Site>,
+    pub author: String,
+}
+
+/// Most authors a menu lists (the most frequent; the chosen one always): the search box reaches the rest (@name).
+pub const MAX_AUTHORS: usize = 50;
+
+/// shown: the rows to list, in order; counts: per chip, with the search and menus applied; summary: "" when no
+/// search and no menu; sites / authors: what each menu offers, with how many rows each would show (the search,
+/// the other menu applied; the chip not), most first.
 pub struct QueryResult {
     pub shown: Vec<JobRef>,
     pub counts: HashMap<Filter, usize>,
     pub summary: String,
+    pub sites: Vec<(Site, usize)>,
+    pub authors: Vec<(String, usize)>,
 }
 
 /// A job as the search reads it: its fixed part and a snapshot of its state.
@@ -88,17 +106,45 @@ struct Row<'a> {
     s: JobState,
 }
 
-pub fn run(status: Filter, text: &str, sort: Sort, ordered: &[JobRef], now: i64) -> QueryResult {
-    run_in(status, text, sort, ordered, now, &Local)
+pub fn run(status: Filter, text: &str, sort: Sort, menus: &Menus, ordered: &[JobRef], now: i64) -> QueryResult {
+    run_in(status, text, sort, menus, ordered, now, &Local)
 }
 
-pub fn run_in<Tz: TimeZone>(status: Filter, text: &str, sort: Sort, ordered: &[JobRef], now: i64, zone: &Tz) -> QueryResult {
+pub fn run_in<Tz: TimeZone>(
+    status: Filter,
+    text: &str,
+    sort: Sort,
+    menus: &Menus,
+    ordered: &[JobRef],
+    now: i64,
+    zone: &Tz,
+) -> QueryResult {
     let p = parse(text);
     let mut counts: HashMap<Filter, usize> = Filter::VALUES.iter().map(|f| (*f, 0)).collect();
     let mut shown = Vec::new();
+    let mut sites: Vec<(Site, usize)> = Vec::new();
+    let mut authors: Vec<(String, usize)> = Vec::new();
+    let tally = |list: &mut Vec<(String, usize)>, name: &str| match list.iter_mut().find(|(n, _)| n == name) {
+        Some(e) => e.1 += 1,
+        None => list.push((name.to_string(), 1)),
+    };
     for job in ordered {
         let row = Row { job, s: job.snapshot() };
         if !matches(&p, &row, now, zone) {
+            continue;
+        }
+        let site_ok = menus.site.is_none_or(|s| s == job.link.site);
+        let author_ok = menus.author.is_empty() || menus.author == row.s.author;
+        if author_ok {
+            match sites.iter_mut().find(|(s, _)| *s == job.link.site) {
+                Some(e) => e.1 += 1,
+                None => sites.push((job.link.site, 1)),
+            }
+        }
+        if site_ok && row.s.has_author() {
+            tally(&mut authors, &row.s.author);
+        }
+        if !site_ok || !author_ok {
             continue;
         }
         for f in Filter::VALUES {
@@ -112,8 +158,21 @@ pub fn run_in<Tz: TimeZone>(status: Filter, text: &str, sort: Sort, ordered: &[J
     }
     let n = shown.len();
     let shown = sorted(shown, sort);
-    let summary = if p.is_empty() { String::new() } else { summary(&p, n, ordered.len()) };
-    QueryResult { shown, counts, summary }
+    let summary = if p.is_empty() && menus.site.is_none() && menus.author.is_empty() {
+        String::new()
+    } else {
+        summary(&p, n, ordered.len())
+    };
+    sites.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.label().cmp(b.0.label())));
+    authors.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| fold(&a.0).cmp(&fold(&b.0))));
+    let chosen = authors.iter().position(|(a, _)| *a == menus.author);
+    if let Some(i) = chosen.filter(|i| *i >= MAX_AUTHORS) {
+        let keep = authors.remove(i);
+        authors.truncate(MAX_AUTHORS - 1);
+        authors.push(keep);
+    }
+    authors.truncate(MAX_AUTHORS);
+    QueryResult { shown, counts, summary, sites, authors }
 }
 
 /// The unfinished rows first as they came (queue order), then the finished ones in the chosen order.
@@ -147,17 +206,24 @@ fn sorted(rows: Vec<Row>, sort: Sort) -> Vec<JobRef> {
 
 fn token() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r#"(-?)"([^"]*)"?|(\S+)"#).unwrap())
+    R.get_or_init(|| Regex::new(r#"(-?@?)"([^"]*)"?|(\S+)"#).unwrap())
 }
 
 pub fn parse(text: &str) -> Parsed {
     let mut p = Parsed::default();
     for m in token().captures_iter(text) {
         if let Some(phrase) = m.get(2) {
-            // "a phrase", or -"a phrase"
+            // "a phrase", -"a phrase", or @"an author"
             let phrase = fold(phrase.as_str()).trim().to_string();
+            let prefix = m.get(1).map_or("", |g| g.as_str());
+            if prefix.ends_with('@') {
+                if !phrase.is_empty() {
+                    p.authors.push(phrase);
+                }
+                continue;
+            }
             if !phrase.is_empty() {
-                if m.get(1).is_none_or(|g| g.as_str().is_empty()) {
+                if prefix.is_empty() {
                     p.words.push(phrase);
                 } else {
                     p.excluded.push(phrase);
@@ -168,6 +234,10 @@ pub fn parse(text: &str) -> Parsed {
         let raw = m.get(3).unwrap().as_str();
         if raw.chars().count() > 1 && raw.starts_with('-') {
             p.excluded.push(fold(&raw[1..]));
+            continue;
+        }
+        if raw.chars().count() > 1 && raw.starts_with('@') {
+            p.authors.push(fold(&raw[1..]));
             continue;
         }
         let w = fold(raw);
@@ -192,6 +262,12 @@ fn matches<Tz: TimeZone>(p: &Parsed, r: &Row, now: i64, zone: &Tz) -> bool {
     }
     if p.missing && !r.s.missing {
         return false;
+    }
+    if !p.authors.is_empty() {
+        let author = fold(&r.s.author);
+        if !r.s.has_author() || !p.authors.iter().any(|a| author.contains(a.as_str())) {
+            return false;
+        }
     }
     if let Some(s) = p.since {
         let (from, to) = range(s, now, zone);
@@ -226,8 +302,9 @@ pub fn range<Tz: TimeZone>(s: Since, now: i64, zone: &Tz) -> (i64, i64) {
 fn haystack(r: &Row) -> String {
     let j = r.job;
     let mut sb = format!(
-        "{} {} {} {} {} {} {} {}",
+        "{} {} {} {} {} {} {} {} {}",
         r.s.title,
+        if r.s.has_author() { r.s.author.as_str() } else { "" },
         j.link.url,
         j.link.key,
         r.s.page,
@@ -283,6 +360,9 @@ pub fn summary(p: &Parsed, shown: usize, total: usize) -> String {
         let names: Vec<String> = p.sites.iter().map(|s| t(names::folder_name(*s))).collect();
         parts.push(names.join(&t(" o ")));
     }
+    for a in &p.authors {
+        parts.push(format!("@{a}"));
+    }
     match p.since {
         Some(Since::Today) => parts.push(t("hoy")),
         Some(Since::Yesterday) => parts.push(t("ayer")),
@@ -300,7 +380,12 @@ pub fn summary(p: &Parsed, shown: usize, total: usize) -> String {
     for w in &p.excluded {
         parts.push(lang::f("sin «%s»", &[w]));
     }
-    format!("{} — {}", parts.join(" · "), lang::f("%d de %d", &[&shown, &total]))
+    let count = lang::f("%d de %d", &[&shown, &total]);
+    if parts.is_empty() {
+        count // only the menus: they show what they chose
+    } else {
+        format!("{} — {count}", parts.join(" · "))
+    }
 }
 
 #[cfg(test)]
@@ -360,18 +445,18 @@ mod tests {
     }
 
     fn q(text: &str, f: Filter, all: &[JobRef]) -> Vec<String> {
-        keys(&run_in(f, text, Sort::NEWEST, all, now(), &zone()).shown)
+        keys(&run_in(f, text, Sort::NEWEST, &Menus::default(), all, now(), &zone()).shown)
     }
 
     fn sort(s: Sort, all: &[JobRef]) -> Vec<String> {
-        keys(&run_in(Filter::ALL, "", s, all, now(), &zone()).shown)
+        keys(&run_in(Filter::ALL, "", s, &Menus::default(), all, now(), &zone()).shown)
     }
 
     #[test]
     fn search() {
         let all = all();
         assert_eq!(q("", Filter::ALL, &all), keys(&all));
-        assert_eq!(run_in(Filter::ALL, " ", Sort::NEWEST, &all, now(), &zone()).summary, "");
+        assert_eq!(run_in(Filter::ALL, " ", Sort::NEWEST, &Menus::default(), &all, now(), &zone()).summary, "");
         assert_eq!(q("PAN", Filter::ALL, &all), ["yt:pan", "ig:2"]);
         assert_eq!(q("cómo", Filter::ALL, &all), ["yt:pan"]);
         assert_eq!(q("gato pan", Filter::ALL, &all), ["ig:2"]);
@@ -391,12 +476,12 @@ mod tests {
         assert_eq!(q("pan", Filter::DONE, &all), ["yt:pan"]);
         assert_eq!(q("tiktok ayer baile", Filter::DONE, &all), ["tt:1"]);
 
-        let r = run_in(Filter::DONE, "pan", Sort::NEWEST, &all, now(), &zone());
+        let r = run_in(Filter::DONE, "pan", Sort::NEWEST, &Menus::default(), &all, now(), &zone());
         assert_eq!(r.counts[&Filter::ALL], 2);
         assert_eq!(r.counts[&Filter::FAILED], 1);
         assert_eq!(r.counts[&Filter::DONE], 1);
         assert!(r.summary.contains("«pan»") && r.summary.ends_with("1 de 6"), "{}", r.summary);
-        let s2 = run_in(Filter::ALL, "youtube tiktok hoy -gato", Sort::NEWEST, &all, now(), &zone()).summary;
+        let s2 = run_in(Filter::ALL, "youtube tiktok hoy -gato", Sort::NEWEST, &Menus::default(), &all, now(), &zone()).summary;
         assert!(s2.starts_with("YouTube o TikTok · hoy · sin «gato»"), "{s2}");
     }
 
@@ -411,5 +496,69 @@ mod tests {
         assert_eq!(sort(Sort::SIZE, &all), ["twvod:9", "yt:q", "tt:1", "yt:pan", "ig:2", "x:3"]);
         assert_eq!(Sort::parse("title"), Sort::TITLE);
         assert_eq!(Sort::parse("nope"), Sort::NEWEST);
+    }
+
+    #[test]
+    fn authors_and_menus() {
+        let rows = [
+            job(Site::X, "x:1", now() - H, Status::DONE, "uno"),
+            job(Site::X, "x:2", now() - 2 * H, Status::DONE, "dos"),
+            job(Site::YOUTUBE, "yt:3", now() - 3 * H, Status::DONE, "tres"),
+            job(Site::YOUTUBE, "yt:4", now() - 4 * H, Status::FAILED, "cuatro"),
+            job(Site::TIKTOK, "tt:5", now() - 5 * H, Status::DONE, "cinco"),
+        ];
+        for (j, a) in rows.iter().zip(["horse dentist", "Señor Gato", "horse dentist", "", "-"]) {
+            j.state().author = a.to_string();
+        }
+        let all: Vec<JobRef> = rows.to_vec();
+        let go = |text: &str, menus: &Menus| run_in(Filter::ALL, text, Sort::NEWEST, menus, &all, now(), &zone());
+        let ids = |r: &QueryResult| keys(&r.shown);
+        // @name: part of the name, accents and case ignored; quotes for spaces; several = any
+        assert_eq!(ids(&go("@horse", &Menus::default())), ["x:1", "yt:3"]);
+        assert_eq!(ids(&go("@senor", &Menus::default())), ["x:2"]);
+        assert_eq!(ids(&go("@\"horse dentist\" @gato", &Menus::default())), ["x:1", "x:2", "yt:3"]);
+        assert!(go("@horse youtube", &Menus::default()).summary.starts_with("YouTube · @horse"));
+        // "-" and unknown authors never match an author, but plain words find authors too
+        assert_eq!(ids(&go("@-", &Menus::default())), Vec::<String>::new());
+        assert_eq!(ids(&go("dentist", &Menus::default())), ["x:1", "yt:3"]);
+
+        let r = go("", &Menus::default());
+        assert_eq!(r.sites, [(Site::X, 2), (Site::YOUTUBE, 2), (Site::TIKTOK, 1)]);
+        assert_eq!(r.authors, [("horse dentist".to_string(), 2), ("Señor Gato".to_string(), 1)]);
+        assert_eq!(r.summary, "");
+        // each menu counts with the other one applied; the chip doesn't change them
+        let x = Menus { site: Some(Site::X), author: String::new() };
+        let r = go("", &x);
+        assert_eq!(ids(&r), ["x:1", "x:2"]);
+        assert_eq!(r.authors, [("horse dentist".to_string(), 1), ("Señor Gato".to_string(), 1)]);
+        assert_eq!(r.sites.len(), 3);
+        assert!(r.summary.ends_with("2 de 5") && !r.summary.contains('—'), "{}", r.summary);
+        let horse = Menus { site: None, author: "horse dentist".into() };
+        let r = go("", &horse);
+        assert_eq!(ids(&r), ["x:1", "yt:3"]);
+        assert_eq!(r.sites, [(Site::X, 1), (Site::YOUTUBE, 1)]);
+        let done = run_in(Filter::FAILED, "", Sort::NEWEST, &horse, &all, now(), &zone());
+        assert_eq!(done.counts[&Filter::DONE], 2);
+        assert!(done.shown.is_empty());
+    }
+
+    #[test]
+    fn the_author_menu_keeps_the_chosen_one() {
+        let all: Vec<JobRef> = (0..MAX_AUTHORS + 5)
+            .map(|i| {
+                let j = job(Site::X, &format!("x:{i}"), now() - i as i64, Status::DONE, "t");
+                // author 0 has the most rows, the last one the fewest
+                j.state().author = format!("a{:03}", i.min(MAX_AUTHORS + 3));
+                j
+            })
+            .collect();
+        // a053 has 2 rows and goes first; a052 sorts 54th, past the cap
+        let rare = format!("a{:03}", MAX_AUTHORS + 2);
+        let r = run_in(Filter::ALL, "", Sort::NEWEST, &Menus { site: None, author: rare.clone() }, &all, now(), &zone());
+        assert_eq!(r.authors.len(), MAX_AUTHORS);
+        assert_eq!(r.authors[0], (format!("a{:03}", MAX_AUTHORS + 3), 2));
+        assert_eq!(r.authors[MAX_AUTHORS - 1], (rare, 1));
+        let r = run_in(Filter::ALL, "", Sort::NEWEST, &Menus::default(), &all, now(), &zone());
+        assert!(r.authors.len() == MAX_AUTHORS && !r.authors.iter().any(|(a, _)| *a == format!("a{:03}", MAX_AUTHORS + 2)));
     }
 }

@@ -28,7 +28,7 @@ public class JobViewTest {
         done.files = List.of("/v/a.mp4");
         T.eq("actions downloading", "null/OPEN_PAGE/CANCEL", acts(job(Job.Status.DOWNLOADING)));
         T.eq("actions queued", "TOP/OPEN_PAGE/REMOVE", acts(job(Job.Status.QUEUED)));
-        T.eq("actions done", "PLAY/REVEAL/DELETE", acts(done));
+        T.eq("actions done", "PLAY/REVEAL/DELETE_FILE", acts(done));
         T.eq("actions failed", "OPEN_PAGE/RETRY/DELETE", acts(job(Job.Status.FAILED)));
         T.eq("actions cancelled", "OPEN_PAGE/RETRY/DELETE", acts(job(Job.Status.CANCELLED)));
         T.eq("doneWithoutFilesOffersPage", "OPEN_PAGE/RETRY/DELETE", acts(job(Job.Status.DONE)));
@@ -109,6 +109,9 @@ public class JobViewTest {
         T.check("missingPrimaryOpensPage", JobView.primary(gone) == JobView.Action.OPEN_PAGE, "");
         T.check("missingSecondaryRetries", JobView.secondary(gone) == JobView.Action.RETRY, "");
         T.check("missingIsRed", JobView.tone(gone) == JobView.Tone.BAD, "");
+        // 🗑: first the file (the row stays, gone), then the row
+        T.check("trashDeletesTheFileFirst", JobView.dismiss(done) == JobView.Action.DELETE_FILE, "");
+        T.check("trashThenTakesTheRowOff", JobView.dismiss(gone) == JobView.Action.DELETE, "");
         T.check("missingSays", JobView.subtitle(gone, 0, NOW).startsWith("✕ "), JobView.subtitle(gone, 0, NOW));
         T.check("cannotDeleteGoneFile", !JobView.canDeleteFile(gone), "");
         gone.missing = false;

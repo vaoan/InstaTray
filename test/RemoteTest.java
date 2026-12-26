@@ -149,14 +149,27 @@ public class RemoteTest {
         T.eq("missingTools", List.of(), front.missingTools());
 
         // the search and the order run in the back; the front gets the rows it keeps, in its order
-        JobQuery.Result fr = front.filter(JobView.Filter.ALL, "instagram", JobQuery.Sort.NEWEST, List.of());
+        JobQuery.Result fr = front.filter(JobView.Filter.ALL, "instagram", JobQuery.Sort.NEWEST, JobQuery.Menus.ALL, List.of());
         T.eq("filterByBack", List.of("ig:2", "ig:5"), keys(fr.shown()));
         T.check("filterSameObjects", fr.shown().get(0) == front.queueSnapshot().get(1), "copies");
         T.eq("filterCounts", 2, fr.counts().get(JobView.Filter.ALL));
         T.eq("filterCountsQueued", 1, fr.counts().get(JobView.Filter.QUEUED));
         T.check("filterSummary", fr.summary().startsWith("Instagram"), fr.summary());
-        T.eq("filterWithChip", List.of("ig:5"), keys(front.filter(JobView.Filter.FAILED, "instagram", JobQuery.Sort.NEWEST, List.of()).shown()));
-        T.eq("filterNoSearch", 4, front.filter(JobView.Filter.ALL, "", JobQuery.Sort.TITLE, List.of()).shown().size());
+        T.eq("filterWithChip", List.of("ig:5"), keys(front.filter(JobView.Filter.FAILED, "instagram", JobQuery.Sort.NEWEST, JobQuery.Menus.ALL, List.of()).shown()));
+        T.eq("filterNoSearch", 4, front.filter(JobView.Filter.ALL, "", JobQuery.Sort.TITLE, JobQuery.Menus.ALL, List.of()).shown().size());
+        // the site and author menus: their choices and counts come from the back, and choosing one filters there
+        JobQuery.Result all = front.filter(JobView.Filter.ALL, "", JobQuery.Sort.NEWEST, JobQuery.Menus.ALL, List.of());
+        T.eq("menuSites", 2, all.sites().get(instatray.core.Site.INSTAGRAM));
+        T.eq("menuAuthors", List.of("bailarina_23", "fulano"), List.copyOf(all.authors().keySet()));
+        T.eq("authorOverChannel", "bailarina_23", front.finishedSnapshot().get(0).author);
+        T.eq("menuSite", List.of("ig:2", "ig:5"), keys(front.filter(JobView.Filter.ALL, "", JobQuery.Sort.NEWEST,
+                new JobQuery.Menus(instatray.core.Site.INSTAGRAM, ""), List.of()).shown()));
+        JobQuery.Result byAuthor = front.filter(JobView.Filter.ALL, "", JobQuery.Sort.NEWEST,
+                new JobQuery.Menus(null, "fulano"), List.of());
+        T.eq("menuAuthor", List.of("ig:2"), keys(byAuthor.shown()));
+        T.eq("menuAuthorNarrowsSites", List.of(instatray.core.Site.INSTAGRAM), List.copyOf(byAuthor.sites().keySet()));
+        T.eq("searchAuthor", List.of("ytdl:Generic:4"), keys(front.filter(JobView.Filter.ALL, "@bailarina", JobQuery.Sort.NEWEST,
+                JobQuery.Menus.ALL, List.of()).shown()));
         fp.setSort(JobQuery.Sort.TITLE);
         front.queueSnapshot();
         Thread.sleep(300);

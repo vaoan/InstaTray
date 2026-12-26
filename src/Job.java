@@ -40,6 +40,8 @@ final class Job {
      * say (not asked again). Saved (10th TSV column).
      */
     volatile String published = "";
+    /** Who posted the video; "" not known yet, "-" the site doesn't say (or it can't be asked: gallery-dl). */
+    volatile String author = "";
     volatile String speed = "";
     volatile String eta = "";
     /** Size of the first downloaded file in bytes, -1 when unknown or missing (not persisted). */
@@ -87,6 +89,10 @@ final class Job {
             return Lang.f("Reintento en %d s", Math.max(1, (notBefore - System.currentTimeMillis()) / 1000));
         }
         return Lang.t(status.label);
+    }
+
+    boolean hasAuthor() {
+        return !author.isEmpty() && !author.equals("-");
     }
 
     boolean hasPublished() {

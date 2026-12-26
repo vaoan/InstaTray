@@ -57,6 +57,8 @@ class PreviewHost implements QueueHost, IntakeHost, ActionsHost, SetupHost {
         queue.add(dl);
         queue.add(job(Site.INSTAGRAM, "ig:2", now, Job.Status.QUEUED, "Reel de @fulano"));
         Job done = job(Site.TIKTOK, "tt:3", now - 5 * 60_000, Job.Status.DONE, "Baile viral #fyp");
+        done.author = "bailarina_23";
+        done.published = "20261220";
         done.files = List.of("/tmp/baile.mp4");
         done.bytes = 12_582_912;
         finished.add(done);

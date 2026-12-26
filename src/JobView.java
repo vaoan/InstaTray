@@ -34,7 +34,7 @@ final class JobView {
     enum Action {
         CANCEL(Lang.key("Cancelar")), TOP(Lang.key("Poner primero")), REMOVE(Lang.key("Quitar")), PLAY(Lang.key("Ver")),
         REVEAL(Platform.revealLabel(Platform.WINDOWS)), OPEN_PAGE(Lang.key("Abrir página")), RETRY(Lang.key("Reintentar")),
-        DELETE(Lang.key("Borrar de la lista")), ACTIONS(Lang.key("Acciones"));
+        DELETE(Lang.key("Borrar de la lista")), DELETE_FILE(Lang.key("Borrar archivo")), ACTIONS(Lang.key("Acciones"));
 
         final String label; // Spanish key: paintButton translates it
 
@@ -128,12 +128,16 @@ final class JobView {
         };
     }
 
-    /** The icon-only last column, on every row: ✕ takes a job out of the queue, 🗑 takes a finished one off the list. */
+    /**
+     * The icon-only last column, on every row: ✕ takes a job out of the queue; 🗑 on a finished one deletes its file
+     * first (the row stays, as "gone"), and once there is no file takes it off the list (user asked: one button,
+     * two steps, each confirmed).
+     */
     static Action dismiss(Job j) {
         return switch (j.status) {
             case DOWNLOADING -> Action.CANCEL;
             case QUEUED -> Action.REMOVE;
-            case DONE, FAILED, CANCELLED -> Action.DELETE;
+            case DONE, FAILED, CANCELLED -> canDeleteFile(j) ? Action.DELETE_FILE : Action.DELETE;
         };
     }
 
@@ -174,11 +178,19 @@ final class JobView {
             case DONE -> j.missing ? "✕ " + Lang.t("El video ya no está en la carpeta") + " · " + ago(j.createdAt, nowMs)
                     : "✓ " + (ALREADY_THERE.equals(j.message) ? Lang.t(ALREADY_THERE) : Lang.t("Listo")) + " · " + ago(j.createdAt, nowMs)
                     + (j.bytes >= 0 ? " · " + Format.bytes(j.bytes) : "")
-                    + (j.hasPublished() ? " · " + Lang.f("publicado %s", publishedDate(j.published)) : "");
+                    + postedBy(j);
             // the reason was saved in the language of the moment; t() converts it if it is a whole table entry
             case FAILED -> "✕ " + (j.message.isBlank() ? Lang.t("Falló") : Lang.t(j.message));
             case CANCELLED -> Lang.t("Cancelado");
         };
+    }
+
+    /** " · publicado 20/12/2026 por horse dentist", " · por …", " · publicado …" or "". */
+    static String postedBy(Job j) {
+        if (j.hasPublished() && j.hasAuthor()) return " · " + Lang.f("publicado %s por %s", publishedDate(j.published), j.author);
+        if (j.hasPublished()) return " · " + Lang.f("publicado %s", publishedDate(j.published));
+        if (j.hasAuthor()) return " · " + Lang.f("por %s", j.author);
+        return "";
     }
 
     /** "20261220" -> "20/12/2026" (English: "Dec 20, 2026"); anything else as it is. */

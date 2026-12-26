@@ -204,7 +204,9 @@ fn main() {
         s.speed = "2.1 MB/s".into();
         s.eta = "0:12".into();
     }
-    *fake.queue.lock().unwrap() = vec![dl, job(Site::INSTAGRAM, "ig:2", now, Status::QUEUED, "Reel de @fulano")];
+    let waiting = job(Site::INSTAGRAM, "ig:2", now, Status::QUEUED, "Reel de @fulano");
+    waiting.state().author = "fulano".into();
+    *fake.queue.lock().unwrap() = vec![dl, waiting];
     let done = job(Site::TIKTOK, "tt:3", now - 5 * 60_000, Status::DONE, "Baile viral #fyp");
     {
         let mut s = done.state();
@@ -213,6 +215,7 @@ fn main() {
     }
     let f1 = job(Site::OTHER, "ytdl:Generic:4", now - 20 * 60_000, Status::FAILED, "");
     f1.state().message = "No deja bajar este video fuera de su página".into();
+    f1.state().author = "bailarina_23".into();
     f1.add_output("[generic] Extracting URL: https://embed.ejemplo.com/video/123");
     f1.add_output("ERROR: HTTP Error 403: Forbidden");
     let f2 = job(Site::INSTAGRAM, "ig:5", now - 60 * 60_000, Status::FAILED, &"Un título larguísimo ".repeat(15));

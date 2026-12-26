@@ -32,6 +32,30 @@ pub(crate) fn planned_height(r: &Request, tools: &dyn Tools, cancel: &Cancel) ->
     }
 }
 
+/// See `fetch::details`.
+pub(crate) fn details(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result<Option<fetch::Details>, Cancelled> {
+    if r.link.site.engine() == Engine::GALLERY_DL || tools.yt_dlp().is_none() {
+        return Ok(None);
+    }
+    let Ok(cookies) = CookieCopy::of(r) else {
+        return Ok(None);
+    };
+    let cmd = commands::details(r, tools, cookies.file());
+    let limit = r.limit.unwrap_or(Duration::from_secs(45));
+    match run_quietly(&cmd, &tools.environment(), limit, cancel) {
+        Ok(out) => Ok(jre::split_r(&out).into_iter().rev().find_map(|line| {
+            let (date, author) = line.split_once('\t')?;
+            let date = jre::strip(date);
+            // the answer line: a date or yt-dlp's "NA" before the tab (anything else is noise)
+            let published = fetch::upload_date(Some(date));
+            (published.is_some() || date == "NA")
+                .then(|| fetch::Details { published, author: fetch::author(Some(author)) })
+        })),
+        Err(Quiet::Cancelled) => Err(Cancelled),
+        Err(Quiet::Io) => Ok(None),
+    }
+}
+
 /// See `fetch::published_date`.
 pub(crate) fn published_date(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result<Option<String>, Cancelled> {
     if r.link.site.engine() == Engine::GALLERY_DL || tools.yt_dlp().is_none() {

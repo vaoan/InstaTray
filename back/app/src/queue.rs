@@ -132,14 +132,15 @@ impl DownloadQueue {
         }
     }
 
-    /// Finished downloads saved before dates were recorded (or whose site didn't say during the download): asks
-    /// the site for the date, one video at a time, only while nothing downloads and the tools aren't being
-    /// installed, a few seconds apart. "-" (never asked again) only when it can't be known at all (gallery-dl
-    /// sites); an empty answer is retried at the next start, since it may just be the network.
-    pub fn start_published_dates(self: &Arc<Self>) {
+    /// Finished downloads saved before dates and authors were recorded (or whose site didn't say during the
+    /// download): asks the site for both, one video at a time, only while nothing downloads and the tools aren't
+    /// being installed, a few seconds apart. What the site answered without is "-" (never asked again), and so is
+    /// everything on gallery-dl sites (it can't be asked); no answer is retried at the next start, since it may just
+    /// be the network.
+    pub fn start_details(self: &Arc<Self>) {
         let me = self.clone();
         std::thread::Builder::new()
-            .name("published-dates".into())
+            .name("video-details".into())
             .spawn(move || {
                 let mut asked = HashSet::new();
                 std::thread::sleep(Duration::from_secs(20)); // after the startup work
@@ -148,7 +149,9 @@ impl DownloadQueue {
                     let next = if idle {
                         me.jobs_snapshot().into_iter().find(|j| {
                             let s = j.state();
-                            s.status == Status::DONE && s.published.is_empty() && !asked.contains(&j.id)
+                            s.status == Status::DONE
+                                && (s.published.is_empty() || s.author.is_empty())
+                                && !asked.contains(&j.id)
                         })
                     } else {
                         None
@@ -158,8 +161,8 @@ impl DownloadQueue {
                         continue;
                     };
                     asked.insert(next.id);
-                    if next.link.site.engine() == Engine::GALLERY_DL {
-                        next.state().published = "-".into();
+                    let found = if next.link.site.engine() == Engine::GALLERY_DL {
+                        Some(fetch::Details { published: None, author: None })
                     } else {
                         let req = Request::new(
                             next.link.clone(),
@@ -170,17 +173,22 @@ impl DownloadQueue {
                             Quality::BEST,
                             1,
                         );
-                        match fetch::published_date(&req, &toolsetup::locate(), &Cancel::new()).ok().flatten() {
-                            None => {
-                                crate::log::write(format!("Published date of {}: not found", next.link.key));
-                                std::thread::sleep(Duration::from_secs(5));
-                                continue;
-                            }
-                            Some(date) => {
-                                crate::log::write(format!("Published date of {}: {date}", next.link.key));
-                                next.state().published = date;
-                            }
+                        fetch::details(&req, &toolsetup::locate(), &Cancel::new()).ok().flatten()
+                    };
+                    let Some(found) = found else {
+                        crate::log::write(format!("Details of {}: no answer", next.link.key));
+                        std::thread::sleep(Duration::from_secs(5));
+                        continue;
+                    };
+                    {
+                        let mut s = next.state();
+                        if s.published.is_empty() {
+                            s.published = found.published.unwrap_or_else(|| "-".into());
                         }
+                        if s.author.is_empty() {
+                            s.author = found.author.unwrap_or_else(|| "-".into());
+                        }
+                        crate::log::write(format!("Details of {}: {} · {}", next.link.key, s.published, s.author));
                     }
                     me.save();
                     std::thread::sleep(Duration::from_secs(3));
@@ -568,6 +576,10 @@ impl Listener for JobListener<'_> {
 
     fn published(&mut self, yyyymmdd: &str) {
         self.job.state().published = yyyymmdd.to_string();
+    }
+
+    fn author(&mut self, name: &str) {
+        self.job.state().author = name.to_string();
     }
 
     fn line(&mut self, line: &str) {

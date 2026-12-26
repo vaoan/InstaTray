@@ -26,6 +26,22 @@ final class Dialogs {
                 name), false);
     }
 
+    /** "Take it off the list?" naming the download; the files stay. Yes by default (nothing is deleted). */
+    static boolean confirmRemove(Component parent, Job j) {
+        return confirmRemove(parent, java.util.List.of(j));
+    }
+
+    static boolean confirmRemove(Component parent, java.util.List<Job> jobs) {
+        String question = jobs.size() == 1
+                ? Lang.f("¿Quitar «%s» de la lista de descargas?", shortened(JobView.title(jobs.get(0))))
+                : Lang.f("¿Quitar %d descargas de la lista?", jobs.size());
+        return confirm(parent, question, true);
+    }
+
+    private static String shortened(String s) {
+        return s.length() <= 60 ? s : s.substring(0, 59) + "…";
+    }
+
     private static Icon appIcon;
 
     /** The app's icon at the size of a macOS alert's (64 pt), sharp on Retina screens. */

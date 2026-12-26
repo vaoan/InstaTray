@@ -107,6 +107,8 @@ fn yt_dlp(r: &Request, tools: &dyn Tools, tag: Option<&str>) -> Vec<String> {
         format!("before_dl:{}%(title)s", fetch::TITLE_PREFIX),
         s("--print"),
         format!("before_dl:{}%(upload_date)s", fetch::PUBLISHED_PREFIX),
+        s("--print"),
+        format!("before_dl:{}{}", fetch::AUTHOR_PREFIX, fetch::AUTHOR_FIELDS),
         s("--no-simulate"),
     ]
 }
@@ -166,6 +168,25 @@ pub(crate) fn planned_height(r: &Request, tools: &dyn Tools, cookies_copy: Optio
         s(CODEC_ORDER),
         s("--print"),
         s("%(height)s"),
+    ];
+    if catch_all(r.link.site) {
+        cmd.extend([s("--playlist-items"), s("1")]);
+    }
+    if let Some(c) = cookies_copy {
+        cmd.extend([s("--cookies"), path(c)]);
+    }
+    ending_with_url(cmd, r)
+}
+
+/// The command line of `fetch::details`: "date TAB author" on one line, nothing downloaded.
+pub(crate) fn details(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path>) -> Vec<String> {
+    let mut cmd = vec![
+        tool(tools.yt_dlp()),
+        s("--no-warnings"),
+        s("--no-playlist"),
+        s("--skip-download"),
+        s("--print"),
+        format!("%(upload_date)s\t{}", fetch::AUTHOR_FIELDS),
     ];
     if catch_all(r.link.site) {
         cmd.extend([s("--playlist-items"), s("1")]);

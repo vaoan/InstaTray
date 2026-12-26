@@ -7,7 +7,8 @@ use crate::hosts::{ActionsHost, AudioOutcome, AudioResult, IntakeHost, QueueHost
 use crate::job::{self, Filter, JobRef};
 use crate::opener;
 use crate::prefs::Prefs;
-use crate::query::Sort;
+use crate::query::{Menus, Sort};
+use instatray_engine::Site;
 use crate::wire::{self, Obj};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -338,14 +339,24 @@ impl BackLink {
             // the window's chip + search box, answered here (query.rs)
             let status = Filter::parse(wire::str_or(f, "status", "ALL"));
             let sort = Sort::parse(wire::str_or(f, "sort", "NEWEST"));
-            let r = host.filter(status, wire::str_or(f, "text", ""), sort, &job::ordered(&queue, &finished));
+            let menus = Menus {
+                site: Site::from_name(wire::str_or(f, "site", "")),
+                author: wire::str_or(f, "author", "").to_string(),
+            };
+            let r = host.filter(status, wire::str_or(f, "text", ""), sort, &menus, &job::ordered(&queue, &finished));
             let mut counts = Obj::new();
             for f in Filter::VALUES {
                 counts.insert(f.name().into(), r.counts.get(&f).copied().unwrap_or(0).into());
             }
             m.insert(
                 "filtered".into(),
-                json!({"shown": r.shown.iter().map(|j| j.id).collect::<Vec<_>>(), "counts": counts, "summary": r.summary}),
+                json!({
+                    "shown": r.shown.iter().map(|j| j.id).collect::<Vec<_>>(),
+                    "counts": counts,
+                    "summary": r.summary,
+                    "sites": r.sites.iter().map(|(s, n)| json!({"site": s.name(), "count": n})).collect::<Vec<_>>(),
+                    "authors": r.authors.iter().map(|(a, n)| json!({"name": a, "count": n})).collect::<Vec<_>>(),
+                }),
             );
         }
         m

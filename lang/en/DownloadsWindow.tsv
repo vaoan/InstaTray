@@ -14,8 +14,11 @@ Selecciona una descarga para ver qué pasó.	Select a download to see what happe
 Archivo: %s	File: %s
 (sin salida todavía, o de una sesión anterior)	(no output yet, or from an earlier session)
 Acciones…	Actions…
-Borrar archivo…	Delete file…
 Cerrar	Close
 Buscar…	Search…
-Palabras del título o del enlace, una red social (youtube), una fecha (hoy, ayer, semana, mes, año), «borrados», -palabra para quitar, "frase exacta".	Words from the title or link, a site (youtube), a date (today, yesterday, week, month, year), «missing», -word to leave out, "exact phrase".
+Palabras del título o del enlace, una red social (youtube), @autor, una fecha (hoy, ayer, semana, mes, año), «borrados», -palabra para quitar, "frase exacta".	Words from the title or link, a site (youtube), @author, a date (today, yesterday, week, month, year), «missing», -word to leave out, "exact phrase".
 Orden de la lista	List order
+Solo un sitio	Only one site
+Solo un autor (quien subió el video)	Only one author (who posted the video)
+Todos los sitios	All sites
+Todos los autores	All authors

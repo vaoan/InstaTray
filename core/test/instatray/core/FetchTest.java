@@ -25,6 +25,12 @@ public class FetchTest {
         final List<String> lines = Collections.synchronizedList(new ArrayList<>());
         final List<String> destinations = Collections.synchronizedList(new ArrayList<>());
         volatile String title = "";
+        final List<String> authors = Collections.synchronizedList(new ArrayList<>());
+
+        @Override
+        public void author(String name) {
+            authors.add(name);
+        }
 
         @Override
         public void progress(double fraction, String speed, String eta) {
@@ -128,6 +134,7 @@ public class FetchTest {
         Path tool = script(dir, "yt-dlp-done", """
                 f="$FAKE_OUT/clip [tag].mp4"
                 echo "TITLE Fake clip"
+                echo "AUTHOR  horse dentist "
                 echo "[download] Destination: $f"
                 echo "PROG 512 1024 2048 3"
                 printf video > "$f"
@@ -142,6 +149,7 @@ public class FetchTest {
         Check.eq("doneTitle", "Fake clip", res.title());
         Check.eq("doneProgress", List.of("50|2 KB/s|0:03"), rec.progress);
         Check.eq("doneDestination", List.of(file.toString()), rec.destinations);
+        Check.eq("doneAuthor", List.of("horse dentist"), rec.authors);
         Check.that("doneLines", rec.lines.contains(file.toString()) && rec.lines.stream().noneMatch(l -> l.startsWith("PROG")),
                 rec.lines.toString());
     }
@@ -304,6 +312,18 @@ public class FetchTest {
                     public String ffmpeg() { return null; }
                     public java.util.Map<String, String> environment() { return java.util.Map.of(); }
                 }, null);
+        Check.eq("author", "horse dentist", Fetch.author(" horse dentist\n"));
+        for (String no : new String[]{"NA", "", "  ", null}) Check.eq("noAuthor " + no, null, Fetch.author(no));
+        List<String> details = Fetch.detailsCommand(new Fetch.Request(l, Path.of("/tmp"), null, null, null),
+                new Tools() {
+                    public String ytDlp() { return "yt-dlp"; }
+                    public String galleryDl() { return null; }
+                    public String ffmpeg() { return null; }
+                    public java.util.Map<String, String> environment() { return java.util.Map.of(); }
+                }, null);
+        Check.that("detailsCommand", details.contains("--skip-download") && !details.contains("--no-simulate")
+                && details.contains("%(upload_date)s\t" + Fetch.AUTHOR_FIELDS) && details.get(details.size() - 1).equals(l.url()),
+                String.valueOf(details));
         Check.that("publishedCommandSkipsDownload", cmd.contains("--skip-download") && cmd.contains("%(upload_date)s")
                 && cmd.get(cmd.size() - 1).equals(l.url()) && cmd.get(cmd.size() - 2).equals("--"), String.valueOf(cmd));
     }
@@ -343,6 +363,16 @@ public class FetchTest {
         Check.eq("plannedHeight", 480, Fetch.plannedHeight(new Fetch.Request(YT, dir, null, null, null, Quality.P480),
                 new FakeTools(yt.toString(), null, null, Map.of())));
         Check.eq("plannedGallery", 0, Fetch.plannedHeight(new Fetch.Request(PIXIV, dir, null, null, null), fake));
+        Path info = script(dir, "yt-dlp-details", "echo 'WARNING: x\ty'\nprintf '20261220\\thorse dentist\\n'\n");
+        Check.eq("details", new Fetch.Details("20261220", "horse dentist"),
+                Fetch.details(new Fetch.Request(YT, dir, null, null, null), new FakeTools(info.toString(), null, null, Map.of())));
+        Path none = script(dir, "yt-dlp-details-na", "printf 'NA\\tNA\\n'\n");
+        Check.eq("detailsNone", new Fetch.Details(null, null),
+                Fetch.details(new Fetch.Request(YT, dir, null, null, null), new FakeTools(none.toString(), null, null, Map.of())));
+        Path silent = script(dir, "yt-dlp-details-err", "echo 'ERROR: gone'\nexit 1\n");
+        Check.eq("detailsNoAnswer", null,
+                Fetch.details(new Fetch.Request(YT, dir, null, null, null), new FakeTools(silent.toString(), null, null, Map.of())));
+        Check.eq("detailsGallery", null, Fetch.details(new Fetch.Request(PIXIV, dir, null, null, null), fake));
         // ffprobe is looked up next to ffmpeg
         Path ffmpeg = script(dir, "ffmpeg", "exit 0\n");
         script(dir, "ffprobe", "echo 1080\n");

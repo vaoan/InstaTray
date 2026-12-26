@@ -48,6 +48,27 @@ final class Media {
         }
     }
 
+    /** See {@link Fetch#details}. */
+    static Fetch.Details details(Fetch.Request r, Tools tools) throws InterruptedException {
+        if (r.link().site().engine() == Engine.GALLERY_DL || tools.ytDlp() == null) return null;
+        try (CookieCopy cookies = CookieCopy.of(r)) {
+            ProcessBuilder pb = new ProcessBuilder(Commands.details(r, tools, cookies.file())).redirectErrorStream(true);
+            pb.environment().putAll(tools.environment());
+            Fetch.Details found = null;
+            for (String line : runQuietly(pb, r.limit() == null ? Duration.ofSeconds(45) : r.limit()).split("\\R")) {
+                int tab = line.indexOf('\t');
+                if (tab < 0) continue;
+                String date = line.substring(0, tab).strip();
+                // the answer line: a date or yt-dlp's "NA" before the tab (anything else is noise)
+                if (Fetch.uploadDate(date) == null && !date.equals("NA")) continue;
+                found = new Fetch.Details(Fetch.uploadDate(date), Fetch.author(line.substring(tab + 1)));
+            }
+            return found;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
     /**
      * Height in pixels of a video file's first video stream, read with ffprobe (next to ffmpeg). 0 when unknown:
      * no ffmpeg, no file, not a video.

@@ -17,9 +17,12 @@ import java.util.regex.Pattern;
  * - a site name ("youtube", "tiktok", "x"…): only those sites (several = any of them);
  * - a time word: hoy/today, ayer/yesterday, semana/week (7 days), mes/month (30 days), año/year (365 days);
  * - borrados/borrado/missing: finished downloads whose file is gone;
+ * - @name / @"two words": posted by an author whose name contains it (several = any of them);
  * - -word: rows that do NOT contain it; "two words": that exact phrase;
  * - anything else: must appear in the title, link, file name, message or site (accents and case ignored).
- * Combined with the status chip. Pure: tested in JobQueryTest.
+ * Combined with the status chip and the window's two menus (one site, one author: Menus), which also get their
+ * choices from here (Result.sites/authors). Pure: tested in JobQueryTest. The back's copy is back/app/src/query.rs:
+ * keep both the same.
  */
 final class JobQuery {
 
@@ -43,32 +46,93 @@ final class JobQuery {
         }
     }
 
-    record Parsed(Set<Site> sites, Since since, boolean missing, List<String> words, List<String> excluded) {
+    record Parsed(Set<Site> sites, List<String> authors, Since since, boolean missing, List<String> words,
+                  List<String> excluded) {
         boolean isEmpty() {
-            return sites.isEmpty() && since == Since.ALL && !missing && words.isEmpty() && excluded.isEmpty();
+            return sites.isEmpty() && authors.isEmpty() && since == Since.ALL && !missing && words.isEmpty()
+                    && excluded.isEmpty();
         }
     }
 
-    /** shown: the rows to list, in order; counts: per chip, with the search applied; summary: "" when no search. */
-    record Result(List<Job> shown, Map<JobView.Filter, Integer> counts, String summary) {
+    /** The window's menus under the search box: one site and one author (exact name); null / "" = all. */
+    record Menus(Site site, String author) {
+        static final Menus ALL = new Menus(null, "");
+
+        Menus {
+            author = author == null ? "" : author;
+        }
+
+        boolean isEmpty() {
+            return site == null && author.isEmpty();
+        }
     }
 
-    private static final Pattern TOKEN = Pattern.compile("(-?)\"([^\"]*)\"?|(\\S+)");
+    /** Most authors a menu lists (the most frequent; the chosen one always): the search box reaches the rest. */
+    static final int MAX_AUTHORS = 50;
+
+    /**
+     * shown: the rows to list, in order; counts: per chip, with the search and menus applied; summary: "" when no
+     * search and no menu; sites / authors: what each menu offers with how many rows each would show (the search
+     * and the other menu applied, the chip not), most first.
+     */
+    record Result(List<Job> shown, Map<JobView.Filter, Integer> counts, String summary, Map<Site, Integer> sites,
+                  Map<String, Integer> authors) {
+        Result(List<Job> shown, Map<JobView.Filter, Integer> counts, String summary) {
+            this(shown, counts, summary, Map.of(), Map.of());
+        }
+    }
+
+    private static final Pattern TOKEN = Pattern.compile("(-?@?)\"([^\"]*)\"?|(\\S+)");
 
     private JobQuery() {
     }
 
     static Result run(JobView.Filter status, String text, Sort sort, List<Job> ordered, long now, ZoneId zone) {
+        return run(status, text, sort, Menus.ALL, ordered, now, zone);
+    }
+
+    static Result run(JobView.Filter status, String text, Sort sort, Menus menus, List<Job> ordered, long now,
+                      ZoneId zone) {
         Parsed p = parse(text);
         Map<JobView.Filter, Integer> counts = new EnumMap<>(JobView.Filter.class);
         for (JobView.Filter f : JobView.Filter.values()) counts.put(f, 0);
         List<Job> shown = new ArrayList<>();
+        Map<Site, Integer> sites = new java.util.LinkedHashMap<>();
+        Map<String, Integer> authors = new java.util.LinkedHashMap<>();
         for (Job j : ordered) {
             if (!matches(p, j, now, zone)) continue;
+            boolean siteOk = menus.site() == null || menus.site() == j.link.site();
+            boolean authorOk = menus.author().isEmpty() || menus.author().equals(j.author);
+            if (authorOk) sites.merge(j.link.site(), 1, Integer::sum);
+            if (siteOk && j.hasAuthor()) authors.merge(j.author, 1, Integer::sum);
+            if (!siteOk || !authorOk) continue;
             for (JobView.Filter f : JobView.Filter.values()) if (JobView.matches(f, j)) counts.merge(f, 1, Integer::sum);
             if (JobView.matches(status, j)) shown.add(j);
         }
-        return new Result(sorted(shown, sort), counts, p.isEmpty() ? "" : summary(p, shown.size(), ordered.size()));
+        String summary = p.isEmpty() && menus.isEmpty() ? "" : summary(p, shown.size(), ordered.size());
+        return new Result(sorted(shown, sort), counts, summary, mostFirst(sites, s -> s.label(), null),
+                mostFirst(authors, JobQuery::fold, menus.author()));
+    }
+
+    /** Most rows first, then by name; authors capped at MAX_AUTHORS, keeping the chosen one. */
+    private static <K> Map<K, Integer> mostFirst(Map<K, Integer> counts, java.util.function.Function<K, String> name,
+                                                 K chosen) {
+        List<Map.Entry<K, Integer>> list = new ArrayList<>(counts.entrySet());
+        list.sort(Map.Entry.<K, Integer>comparingByValue().reversed()
+                .thenComparing(e -> name.apply(e.getKey())));
+        if (chosen != null) { // only authors are capped
+            int at = -1;
+            for (int i = 0; i < list.size(); i++) if (list.get(i).getKey().equals(chosen)) at = i;
+            if (at >= MAX_AUTHORS) {
+                Map.Entry<K, Integer> keep = list.remove(at);
+                list = new ArrayList<>(list.subList(0, MAX_AUTHORS - 1));
+                list.add(keep);
+            }
+            if (list.size() > MAX_AUTHORS) list = new ArrayList<>(list.subList(0, MAX_AUTHORS));
+        }
+        Map<K, Integer> out = new java.util.LinkedHashMap<>();
+        for (Map.Entry<K, Integer> e : list) out.put(e.getKey(), e.getValue());
+        return out;
     }
 
     /** The unfinished rows first as they came (queue order), then the finished ones in the chosen order. */
@@ -95,19 +159,28 @@ final class JobQuery {
 
     static Parsed parse(String text) {
         Set<Site> sites = new LinkedHashSet<>();
+        List<String> authors = new ArrayList<>();
         Since since = Since.ALL;
         boolean missing = false;
         List<String> words = new ArrayList<>(), excluded = new ArrayList<>();
         Matcher m = TOKEN.matcher(text == null ? "" : text);
         while (m.find()) {
-            if (m.group(2) != null) { // "a phrase", or -"a phrase"
+            if (m.group(2) != null) { // "a phrase", -"a phrase", or @"an author"
                 String phrase = fold(m.group(2)).trim();
+                if (m.group(1).endsWith("@")) {
+                    if (!phrase.isEmpty()) authors.add(phrase);
+                    continue;
+                }
                 if (!phrase.isEmpty()) (m.group(1).isEmpty() ? words : excluded).add(phrase);
                 continue;
             }
             String raw = m.group(3);
             if (raw.length() > 1 && raw.startsWith("-")) {
                 excluded.add(fold(raw.substring(1)));
+                continue;
+            }
+            if (raw.length() > 1 && raw.startsWith("@")) {
+                authors.add(fold(raw.substring(1)));
                 continue;
             }
             String w = fold(raw);
@@ -118,12 +191,17 @@ final class JobQuery {
             else if (w.equals("borrados") || w.equals("borrado") || w.equals("missing")) missing = true;
             else if (!w.equals("-")) words.add(w);
         }
-        return new Parsed(sites, since, missing, words, excluded);
+        return new Parsed(sites, authors, since, missing, words, excluded);
     }
 
     static boolean matches(Parsed p, Job j, long now, ZoneId zone) {
         if (!p.sites().isEmpty() && !p.sites().contains(j.link.site())) return false;
         if (p.missing() && !j.missing) return false;
+        if (!p.authors().isEmpty()) {
+            if (!j.hasAuthor()) return false;
+            String author = fold(j.author);
+            if (p.authors().stream().noneMatch(author::contains)) return false;
+        }
         if (p.since() != Since.ALL) {
             long[] range = range(p.since(), now, zone);
             if (j.createdAt < range[0] || j.createdAt >= range[1]) return false;
@@ -153,7 +231,7 @@ final class JobQuery {
 
     private static String haystack(Job j) {
         StringBuilder sb = new StringBuilder();
-        sb.append(j.title).append(' ').append(j.link.url()).append(' ').append(j.link.key()).append(' ')
+        sb.append(j.title).append(' ').append(j.hasAuthor() ? j.author : "").append(' ').append(j.link.url()).append(' ').append(j.link.key()).append(' ')
                 .append(j.page).append(' ').append(j.message).append(' ').append(Lang.t(j.message)).append(' ')
                 .append(j.link.site().label()).append(' ').append(SiteNames.folderName(j.link.site()));
         for (String f : j.files) {
@@ -202,6 +280,7 @@ final class JobQuery {
             for (Site s : p.sites()) names.add(Lang.t(SiteNames.folderName(s)));
             parts.add(String.join(Lang.t(" o "), names));
         }
+        for (String a : p.authors()) parts.add("@" + a);
         switch (p.since()) {
             case TODAY -> parts.add(Lang.t("hoy"));
             case YESTERDAY -> parts.add(Lang.t("ayer"));
@@ -214,6 +293,7 @@ final class JobQuery {
         if (p.missing()) parts.add(Lang.t("video borrado"));
         for (String w : p.words()) parts.add("«" + w + "»");
         for (String w : p.excluded()) parts.add(Lang.f("sin «%s»", w));
-        return String.join(" · ", parts) + " — " + Lang.f("%d de %d", shown, total);
+        String count = Lang.f("%d de %d", shown, total);
+        return parts.isEmpty() ? count : String.join(" · ", parts) + " — " + count; // only menus: they show their choice
     }
 }

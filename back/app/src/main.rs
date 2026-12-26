@@ -138,7 +138,7 @@ fn main() {
         app.tray.refresh(); // initial tooltip
         app.queue.start();
         app.tray.status_idle();
-        app.queue.start_published_dates();
+        app.queue.start_details();
         if app.prefs.front_at_start() {
             app.front.start(false); // hidden: the window opens at once when asked
         }

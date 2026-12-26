@@ -37,6 +37,11 @@ final class DownloadsWindow {
     private final PlaceholderField search = new PlaceholderField(Lang.key("Buscar…"));
     private final JLabel searchSummary = new JLabel();
     private final Choice<JobQuery.Sort> sortChoice = new Choice<>(JobQuery.Sort.values(), s -> Lang.t(s.label));
+    /** One site and one author (user asked: "filtros por source, por autor"); "" = all. Options and counts come
+     *  with each answer of the back (JobQuery.Result.sites/authors), so they only offer what the list has. */
+    private final Map<String, Integer> siteCounts = new HashMap<>(), authorCounts = new HashMap<>();
+    private final Choice<String> siteChoice = new Choice<>(new String[]{""}, this::siteLabel);
+    private final Choice<String> authorChoice = new Choice<>(new String[]{""}, this::authorLabel);
     private final JLabel fieldMessage = new JLabel(" ");
     private final JPanel noticeRow = new JPanel();
     private final NoticeBanner banner = new NoticeBanner(this::acceptNotice, this::dismissNotice);
@@ -96,7 +101,7 @@ final class DownloadsWindow {
         Keys.on(root, KeyEvent.VK_W, true, () -> onClose.run());
 
         frame.setSize(720, 520);
-        frame.setMinimumSize(new Dimension(560, 360));
+        frame.setMinimumSize(new Dimension(660, 360)); // room for the search box next to its three menus
         frame.setLocationRelativeTo(null);
         applyTheme();
         reload();
@@ -216,7 +221,7 @@ final class DownloadsWindow {
         lower.add(chips, BorderLayout.NORTH);
         band.add(lower, BorderLayout.CENTER);
         search.setFont(Fonts.SMALL);
-        search.setToolTipText(Lang.t("Palabras del título o del enlace, una red social (youtube), una fecha (hoy, ayer, semana, mes, año), «borrados», -palabra para quitar, \"frase exacta\"."));
+        search.setToolTipText(Lang.t("Palabras del título o del enlace, una red social (youtube), @autor, una fecha (hoy, ayer, semana, mes, año), «borrados», -palabra para quitar, \"frase exacta\"."));
         search.setPreferredSize(new Dimension(120, 26));
         search.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
             @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { reload(); }
@@ -230,13 +235,24 @@ final class DownloadsWindow {
             prefs.setSort(s);
             reload();
         };
-        sortChoice.setPreferredSize(new Dimension(190, 26));
+        sortChoice.setPreferredSize(new Dimension(170, 26));
+        siteChoice.setToolTipText(Lang.t("Solo un sitio"));
+        siteChoice.setPreferredSize(new Dimension(150, 26));
+        siteChoice.onChange = v -> reload();
+        authorChoice.setToolTipText(Lang.t("Solo un autor (quien subió el video)"));
+        authorChoice.setPreferredSize(new Dimension(160, 26));
+        authorChoice.onChange = v -> reload();
+        JPanel menus = panel(new BorderLayout(8, 0));
+        menus.setOpaque(false);
+        menus.add(siteChoice, BorderLayout.WEST);
+        menus.add(authorChoice, BorderLayout.CENTER);
+        menus.add(sortChoice, BorderLayout.EAST);
         // a row of its own under the chips: the chips never get squeezed out, the box takes the width left
         JPanel tools = panel(new BorderLayout(8, 0));
         tools.setOpaque(false);
         tools.setBorder(new EmptyBorder(8, 6, 0, 0)); // 6 = the chips' FlowLayout gap: lined up with them
         tools.add(search, BorderLayout.CENTER);
-        tools.add(sortChoice, BorderLayout.EAST);
+        tools.add(menus, BorderLayout.EAST);
         lower.add(tools, BorderLayout.CENTER);
         searchSummary.setFont(Fonts.SMALL);
         searchSummary.setBorder(new EmptyBorder(6, 6 + 2, 0, 0));
@@ -270,8 +286,10 @@ final class DownloadsWindow {
             Job j = list.getSelectedValue();
             if (j != null && JobView.primary(j) != null) run(JobView.primary(j), j);
         }));
-        list.getActionMap().put("remove", action(() -> list.getSelectedValuesList().stream()
-                .filter(JobView::removableByKey).forEach(host::remove)));
+        list.getActionMap().put("remove", action(() -> {
+            List<Job> chosen = list.getSelectedValuesList().stream().filter(JobView::removableByKey).toList();
+            if (!chosen.isEmpty() && Dialogs.confirmRemove(frame, chosen)) chosen.forEach(host::remove);
+        }));
         JScrollPane scroll = new JScrollPane(list);
         scroll.getVerticalScrollBar().setUI(new GlassScrollBar());
         scroll.getVerticalScrollBar().setPreferredSize(new Dimension(10, 0));
@@ -414,7 +432,12 @@ final class DownloadsWindow {
             rows.toolsBusy = toolsBusy;
             rows.list.repaint();
         }
-        JobQuery.Result found = host.filter(filter, search.getText(), sortChoice.get(), all);
+        JobQuery.Menus menus = new JobQuery.Menus(Wire.site(siteChoice.get()), authorChoice.get());
+        JobQuery.Result found = host.filter(filter, search.getText(), sortChoice.get(), menus, all);
+        offer(siteChoice, siteCounts, found.sites().entrySet().stream()
+                .collect(java.util.stream.Collectors.toMap(e -> e.getKey().name(), Map.Entry::getValue, (a, b) -> a,
+                        java.util.LinkedHashMap::new)));
+        offer(authorChoice, authorCounts, found.authors());
         rows.searching = !search.getText().isBlank();
         rows.reload(all, found.shown(), filter);
         String summary = found.summary();
@@ -515,10 +538,38 @@ final class DownloadsWindow {
             }
             case OPEN_PAGE -> host.open(j.page.isEmpty() ? j.link.url() : j.page);
             case RETRY -> host.retry(j);
-            case DELETE -> host.remove(j);
+            case DELETE -> {
+                if (Dialogs.confirmRemove(frame, j)) host.remove(j);
+            }
+            case DELETE_FILE -> {
+                if (Dialogs.confirmDeleteFile(frame, j)) host.deleteFiles(j);
+            }
             case ACTIONS -> openActions.accept(j);
         }
         reload();
+    }
+
+    /** The menu offers "" (all), then what the back counted, most first; the chosen one stays even at 0. */
+    private static void offer(Choice<String> choice, Map<String, Integer> counts, Map<String, Integer> found) {
+        List<String> options = new ArrayList<>();
+        options.add("");
+        options.addAll(found.keySet());
+        if (!options.contains(choice.get())) options.add(choice.get());
+        boolean changed = !counts.equals(found);
+        counts.clear();
+        counts.putAll(found);
+        choice.setOptions(options);
+        if (changed) choice.repaint();
+    }
+
+    private String siteLabel(String name) {
+        if (name.isEmpty()) return Lang.t("Todos los sitios");
+        Site s = Wire.site(name);
+        return (s == null ? name : Lang.t(SiteNames.folderName(s))) + " (" + siteCounts.getOrDefault(name, 0) + ")";
+    }
+
+    private String authorLabel(String name) {
+        return name.isEmpty() ? Lang.t("Todos los autores") : name + " (" + authorCounts.getOrDefault(name, 0) + ")";
     }
 
     private void showMenu(Job j, MouseEvent e) {
@@ -527,14 +578,6 @@ final class DownloadsWindow {
             if (a != null) menu.add(Menus.item(a.text(), () -> run(a, j)));
         }
         menu.add(Menus.item(Lang.t("Acciones…"), () -> run(JobView.Action.ACTIONS, j)));
-        if (JobView.canDeleteFile(j)) {
-            menu.add(Menus.item(Lang.t("Borrar archivo…"), () -> {
-                if (Dialogs.confirmDeleteFile(frame, j)) {
-                    host.deleteFiles(j);
-                    reload();
-                }
-            }));
-        }
         menu.addSeparator();
         menu.add(Menus.item(Lang.t("Copiar enlace"), () -> intake.copyToClipboardSilently(j.link.url())));
         menu.add(Menus.item(Lang.t("Detalles"), () -> {
@@ -655,8 +698,8 @@ final class DownloadsWindow {
                 render(starting, false, JobView.Filter.DOWNLOADING, false, new File(dir, "downloads-starting-light.png"));
                 PreviewHost narrow = new PreviewHost(true);
                 narrow.prefs.folder = "/Volumes/Disco externo/Mis videos descargados/<red social>";
-                render(narrow, false, JobView.Filter.FAILED, false, 560, new File(dir, "downloads-narrow-failed-light.png"));
-                render(narrow, true, JobView.Filter.ALL, false, 560, new File(dir, "downloads-narrow-dark.png"));
+                render(narrow, false, JobView.Filter.FAILED, false, 660, new File(dir, "downloads-narrow-failed-light.png"));
+                render(narrow, true, JobView.Filter.ALL, false, 660, new File(dir, "downloads-narrow-dark.png"));
                 PreviewHost empty = new PreviewHost(false);
                 empty.prefs.setWatching(false); // shows the switch off
                 render(empty, false, JobView.Filter.ALL, false, new File(dir, "downloads-empty-light.png"));
@@ -665,7 +708,7 @@ final class DownloadsWindow {
                 notice.shownNotice = new JobView.Notice(JobView.Notice.Kind.ALREADY_DONE, List.of(
                         new Link(Site.TIKTOK, "tt:3", "https://www.tiktok.com/@a/video/3")));
                 render(notice, false, JobView.Filter.ALL, false, new File(dir, "downloads-notice-light.png"));
-                render(notice, true, JobView.Filter.ALL, false, 560, new File(dir, "downloads-notice-narrow-dark.png"));
+                render(notice, true, JobView.Filter.ALL, false, 660, new File(dir, "downloads-notice-narrow-dark.png"));
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }

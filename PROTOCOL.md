@@ -48,7 +48,7 @@ The front starts the same way the back was started: same runtime and options, `I
 ```json
 {"id":17,"created":1766700000000,"site":"YOUTUBE","key":"yt:abc","url":"https://youtu.be/abc",
  "status":"DOWNLOADING","percent":45,"message":"","files":["/Users/me/Documents/Videos/x.mp4"],"page":"",
- "attempt":0,"title":"Pan casero","published":"20261220","speed":"2.1 MB/s","eta":"0:12","bytes":-1,
+ "attempt":0,"title":"Pan casero","published":"20261220","author":"horse dentist","speed":"2.1 MB/s","eta":"0:12","bytes":-1,
  "missing":false,"notBefore":0}
 ```
 
@@ -57,6 +57,8 @@ The front starts the same way the back was started: same runtime and options, `I
 - `percent`: 0–100, -1 unknown. `bytes`: size of the first file, -1 unknown. `missing`: DONE but the file is gone.
 - `published`: when the site published the video, `YYYYMMDD`; `""` not known yet (the back may still look it up),
   `"-"` it can't be known.
+- `author`: who posted the video (yt-dlp's uploader, else channel, creator, uploader id); `""` not known yet (the back
+  may still look it up), `"-"` the site doesn't say or it can't be asked (gallery-dl sites).
 - `notBefore`: epoch ms before which a waiting retry won't start (same clock: same machine).
 - `message`: Spanish text, translated by the front through its Lang tables (`lang/en/*.tsv`).
 
@@ -127,16 +129,22 @@ The window's list is decided by the back. The front sends what the user chose wi
   - `hoy|today`, `ayer|yesterday` (calendar days, local time), `semana|week` (7 days), `mes|month` (30),
     `año|year` (365), by the row's `created`;
   - `borrados|borrado|missing`: rows with `missing`;
+  - `@name` / `@"two words"`: rows whose `author` contains it (never `""`/`"-"`), several = any of them;
   - `-word` / `-"a phrase"`: rows that don't contain it; `"a phrase"`: that exact text;
-  - any other word: must appear in the title, url, key, page, message (Spanish or translated), site name or file
-    name.
+  - any other word: must appear in the title, author, url, key, page, message (Spanish or translated), site name
+    or file name.
+- `site`: a `Site` name, or `""` = all (the window's site menu).
+- `author`: an exact `author`, or `""` = all (the window's author menu).
 - `sort`: `NEWEST`, `OLDEST` (by `created`), `PUBLISHED_NEWEST`, `PUBLISHED_OLDEST` (rows without a date last),
   `TITLE` (empty titles last), `SIZE` (largest first). Only finished rows are sorted; unfinished ones stay on top in
   queue order.
 
-`filtered.shown` are the row ids to list, in order. `counts` are per chip with the text applied (what each chip
-would show). `summary` is display text in the current language saying what was understood and how many rows match,
-`""` when the text had nothing.
+`filtered.shown` are the row ids to list, in order. `counts` are per chip with the text and menus applied (what
+each chip would show). `summary` is display text in the current language saying what was understood and how many
+rows match, `""` when the text had nothing and no menu is set. `sites` (`[{"site":"X","count":2},…]`) and
+`authors` (`[{"name":"horse dentist","count":2},…]`) are what the two menus offer, most rows first, each counted
+with the text and the *other* menu applied (not the chip); `authors` holds at most 50, always including the chosen
+one.
 
 ### Settings (`set`)
 

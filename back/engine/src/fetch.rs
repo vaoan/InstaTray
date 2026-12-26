@@ -38,6 +38,10 @@ pub const CATCH_ALL_MAX_ITEMS: u32 = 10;
 pub const TITLE_PREFIX: &str = "TITLE ";
 /// Line yt-dlp prints before downloading: when the site published the video ("PUBLISHED 20261220").
 pub const PUBLISHED_PREFIX: &str = "PUBLISHED ";
+/// Line yt-dlp prints before downloading: who posted the video ("AUTHOR horse dentist").
+pub const AUTHOR_PREFIX: &str = "AUTHOR ";
+/// yt-dlp's output template for the author: the first of these fields the site gives.
+pub const AUTHOR_FIELDS: &str = "%(uploader,channel,creator,uploader_id)s";
 /// EMBED downloads print what the Generic extractor found on a line starting with this (passed to Listener::line):
 /// "extractor · format · protocol · resolution · size · url".
 pub const FOUND_PREFIX: &str = "FOUND ";
@@ -113,6 +117,9 @@ pub trait Listener {
 
     /// When the site published the video, "YYYYMMDD" (yt-dlp's upload_date); not called when it doesn't say.
     fn published(&mut self, _yyyymmdd: &str) {}
+
+    /// Who posted the video (yt-dlp's uploader, else channel, creator, uploader id); not called when unknown.
+    fn author(&mut self, _name: &str) {}
 
     /// Every other output line of the tool (progress and title lines excluded), as printed.
     fn line(&mut self, raw_output_line: &str);
@@ -296,6 +303,31 @@ pub fn published_date(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result
 /// The command line of `published_date`: only the upload date, nothing downloaded.
 pub fn published_date_command(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path>) -> Vec<String> {
     commands::published_date(r, tools, cookies_copy)
+}
+
+/// A video's publication date and author, each None when the site doesn't say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Details {
+    pub published: Option<String>,
+    pub author: Option<String>,
+}
+
+/// Publication date and author, asked without downloading (with the request's cookies). Ok(None) = no answer (no
+/// yt-dlp, gallery-dl site, video gone, no network, past the limit: 45 s when the request has none); Details with
+/// None fields = the site answered without them. Err when cancelled.
+pub fn details(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result<Option<Details>, Cancelled> {
+    media::details(r, tools, cancel)
+}
+
+/// The command line of `details`: one line "date TAB author", nothing downloaded.
+pub fn details_command(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path>) -> Vec<String> {
+    commands::details(r, tools, cookies_copy)
+}
+
+/// The author as yt-dlp printed it, or None when it gave none (blank, "NA").
+pub fn author(text: Option<&str>) -> Option<String> {
+    let t = jre::strip(text.unwrap_or(""));
+    (!t.is_empty() && t != "NA").then(|| t.to_string())
 }
 
 static UPLOAD_DATE: LazyLock<Regex> = LazyLock::new(|| jre::full(r"(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])"));

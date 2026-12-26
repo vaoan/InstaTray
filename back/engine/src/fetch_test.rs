@@ -20,6 +20,7 @@ struct Recorder {
     logs: Vec<String>,
     title: String,
     published: Vec<String>,
+    authors: Vec<String>,
     /// Called with every line (the cancel test watches for READY).
     on_line: Option<OnLine>,
 }
@@ -35,6 +36,10 @@ impl Listener for Recorder {
 
     fn published(&mut self, yyyymmdd: &str) {
         self.published.push(yyyymmdd.to_string());
+    }
+
+    fn author(&mut self, name: &str) {
+        self.authors.push(name.to_string());
     }
 
     fn line(&mut self, raw: &str) {
@@ -184,7 +189,19 @@ fn published_dates() {
     ] {
         assert_eq!(fetch::upload_date(no), None, "notUploadDate {no:?}");
     }
+    assert_eq!(fetch::author(Some(" horse dentist\n")).as_deref(), Some("horse dentist"));
+    for no in [Some("NA"), Some(""), Some("  "), None] {
+        assert_eq!(fetch::author(no), None, "noAuthor {no:?}");
+    }
     let l = Link::new(Site::YOUTUBE, "yt:abc".into(), "https://youtu.be/abc".into());
+    let details = fetch::details_command(&req(l.clone(), Path::new("/tmp")), &tools(Some("yt-dlp"), None, None, &[]), None);
+    assert!(
+        details.contains(&"--skip-download".to_string())
+            && !details.contains(&"--no-simulate".to_string())
+            && details.contains(&format!("%(upload_date)s\t{}", fetch::AUTHOR_FIELDS))
+            && details[details.len() - 1] == l.url,
+        "{details:?}"
+    );
     let cmd = fetch::published_date_command(
         &req(l.clone(), Path::new("/tmp")),
         &tools(Some("yt-dlp"), None, None, &[]),
@@ -278,6 +295,7 @@ mod fake_tools {
             r#"f="$FAKE_OUT/clip [tag].mp4"
 echo "TITLE Fake clip"
 echo "PUBLISHED 20261220"
+echo "AUTHOR  horse dentist "
 echo "[download] Destination: $f"
 echo "PROG 512 1024 2048 3"
 printf video > "$f"
@@ -297,6 +315,7 @@ echo "$f"
         assert_eq!(rec.progress, vec!["50|2 KB/s|0:03"]);
         assert_eq!(rec.destinations, vec![file.clone()]);
         assert_eq!(rec.published, vec!["20261220"]);
+        assert_eq!(rec.authors, vec!["horse dentist"]);
         assert!(rec.lines.contains(&file) && !rec.lines.iter().any(|l| l.starts_with("PROG")), "{:?}", rec.lines);
     }
 
@@ -525,6 +544,16 @@ wait
         let date_tool = script(dir, "yt-dlp-date", "echo NA\necho 20261220\n");
         let d = tools(Some(&s(&date_tool)), None, None, &[]);
         assert_eq!(fetch::published_date(&req(yt(), dir), &d, &Cancel::new()), Ok(Some("20261220".into())));
+        let details = |body: &str, name: &str| {
+            let t = script(dir, name, body);
+            fetch::details(&req(yt(), dir), &tools(Some(&s(&t)), None, None, &[]), &Cancel::new()).unwrap()
+        };
+        let both = fetch::Details { published: Some("20261220".into()), author: Some("horse dentist".into()) };
+        assert_eq!(details("echo 'WARNING: x\ty'\nprintf '20261220\\thorse dentist\\n'\n", "yt-dlp-details"), Some(both));
+        let none = fetch::Details { published: None, author: None };
+        assert_eq!(details("printf 'NA\\tNA\\n'\n", "yt-dlp-details-na"), Some(none));
+        assert_eq!(details("echo 'ERROR: gone'\nexit 1\n", "yt-dlp-details-err"), None);
+        assert_eq!(fetch::details(&req(pixiv(), dir), &d, &Cancel::new()), Ok(None));
         // a question past its limit is unknown, not an error
         let slow = script(dir, "yt-dlp-slow", "exec sleep 1000\n");
         let quick = Request { limit: Some(Duration::from_millis(100)), ..req(yt(), dir) };

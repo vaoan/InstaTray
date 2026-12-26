@@ -265,8 +265,9 @@ abierta y una descarga en curso.
 aplicada). Las canceladas cuentan como fallidas.
 
 **Buscar:** el campo debajo de los filtros entiende palabras normales y las combina:
-- palabras del título, del enlace, del nombre del archivo o del motivo de un fallo (sin importar tildes ni mayúsculas);
+- palabras del título, del autor, del enlace, del nombre del archivo o del motivo de un fallo (sin importar tildes ni mayúsculas);
 - el nombre de una red social (`youtube`, `tiktok`, `twitter`…); varias juntas valen como «o»;
+- `@nombre`: videos de un autor cuyo nombre lo contenga (`@"dos palabras"` con espacios); varios valen como «o»;
 - una fecha de descarga: `hoy`, `ayer`, `semana` (7 días), `mes` (30), `año` (365), también en inglés;
 - `borrados`: descargas cuyo video ya no está en la carpeta;
 - `-palabra` para quitar las que la tienen, y `"frase exacta"` entre comillas.
@@ -275,13 +276,20 @@ Debajo, una línea gris dice lo que entendió y cuántas quedan («YouTube · ho
 hace el fondo; la ventana solo muestra el resultado. *Reintentar todas* y *Quitar todas* actúan solo sobre lo que se
 ve.
 
+**Sitio y autor:** junto al campo hay dos menús, *Todos los sitios* y *Todos los autores*. Muestran solo los sitios
+y autores que hay en tu lista, con cuántas descargas tiene cada uno (los más frecuentes primero; hasta 50 autores,
+los demás se buscan con `@nombre`). Cada menú cuenta con el otro aplicado: si eliges X, el de autores muestra solo
+autores de X. Se combinan con la búsqueda y con los filtros de arriba, y vuelven a *Todos* al cerrar la ventana.
+
 **Orden:** el menú junto al campo ordena las terminadas por *Más recientes*, *Más antiguas*, *Publicadas hace poco*,
 *Publicadas hace más*, *Título (A–Z)* o *Más pesadas*. Lo que baja y lo que espera se queda arriba, en el orden de la
 cola. El orden elegido se recuerda.
 
-**Fecha de publicación:** cuándo el sitio publicó el video. Se guarda al bajarlo, y para las descargas anteriores el
-fondo la pregunta al sitio, de una en una y solo cuando no hay nada bajando. Si el sitio no la da, se vuelve a intentar
-al siguiente arranque; los sitios de gallery-dl no la tienen.
+**Fecha de publicación y autor:** cuándo el sitio publicó el video y quién lo subió (el nombre que da el sitio: en X
+el nombre visible, en YouTube el canal). Se guardan al bajarlo, y para las descargas anteriores el fondo los pregunta
+al sitio, de una en una y solo cuando no hay nada bajando. Si el sitio no contesta (sin red, sin sesión), se vuelve a
+intentar al siguiente arranque; los sitios de gallery-dl no los tienen. La fila los muestra: «publicado 20/12/2026
+por horse dentist».
 
 **Cada fila:** la esfera del color del sitio, el **título del video** (o el enlace si todavía no se conoce), una
 línea gris con el estado y, mientras baja, una barra de progreso. A la derecha, siempre en la misma columna, sus
@@ -291,7 +299,7 @@ botones (el azul es el principal):
 |---|---|---|
 | Descargando | *Abrir página* · ✕ (cancelar) | sitio · 45 % · velocidad · quedan 0:12 |
 | En cola | *Poner primero* · *Abrir página* · ✕ (quitar) | sitio · en cola (2.º), o «reintento en 20 s» |
-| Lista | *Ver* · *Mostrar en Finder* · 🗑 | ✓ Listo · hace 5 min · 12.0 MB · publicado 20/12/2026 |
+| Lista | *Ver* · *Mostrar en Finder* · 🗑 (borra el archivo) | ✓ Listo · hace 5 min · 12.0 MB · publicado 20/12/2026 por horse dentist |
 | Lista sin archivo de video | *Abrir página* · *Reintentar* · 🗑 | ✓ Listo |
 | Lista, pero el video ya no está (lo moviste o borraste) | *Abrir página* · *Reintentar* · 🗑 | ✕ El video ya no está en la carpeta (en rojo, como una fallida). Se revisa cada 3 s mientras la ventana está abierta |
 | Fallida o cancelada | *Abrir página* · *Reintentar* · 🗑 | ✕ motivo del fallo |
@@ -299,13 +307,16 @@ botones (el azul es el principal):
 Todas las filas llenan las mismas cuatro columnas (⋯, ícono, azul y normal), así que los botones forman una cuadrícula
 pareja que termina justo en el borde de la ventana, igual que *Descargar* y *Ajustes* arriba; la que está bajando no
 tiene botón azul. Las dos primeras columnas son solo un ícono (al pasar el mouse dicen qué hacen): **⋯** abre
-*Acciones*; ✕ saca de la cola, 🗑 saca de la lista.
+*Acciones*; ✕ saca de la cola. La 🗑 de una descarga terminada va en dos pasos, y cada uno pregunta antes:
+1. Si el video sigue en la carpeta, **borra el archivo** para siempre (no va a la Papelera; Enter = No). La fila
+   se queda, como «El video ya no está en la carpeta».
+2. Otro clic en la 🗑 (o en una fallida o cancelada) **la quita de la lista** (Enter = Sí; no borra nada).
 
 **Acciones** (⋯ en cada fila, o clic derecho → *Acciones…*): una ventana con el estilo de Ajustes que muestra
 - **Video:** *Ver* lo abre y *Mostrar en Finder* lo señala.
 - **Archivo:** si sigue en la ruta donde se bajó (o si ya no está) y la ruta. **Borrar archivo** lo borra para
   siempre (no va a la Papelera) pero deja la descarga en la lista, que pasa a mostrarse como «El video ya no está
-  en la carpeta» con *Reintentar*. También está en el clic derecho de la fila (*Borrar archivo…*). Pide
+  en la carpeta» con *Reintentar*. Es lo mismo que el primer clic en la 🗑 de la fila. Pide
   confirmación (Enter = No) y borra también el enlace de *Ver*, para que el espacio se libere de verdad.
 - **Sonido:** *Extraer* guarda solo el sonido junto al video (`video.mp4` → `video.m4a`), con **la misma calidad
   con que se bajó** y en el archivo más pequeño que la conserva:
@@ -320,7 +331,8 @@ tiene botón azul. Las dos primeras columnas son solo un ícono (al pasar el mou
   bajaría hoy. Pide confirmación, borra el archivo y lo pone en la cola con la calidad de Ajustes. En redes de
   gallery-dl no aplica (siempre bajan el original).
 
-- **Doble clic** o **Enter** = botón azul. **⌫** quita de la lista las seleccionadas (nunca la que está bajando).
+- **Doble clic** o **Enter** = botón azul. **⌫** quita de la lista las seleccionadas (nunca la que está bajando;
+  pregunta antes).
   **Clic derecho**: las mismas acciones, *Copiar enlace* (no dispara otra descarga) y *Detalles*.
 - *Ver* abre el video; si lo moviste o borraste, lo avisa y abre la carpeta. En macOS, QuickTime no puede leer
   videos de Documentos cuando los abre otra app (decía «no es compatible»): *Ver* crea un enlace duro del video en
@@ -329,7 +341,8 @@ tiene botón azul. Las dos primeras columnas son solo un ícono (al pasar el mou
   página de origen si el video salió de un HTML copiado.
 - ✕ (*Cancelar*) en una descarga en curso borra sus archivos a medio bajar (`.part`). ✕ (*Quitar*) saca de la cola una que
   espera, sin dejarla en Fallidas.
-- **Borrar o quitar solo saca filas de la lista: nunca borra videos.** La 🗑 de una fila no pregunta.
+- *Quitar todas* / *Borrar todas* (abajo) y ⌫ solo sacan filas de la lista: nunca borran videos. Solo el primer
+  clic en la 🗑 de una fila con video (o *Borrar archivo* en Acciones) borra el archivo, y siempre pregunta.
 
 **Línea de abajo:** a la izquierda, un interruptor **Vigilar portapapeles** (azul = vigilando; apagado = «Portapapeles
 en pausa», igual que en el menú de la esfera y en Ajustes) y la carpeta de videos (clic para abrirla). A la derecha, según el filtro:
