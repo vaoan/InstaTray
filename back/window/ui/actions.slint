@@ -6,7 +6,7 @@ import { Theme, Fonts } from "theme.slint";
 import { GlyphKind } from "glyph.slint";
 import { PillButton } from "widgets.slint";
 import { Form, Header, Card, Option, Value, FormScroll } from "form.slint";
-import { ConfirmSheet } from "confirm.slint";
+import { ConfirmSheet, Question } from "confirm.slint";
 
 export component ActionsWindow inherits Window {
     title: @tr("Acciones");
@@ -41,7 +41,7 @@ export component ActionsWindow inherits Window {
     in property <string> redownload-help;
     in property <bool> can-redownload;
     in property <bool> confirm-open;
-    in property <string> confirm-question;
+    in property <Question> confirm-question;
     in property <bool> confirm-yes-default;
 
     callback watch();
@@ -57,6 +57,9 @@ export component ActionsWindow inherits Window {
     public function focus-keys() { keys.focus(); }
 
     keys := FocusScope {
+        // focused when the window shows (so Esc / ⌘W work at once), never a Tab stop of its own
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
         key-pressed(e) => {
             if e.text == Key.Escape || (e.modifiers.control && (e.text == "w" || e.text == "W")) {
                 root.close-window();
@@ -82,8 +85,8 @@ export component ActionsWindow inherits Window {
                         help-tip: video-tip;
                         HorizontalLayout {
                             spacing: 6px;
-                            PillButton { text: reveal-text; glyph: GlyphKind.magnifier; enabled: can-watch; clicked => { root.reveal(); } }
-                            PillButton { width: self.preferred-width + 10px; text: @tr("Ver"); glyph: GlyphKind.play; primary: true; enabled: can-watch; clicked => { root.watch(); } }
+                            PillButton { description: video-title; text: reveal-text; glyph: GlyphKind.magnifier; enabled: can-watch; clicked => { root.reveal(); } }
+                            PillButton { description: video-title; width: self.preferred-width + 10px; text: @tr("Ver"); glyph: GlyphKind.play; primary: true; enabled: can-watch; clicked => { root.watch(); } }
                         }
                     }
                 }
@@ -95,7 +98,7 @@ export component ActionsWindow inherits Window {
                         help: file-path;
                         single-line: true;
                         help-tip: file-tip;
-                        PillButton { text: @tr("Borrar archivo"); glyph: GlyphKind.trash; enabled: can-delete; clicked => { root.delete-file(); } }
+                        PillButton { description: file-state; text: @tr("Borrar archivo"); glyph: GlyphKind.trash; enabled: can-delete; clicked => { root.delete-file(); } }
                     }
                 }
                 Header { text: @tr("Sonido"); }
@@ -104,7 +107,7 @@ export component ActionsWindow inherits Window {
                         title: @tr("Extraer sonido");
                         help: sound-help;
                         help-tip: sound-tip;
-                        PillButton { width: max(self.preferred-width, 70px); text: @tr("Extraer"); enabled: can-extract; clicked => { root.extract(); } }
+                        PillButton { description: @tr("Extraer sonido"); width: max(self.preferred-width, 70px); text: @tr("Extraer"); enabled: can-extract; clicked => { root.extract(); } }
                     }
                 }
                 Header { text: @tr("Calidad"); }
@@ -132,7 +135,7 @@ export component ActionsWindow inherits Window {
                     Option {
                         title: @tr("Borrar y volver a bajar");
                         help: redownload-help;
-                        PillButton { text: @tr("Volver a bajar"); glyph: GlyphKind.retry; primary: true; enabled: can-redownload; clicked => { root.redownload(); } }
+                        PillButton { description: @tr("Borrar y volver a bajar"); text: @tr("Volver a bajar"); glyph: GlyphKind.retry; primary: true; enabled: can-redownload; clicked => { root.redownload(); } }
                     }
                 }
             }

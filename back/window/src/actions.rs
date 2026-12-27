@@ -8,7 +8,7 @@ use crate::wire::Job;
 use crate::{placement, theme, tiles, view};
 use crate::{ActionsWindow, Grid, Theme};
 use instatray::hosts::{AudioOutcome, AudioResult, Inspection};
-use instatray::lang::{self, t};
+use instatray::lang::t;
 use instatray::names;
 use slint::{CloseRequestResponse, ComponentHandle};
 use std::cell::RefCell;
@@ -252,7 +252,11 @@ impl Actions {
             let name = i.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned());
             (name.unwrap_or_default(), st.job.id)
         };
-        let question = lang::f("Se borrará %s y se bajará de nuevo. ¿Seguir?", &[&name]);
+        let question = view::question(
+            t("¿Borrar el archivo y volver a bajarlo?"),
+            &name,
+            t("Se borra para siempre (no va a la Papelera) y se baja otra vez con la calidad de Ajustes."),
+        );
         self.confirm(
             question,
             Box::new(move |a| {
@@ -281,9 +285,9 @@ impl Actions {
     }
 
     /// Both questions here delete files: Enter answers No.
-    fn confirm(&self, question: String, on_yes: Answer) {
+    fn confirm(&self, question: crate::Question, on_yes: Answer) {
         self.st.borrow_mut().answer = Some(on_yes);
-        self.ui.set_confirm_question(question.into());
+        self.ui.set_confirm_question(question);
         self.ui.set_confirm_yes_default(false);
         self.ui.set_confirm_open(true);
     }

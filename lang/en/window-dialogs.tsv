@@ -1,0 +1,12 @@
+# English for the Rust front's yes/no sheets (back/window: confirm.slint, view.rs, downloads.rs, actions.rs, settings_view.rs): spanish<TAB>english
+¿Borrar el archivo para siempre?	Delete the file for good?
+No va a la Papelera. La descarga se queda en la lista.	It doesn't go to the Trash. The download stays in the list.
+¿Quitar de la lista de descargas?	Remove from the downloads list?
+¿Quitar de la lista las %d descargas listas?	Remove the %d finished downloads from the list?
+Los videos se quedan en tu carpeta.	The videos stay in your folder.
+¿Borrar el archivo y volver a bajarlo?	Delete the file and download it again?
+Se borra para siempre (no va a la Papelera) y se baja otra vez con la calidad de Ajustes.	It is deleted for good (it doesn't go to the Trash) and downloaded again at the quality set in Settings.
+¿Borrar 1 archivo de residuos?	Delete 1 leftover file?
+¿Borrar %d archivos de residuos?	Delete %d leftover files?
+Ocupa %s. Se borra para siempre (no va a la Papelera).	It takes %s. It is deleted for good (it doesn't go to the Trash).
+Ocupan %s. Se borran para siempre (no van a la Papelera).	They take %s. They are deleted for good (they don't go to the Trash).

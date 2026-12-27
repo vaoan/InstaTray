@@ -15,6 +15,8 @@ pub struct Palette {
     pub secondary: u32,
     pub separator: u32,
     pub accent: u32,
+    /// A primary button under the pointer: darker, so white text keeps its contrast.
+    pub accent_hover: u32,
     pub accent_text: u32,
     pub ok: u32,
     pub bad: u32,
@@ -28,8 +30,10 @@ pub struct Palette {
     pub footer: u32,
 }
 
-pub const ACCENT_LIGHT: u32 = 0x007AFF;
-pub const ACCENT_DARK: u32 = 0x0A84FF;
+// The accent fills carry white text (primary buttons, the chip that is on, a menu's highlight): a step deeper than
+// the system blues (#007AFF / #0A84FF: 4.0 and 3.7 to 1 with white) so they reach WCAG AA's 4.5 (test below).
+pub const ACCENT_LIGHT: u32 = 0x0071E3;
+pub const ACCENT_DARK: u32 = 0x0A6FE0;
 
 /// Liquid Glass light: system greys, white rows, accent blue.
 pub const LIGHT: Palette = Palette {
@@ -37,11 +41,12 @@ pub const LIGHT: Palette = Palette {
     row: 0xFFFFFF,
     row_selected: 0xE5F0FF,
     text: 0x1D1D1F,
-    secondary: 0x6E6E73,
+    secondary: 0x636366,
     separator: 0xE5E5EA,
     accent: ACCENT_LIGHT,
+    accent_hover: 0x0066CC,
     accent_text: 0xFFFFFF,
-    ok: 0x248A3D,
+    ok: 0x1F7A35,
     bad: 0xD70015,
     button: 0xE9E9EE,
     button_border: 0xD1D1D6,
@@ -62,9 +67,10 @@ pub const DARK: Palette = Palette {
     secondary: 0x98989F,
     separator: 0x2C2C2E,
     accent: ACCENT_DARK,
+    accent_hover: 0x0062D1,
     accent_text: 0xFFFFFF,
     ok: 0x32D74B,
-    bad: 0xFF453A,
+    bad: 0xFF6961,
     button: 0x2C2C2E,
     button_border: 0x3A3A3C,
     button_text: 0xF5F5F7,
@@ -88,6 +94,7 @@ fn colors(p: &Palette) -> Colors {
         secondary: c(p.secondary),
         separator: c(p.separator),
         accent: c(p.accent),
+        accent_hover: c(p.accent_hover),
         accent_text: c(p.accent_text),
         ok: c(p.ok),
         bad: c(p.bad),
@@ -158,6 +165,55 @@ mod tests {
             assert!(contrast(p.accent_text, p.accent) >= 3.0, "accent text contrast");
         }
         assert!(luminance(DARK.window) < luminance(LIGHT.window), "dark is dark");
+    }
+
+    /// `fg` at `alpha` (0..255) over `bg`, as the glass surfaces are painted.
+    fn over(fg: u32, alpha: u32, bg: u32) -> u32 {
+        let mix = |sh: u32| {
+            let (f, b) = ((fg >> sh) & 0xFF, (bg >> sh) & 0xFF);
+            ((f * alpha + b * (255 - alpha) + 127) / 255) << sh
+        };
+        mix(16) | mix(8) | mix(0)
+    }
+
+    /// WCAG 2.1 AA: 4.5:1 for text, 3:1 for the parts that show a control (1.4.11). The glass shades below are
+    /// theme.slint's Glass (band, chip-off, selection, field rim, focus ring): keep them in step.
+    #[test]
+    fn wcag_aa_contrast() {
+        let mut bad = Vec::new();
+        let mut need = |what: &str, fg: u32, bg: u32, min: f64| {
+            let c = contrast(fg, bg);
+            if c < min {
+                bad.push(format!("{what}: {c:.2} < {min} ({fg:06X} on {bg:06X})"));
+            }
+        };
+        for (name, p, dark) in [("light", LIGHT, false), ("dark", DARK, true)] {
+            let (white, black) = (0xFFFFFF, 0x000000);
+            let band = if dark { 0x1A1A1C } else { 0xF2F2F7 };
+            let chip_off = if dark { over(white, 0x14, band) } else { over(black, 0x0d, band) };
+            let field = if dark { over(white, 0x12, band) } else { white };
+            let selection = over(p.accent, if dark { 56 } else { 30 }, p.row);
+            let focus = if dark { over(0x3D9BFF, 0xE0, p.row) } else { over(0x0071E3, 0xE0, p.row) };
+            let rim = if dark { over(white, 0x5c, field) } else { over(black, 0x70, field) };
+            for (surface, bg) in [("row", p.row), ("window", p.window), ("band", band), ("selected row", selection)] {
+                need(&format!("{name} text on {surface}"), p.text, bg, 4.5);
+                need(&format!("{name} grey text on {surface}"), p.secondary, bg, 4.5);
+                need(&format!("{name} green on {surface}"), p.ok, bg, 4.5);
+                need(&format!("{name} red on {surface}"), p.bad, bg, 4.5);
+            }
+            need(&format!("{name} chip text"), p.text, chip_off, 4.5);
+            need(&format!("{name} chip count"), p.secondary, chip_off, 4.5);
+            need(&format!("{name} placeholder"), p.secondary, field, 4.5);
+            need(&format!("{name} white on accent"), p.accent_text, p.accent, 4.5);
+            need(&format!("{name} white on accent hover"), p.accent_text, p.accent_hover, 4.5);
+            need(&format!("{name} chip on"), p.chip_on_text, p.chip_on, 4.5);
+            need(&format!("{name} button text"), p.button_text, p.row, 4.5);
+            need(&format!("{name} field / off switch edge"), rim, field, 3.0);
+            need(&format!("{name} focus ring on rows"), focus, p.row, 3.0);
+            need(&format!("{name} focus ring on band"), if dark { over(0x3D9BFF, 0xE0, band) } else { over(0x0071E3, 0xE0, band) }, band, 3.0);
+            need(&format!("{name} progress"), if dark { 0x3D9BFF } else { p.accent }, over(if dark { white } else { black }, if dark { 0x1a } else { 0x12 }, p.row), 3.0);
+        }
+        assert!(bad.is_empty(), "\n  {}", bad.join("\n  "));
     }
 
     #[test]

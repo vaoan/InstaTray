@@ -169,13 +169,42 @@ pub fn can_delete_file(j: &Job) -> bool {
     j.status == Status::DONE && !j.files.is_empty() && !j.missing
 }
 
+/// A sheet's texts: the bold question, what it is about (a file name, a title: "" for none), the grey line under.
+pub fn question(headline: String, subject: &str, detail: String) -> crate::Question {
+    crate::Question { headline: headline.into(), subject: names::shorten(subject, 200).into(), detail: detail.into() }
+}
+
+/// The name of a job's (first) file, "" without one.
+pub fn file_name(j: &Job) -> String {
+    j.files
+        .first()
+        .and_then(|f| std::path::Path::new(f).file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// "Delete the file for good?" naming it (Dialogs.confirmDeleteFile); asked with No by default.
-pub fn delete_file_question(j: &Job) -> String {
-    let name = j.files.first().and_then(|f| std::path::Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned());
-    lang::f(
-        "Se borrará %s para siempre (no va a la Papelera). La descarga queda en la lista. ¿Seguir?",
-        &[&name.unwrap_or_default()],
+pub fn delete_file_question(j: &Job) -> crate::Question {
+    question(
+        t("¿Borrar el archivo para siempre?"),
+        &file_name(j),
+        t("No va a la Papelera. La descarga se queda en la lista."),
     )
+}
+
+/// "Take it off the list?" naming the download (or how many); the files stay.
+pub fn remove_question(jobs: &[&Job]) -> crate::Question {
+    if jobs.len() == 1 {
+        question(t("¿Quitar de la lista de descargas?"), &title(jobs[0]), String::new())
+    } else {
+        question(lang::f("¿Quitar %d descargas de la lista?", &[&jobs.len()]), "", String::new())
+    }
+}
+
+/// ← / → on the chips: the filter `delta` chips away, stopping at the ends.
+pub fn chip_step(now: Filter, delta: i32) -> Filter {
+    let at = Filter::VALUES.iter().position(|f| *f == now).unwrap_or(0) as i32;
+    Filter::VALUES[(at + delta).clamp(0, Filter::VALUES.len() as i32 - 1) as usize]
 }
 
 /// Rows the Delete key may take out of the list: everything but the download in progress.
@@ -597,5 +626,13 @@ mod tests {
         (a.id, b.id, c.id) = (1, 2, 3);
         let q = [&a, &b, &c];
         assert_eq!((queue_position(&q, 2), queue_position(&q, 3), queue_position(&q, 9)), (1, 2, 0));
+    }
+
+    #[test]
+    fn chips_step_with_the_arrows() {
+        assert_eq!(chip_step(Filter::ALL, 1), Filter::DOWNLOADING);
+        assert_eq!(chip_step(Filter::ALL, -1), Filter::ALL);
+        assert_eq!(chip_step(Filter::FAILED, 1), Filter::FAILED);
+        assert_eq!(chip_step(Filter::DONE, -2), Filter::DOWNLOADING);
     }
 }

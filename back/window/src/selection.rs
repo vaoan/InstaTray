@@ -1,10 +1,14 @@
 //! Which rows are selected: by id, so a selection survives reloads and new orders (JobRows.java kept Job objects).
 //! Click = only that row, ⌘/Ctrl-click = add or take out, Shift-click = the range from the last click.
+//! Keys (JList's): ↑ / ↓ / Home / End move the selection; with Shift they extend it from the anchor to the row
+//! they move to (the "lead"); ⌘/Ctrl-A selects every shown row.
 
 #[derive(Default, Debug)]
 pub struct Selection {
     ids: Vec<u64>,
     anchor: Option<u64>,
+    /// Where the keyboard is: the row the last click or arrow went to.
+    lead: Option<u64>,
 }
 
 impl Selection {
@@ -40,6 +44,7 @@ impl Selection {
                     self.ids.push(x);
                 }
             }
+            self.lead = Some(id);
             return;
         }
         if toggle {
@@ -52,25 +57,40 @@ impl Selection {
             self.ids = vec![id];
         }
         self.anchor = Some(id);
+        self.lead = Some(id);
     }
 
     /// Only this row (a right click on a row that wasn't selected).
     pub fn only(&mut self, id: u64) {
         self.ids = vec![id];
         self.anchor = Some(id);
+        self.lead = Some(id);
     }
 
-    /// Arrow keys: the row before / after the first selected one; the index it moved to.
-    pub fn step(&mut self, shown: &[u64], delta: i32) -> Option<usize> {
+    /// Arrow keys: `delta` rows from the lead (the first selected row if the lead is gone; a big delta = Home /
+    /// End). Alone: only that row. extend (Shift): the range from the anchor to it. The index it moved to.
+    pub fn step(&mut self, shown: &[u64], delta: i32, extend: bool) -> Option<usize> {
         if shown.is_empty() {
             return None;
         }
-        let at = match self.first(shown).and_then(|id| shown.iter().position(|&x| x == id)) {
-            Some(i) => (i as i32 + delta).clamp(0, shown.len() as i32 - 1) as usize,
+        let pos = |id: Option<u64>| id.and_then(|id| shown.iter().position(|&x| x == id));
+        let from = pos(self.lead.filter(|l| self.ids.contains(l))).or_else(|| pos(self.first(shown)));
+        let at = match from {
+            Some(i) => (i as i64 + delta as i64).clamp(0, shown.len() as i64 - 1) as usize,
+            None if delta < 0 => shown.len() - 1,
             None => 0,
         };
-        self.only(shown[at]);
+        if extend && self.anchor.is_some_and(|a| shown.contains(&a)) {
+            self.press(shown, at, true, false);
+        } else {
+            self.only(shown[at]);
+        }
         Some(at)
+    }
+
+    /// ⌘/Ctrl-A: every shown row (the anchor and lead stay).
+    pub fn all(&mut self, shown: &[u64]) {
+        self.ids = shown.to_vec();
     }
 
     /// After a reload: rows no longer listed drop out.
@@ -78,6 +98,9 @@ impl Selection {
         self.ids.retain(|id| shown.contains(id));
         if self.anchor.is_some_and(|a| !shown.contains(&a)) {
             self.anchor = None;
+        }
+        if self.lead.is_some_and(|a| !shown.contains(&a)) {
+            self.lead = None;
         }
     }
 }
@@ -110,11 +133,45 @@ mod tests {
         assert_eq!(s.in_order(&shown), [11, 13]);
         s.press(&shown, 0, false, true);
         assert_eq!(s.in_order(&shown), [10, 11, 13]);
-        assert_eq!(s.step(&shown, 1), Some(1));
+        // the lead is the last clicked row (10): ↓ goes to 11
+        assert_eq!(s.step(&shown, 1, false), Some(1));
         assert_eq!(s.in_order(&shown), [11]);
-        assert_eq!(s.step(&shown, -5), Some(0));
+        assert_eq!(s.step(&shown, -5, false), Some(0));
         assert!(s.contains(10));
         s.only(12);
         assert_eq!(s.in_order(&shown), [12]);
+    }
+
+    #[test]
+    fn keyboard_extends_selects_all_and_jumps() {
+        let shown = [10, 11, 12, 13, 14];
+        let mut s = Selection::default();
+        // nothing selected: ↓ starts at the top, ↑ / End at the bottom
+        assert_eq!(s.step(&shown, 1, false), Some(0));
+        let mut t = Selection::default();
+        assert_eq!(t.step(&shown, -1, false), Some(4));
+        // Shift-↓ twice: 10..12, the anchor stays on 10
+        s.step(&shown, 1, true);
+        s.step(&shown, 1, true);
+        assert_eq!(s.in_order(&shown), [10, 11, 12]);
+        // Shift-↑ shrinks it back towards the anchor
+        s.step(&shown, -1, true);
+        assert_eq!(s.in_order(&shown), [10, 11]);
+        // Shift-End: to the last row
+        assert_eq!(s.step(&shown, 1_000_000, true), Some(4));
+        assert_eq!(s.in_order(&shown), shown);
+        // Home alone: only the first
+        assert_eq!(s.step(&shown, -1_000_000, false), Some(0));
+        assert_eq!(s.in_order(&shown), [10]);
+        // ⌘A, then ↓ moves from the lead (10), not from the whole block
+        s.all(&shown);
+        assert_eq!(s.in_order(&shown), shown);
+        assert_eq!(s.step(&shown, 1, false), Some(1));
+        assert_eq!(s.in_order(&shown), [11]);
+        // the lead filtered out: arrows go on from the first selected row
+        s.press(&shown, 3, false, false);
+        s.press(&shown, 1, false, true);
+        s.retain(&[10, 11, 12]);
+        assert_eq!(s.step(&[10, 11, 12], 1, false), Some(2));
     }
 }

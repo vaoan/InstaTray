@@ -164,8 +164,69 @@ struct Shot {
     search: &'static str,
     /// The row Detalles shows.
     select: Option<i32>,
-    /// The sheet asking before a file is deleted (Enter = No).
-    confirm: bool,
+    /// A yes/no sheet: the file to delete (Enter = No), or None.
+    confirm: Option<&'static str>,
+    /// The sheet asking to take a download with this title off the list (Enter = Yes).
+    remove: Option<&'static str>,
+    /// Pointer steps before the picture (a menu opened, a tooltip showing).
+    pointer: &'static [Pointer],
+}
+
+const TAB: char = '\t';
+const RIGHT: char = '\u{F703}';
+const DOWN: char = '\u{F701}';
+const MENU: char = '\u{F735}';
+
+/// A pointer step in a picture, at logical coordinates.
+#[derive(Clone, Copy, Debug)]
+pub enum Pointer {
+    Click(f32, f32),
+    RightClick(f32, f32),
+    /// Rests there until the tooltip shows.
+    Hover(f32, f32),
+    /// A key pressed and released (Tab, arrows, Space…): `n` times.
+    Key(char, usize),
+    /// A key with Shift held.
+    ShiftKey(char),
+}
+
+/// Plays the steps on the headless window (popups are drawn inside the window, as on the real one).
+fn play(window: &Rc<MinimalSoftwareWindow>, steps: &[Pointer]) {
+    use slint::platform::PointerEventButton as B;
+    let at = |x: f32, y: f32| slint::LogicalPosition::new(x, y);
+    for s in steps {
+        slint::platform::update_timers_and_animations();
+        // a frame first: the items must have their geometry before they can be hit
+        window.request_redraw();
+        window.draw_if_needed(|_| {});
+        match *s {
+            Pointer::Click(x, y) | Pointer::RightClick(x, y) => {
+                let button = if matches!(s, Pointer::Click(..)) { B::Left } else { B::Right };
+                window.dispatch_event(WindowEvent::PointerMoved { position: at(x, y) });
+                window.dispatch_event(WindowEvent::PointerPressed { position: at(x, y), button });
+                window.dispatch_event(WindowEvent::PointerReleased { position: at(x, y), button });
+            }
+            Pointer::Key(k, n) => {
+                for _ in 0..n {
+                    window.dispatch_event(WindowEvent::KeyPressed { text: k.into() });
+                    window.dispatch_event(WindowEvent::KeyReleased { text: k.into() });
+                }
+            }
+            Pointer::ShiftKey(k) => {
+                let shift: slint::SharedString = slint::platform::Key::Shift.into();
+                window.dispatch_event(WindowEvent::KeyPressed { text: shift.clone() });
+                window.dispatch_event(WindowEvent::KeyPressed { text: k.into() });
+                window.dispatch_event(WindowEvent::KeyReleased { text: k.into() });
+                window.dispatch_event(WindowEvent::KeyReleased { text: shift });
+            }
+            Pointer::Hover(x, y) => {
+                window.dispatch_event(WindowEvent::PointerMoved { position: at(x - 2.0, y) });
+                window.dispatch_event(WindowEvent::PointerMoved { position: at(x, y) });
+                std::thread::sleep(Duration::from_millis(560));
+                slint::platform::update_timers_and_animations();
+            }
+        }
+    }
 }
 
 pub fn run(dir: &Path) -> Result<(), String> {
@@ -185,7 +246,9 @@ pub fn run(dir: &Path) -> Result<(), String> {
         width,
         search,
         select: None,
-        confirm: false,
+        confirm: None,
+        remove: None,
+        pointer: &[],
     };
     let narrow = Fixture { folder: "/Volumes/Disco externo/Mis videos descargados/<red social>".into(), ..light.clone() };
     let notice = Fixture { notice: true, ..light.clone() };
@@ -202,9 +265,31 @@ pub fn run(dir: &Path) -> Result<(), String> {
         shot("downloads-empty-light.png", &Fixture { jobs: false, watching: false, ..light.clone() }, Filter::ALL, 720, ""),
         shot("downloads-notice-light.png", &notice, Filter::ALL, 720, ""),
         shot("downloads-notice-narrow-dark.png", &Fixture { dark: true, ..notice.clone() }, Filter::ALL, 660, ""),
-        Shot { confirm: true, ..shot("downloads-confirm-light.png", &light, Filter::ALL, 720, "") },
+        Shot { confirm: Some("/tmp/baile.mp4"), ..shot("downloads-confirm-light.png", &light, Filter::ALL, 720, "") },
+        Shot { confirm: Some("/Users/me/Documents/Videos/New_beta_patch_-_fool_and_necrobinder_changes_[v2955796750]_extra_long_name_without_spaces.mp4"), ..shot("downloads-confirm-long-narrow-dark.png", &dark, Filter::ALL, 660, "") },
+        Shot { remove: Some("Un título larguísimo Un título larguísimo Un título larguísimo Un título larguísimo de verdad"), ..shot("downloads-confirm-remove-light.png", &light, Filter::ALL, 660, "") },
+        // the popups: menus, the row's context menu, tooltips
+        Shot { pointer: &[Pointer::Click(285.0, 107.0)], ..shot("popup-sites-light.png", &light, Filter::ALL, 720, "") },
+        Shot { pointer: &[Pointer::Click(430.0, 107.0)], ..shot("popup-authors-dark.png", &dark, Filter::ALL, 720, "") },
+        Shot { pointer: &[Pointer::Click(580.0, 107.0)], ..shot("popup-sort-narrow-light.png", &light, Filter::ALL, 660, "") },
+        Shot { pointer: &[Pointer::Click(620.0, 107.0)], ..shot("popup-sort-dark.png", &dark, Filter::ALL, 720, "") },
+        Shot { pointer: &[Pointer::RightClick(200.0, 270.0)], ..shot("popup-row-menu-light.png", &light, Filter::ALL, 720, "") },
+        Shot { pointer: &[Pointer::RightClick(260.0, 380.0)], ..shot("popup-row-menu-edge-dark.png", &dark, Filter::ALL, 660, "") },
+        Shot { pointer: &[Pointer::Hover(110.0, 107.0)], ..shot("popup-search-tip-light.png", &light, Filter::ALL, 720, "") },
+        Shot { pointer: &[Pointer::Hover(600.0, 107.0)], ..shot("popup-sort-tip-dark.png", &dark, Filter::ALL, 660, "") },
+        Shot { pointer: &[Pointer::Hover(349.0, 162.0)], ..shot("popup-actions-tip-light.png", &light, Filter::ALL, 720, "") },
+        Shot { pointer: &[Pointer::Hover(700.0, 52.0)], ..shot("popup-settings-button-dark.png", &dark, Filter::ALL, 720, "") },
+        // the keyboard: Tab through the toolbar, the chips, a menu opened with Space, the list and its menu
+        Shot { pointer: &[Pointer::Key(TAB, 3)], ..shot("keys-tab-settings-dark.png", &dark, Filter::ALL, 720, "") },
+        Shot { pointer: &[Pointer::Key(TAB, 4), Pointer::Key(RIGHT, 1)], ..shot("keys-chips-light.png", &light, Filter::ALL, 720, "") },
+        Shot { pointer: &[Pointer::Key(TAB, 8), Pointer::Key(' ', 1), Pointer::Key(DOWN, 2)], ..shot("keys-sort-menu-light.png", &light, Filter::ALL, 720, "") },
+        Shot { pointer: &[Pointer::Key(TAB, 9), Pointer::Key(DOWN, 1), Pointer::ShiftKey(DOWN)], ..shot("keys-list-dark.png", &dark, Filter::ALL, 720, "") },
+        Shot { pointer: &[Pointer::Key(TAB, 9), Pointer::Key(DOWN, 2), Pointer::Key(MENU, 1), Pointer::Key(DOWN, 1)], ..shot("keys-row-menu-light.png", &light, Filter::ALL, 720, "") },
+        Shot { pointer: &[Pointer::Key(TAB, 2)], confirm: Some("/tmp/baile.mp4"), ..shot("keys-confirm-tab-dark.png", &dark, Filter::ALL, 720, "") },
     ];
-    for s in &shots {
+    // INSTATRAY_PREVIEW_ONLY=part: only the pictures whose name has it (quicker while working on one)
+    let only = std::env::var("INSTATRAY_PREVIEW_ONLY").unwrap_or_default();
+    for s in shots.iter().filter(|s| s.name.contains(&only)) {
         render(&window, s, &dir.join(s.name))?;
     }
     for dark in [false, true] {
@@ -231,18 +316,28 @@ fn render(window: &Rc<MinimalSoftwareWindow>, s: &Shot, out: &Path) -> Result<()
     window.set_size(PhysicalSize::new(w * 2, h * 2));
     d.ui.set_search_text(s.search.into());
     d.preview(s.filter, s.select);
-    if s.confirm {
-        let mut sample = crate::wire::Job::read(&instatray::wire::obj(json!({"id": 1, "site": "TIKTOK", "key": "tt:3"}))).unwrap();
-        sample.files = vec!["/tmp/baile.mp4".into()];
-        let q = crate::view::delete_file_question(&sample);
-        d.ui.set_confirm_question(q.into());
+    let sample = || crate::wire::Job::read(&instatray::wire::obj(json!({"id": 1, "site": "TIKTOK", "key": "tt:3"}))).unwrap();
+    if let Some(file) = s.confirm {
+        let mut j = sample();
+        j.files = vec![file.into()];
+        d.ui.set_confirm_question(crate::view::delete_file_question(&j));
         d.ui.set_confirm_yes_default(false);
+        d.ui.set_confirm_open(true);
+    }
+    if let Some(title) = s.remove {
+        let mut j = sample();
+        j.title = title.into();
+        d.ui.set_confirm_question(crate::view::remove_question(&[&j]));
+        d.ui.set_confirm_yes_default(true);
         d.ui.set_confirm_open(true);
     }
     // a moment of the bars' animation, so the shimmer and the sweep show
     d.ui.global::<crate::Anim>().set_shimmer(0.55);
     d.ui.global::<crate::Anim>().set_sweep(0.3);
+    play(window, s.pointer);
     let done = draw(window, w, h, out);
+    // the pointer leaves: nothing stays hovered for the next picture
+    window.dispatch_event(WindowEvent::PointerExited);
     let _ = d.ui.hide();
     drop(d);
     downloads::forget();
@@ -251,6 +346,10 @@ fn render(window: &Rc<MinimalSoftwareWindow>, s: &Shot, out: &Path) -> Result<()
 
 /// The window as it is now, w×h points at 2x.
 fn draw(window: &Rc<MinimalSoftwareWindow>, w: u32, h: u32, out: &Path) -> Result<(), String> {
+    let only = std::env::var("INSTATRAY_PREVIEW_ONLY").unwrap_or_default();
+    if !out.to_string_lossy().contains(&only) {
+        return Ok(());
+    }
     window.set_size(PhysicalSize::new(w * 2, h * 2));
     slint::platform::update_timers_and_animations();
     let (pw, ph) = (w as usize * 2, h as usize * 2);
@@ -310,17 +409,22 @@ fn setup_answer(op: &str, leftovers: bool) -> Option<Obj> {
     }
 }
 
+/// (name, page, height cap, the leftovers' question, keys pressed)
+type SettingsShot<'a> = (&'a str, i32, Option<f32>, bool, &'a [Pointer]);
+
 fn settings_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> Result<(), String> {
     let theme = if dark { "dark" } else { "light" };
     // (page, height cap, the leftovers' question)
-    let shots: [(&str, i32, Option<f32>, bool); 5] = [
-        ("settings", 0, None, false),
-        ("settings-short", 0, Some(480.0), false),
-        ("settings-quality", 1, None, false),
-        ("settings-cookies", 2, None, false),
-        ("settings-confirm", 0, Some(560.0), true),
+    let shots: [SettingsShot; 7] = [
+        ("settings", 0, None, false, &[]),
+        ("settings-short", 0, Some(480.0), false, &[]),
+        ("settings-quality", 1, None, false, &[]),
+        ("settings-cookies", 2, None, false, &[]),
+        ("settings-confirm", 0, Some(560.0), true, &[]),
+        ("settings-keys", 0, Some(480.0), false, &[Pointer::Key(TAB, 3), Pointer::Key(' ', 1), Pointer::Key(DOWN, 1)]),
+        ("settings-keys-scrolled", 0, Some(480.0), false, &[Pointer::Key(TAB, 9)]),
     ];
-    for (name, page, cap, leftovers) in shots {
+    for (name, page, cap, leftovers, keys) in shots {
         crate::look::set_english(dark);
         let fixture = Fixture { jobs: false, dark, ..Fixture::default() };
         let state = fixture_state(&Query::default(), &fixture);
@@ -339,6 +443,8 @@ fn settings_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) ->
         }
         // the window as fit() leaves it: the General tab's height, capped
         let h = s.ui.get_fit_height().min(cap.unwrap_or(f32::MAX)).ceil() as u32;
+        window.set_size(PhysicalSize::new(640 * 2, h * 2));
+        play(window, keys);
         draw(window, 640, h, &dir.join(format!("{name}-{theme}.png")))?;
         let _ = s.ui.hide();
         drop(s);
@@ -368,13 +474,14 @@ fn actions_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> 
         tried: 1,
     };
     // (name, the answer, extract first, ask about deleting the file)
-    let shots = [
-        ("actions", ins(true, 1080, 720), false, false),
-        ("actions-same", ins(true, 720, 720), true, false),
-        ("actions-missing", ins(false, 1080, 720), false, false),
-        ("actions-confirm", ins(true, 1080, 720), false, true),
+    let shots: [(&str, Inspection, bool, bool, &[Pointer]); 5] = [
+        ("actions", ins(true, 1080, 720), false, false, &[]),
+        ("actions-same", ins(true, 720, 720), true, false, &[]),
+        ("actions-missing", ins(false, 1080, 720), false, false, &[]),
+        ("actions-confirm", ins(true, 1080, 720), false, true, &[]),
+        ("actions-keys", ins(true, 1080, 720), false, false, &[Pointer::Key(TAB, 3)]),
     ];
-    for (name, answer, extract, delete) in shots {
+    for (name, answer, extract, delete, keys) in shots {
         crate::look::set_english(dark);
         let j = job(Site::TWITCH, "twvod:2955796750", instatray::time::now_ms(), Status::DONE, "New beta patch - fool and necrobinder changes");
         j.state().files = vec![file.into()];
@@ -405,6 +512,8 @@ fn actions_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> 
             a.ui.invoke_delete_file();
         }
         let h = a.ui.get_fit_height().ceil() as u32;
+        window.set_size(PhysicalSize::new(614 * 2, h * 2));
+        play(window, keys);
         draw(window, 614, h, &dir.join(format!("{name}-{theme}.png")))?;
         let _ = a.ui.hide();
         drop(a);

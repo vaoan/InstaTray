@@ -30,3 +30,29 @@ pub fn set_english(english: bool) -> bool {
     }
     true
 }
+
+/// The system's "reduce motion" (macOS: Accessibility → Display → Reduce motion; Windows: "Animation effects"
+/// off): the progress bars then stand still. Read when the window shows (one quick `defaults` call on macOS), never
+/// polled.
+pub fn reduce_motion() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/defaults")
+            .args(["read", "com.apple.universalaccess", "reduceMotion"])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
+        let mut on: i32 = 1;
+        // SAFETY: the call writes one BOOL into `on`
+        let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&mut on as *mut i32).cast(), 0) };
+        ok != 0 && on == 0
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        false
+    }
+}

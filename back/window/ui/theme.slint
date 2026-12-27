@@ -11,6 +11,7 @@ export struct Colors {
     secondary: color,
     separator: color,
     accent: color,
+    accent-hover: color,
     accent-text: color,
     ok: color,
     bad: color,
@@ -45,7 +46,8 @@ export global Fonts {
 
 // Glass.java: the surfaces and controls, light and dark.
 export global Glass {
-    out property <color> accent: Theme.dark ? #0A84FF : #007AFF;
+    // theme.rs's palettes (their contrast is tested there)
+    out property <color> accent: Theme.c.accent;
     // toolbar ("chrome"): frosted, a highlight on its top edge and a hairline under it
     out property <brush> chrome: Theme.dark ? @linear-gradient(180deg, #2C2C30 0%, #232326 100%) : @linear-gradient(180deg, #FDFDFF 0%, #F4F4F8 100%);
     out property <color> chrome-top: Theme.dark ? #ffffff16 : #ffffff;
@@ -58,14 +60,18 @@ export global Glass {
     out property <color> selection: accent.with-alpha(Theme.dark ? 56 / 255 : 30 / 255);
     out property <color> selection-rim: accent.with-alpha(Theme.dark ? 110 / 255 : 70 / 255);
     out property <color> track: Theme.dark ? #ffffff1a : #00000012;
+    // the progress fill's end: the accent, lighter on dark (3:1 against the track)
+    out property <color> bar: Theme.dark ? #3D9BFF : accent;
     out property <color> progress-start: Theme.dark ? #64D2FF : #5AC8FA;
     out property <color> shimmer: Theme.dark ? #ffffff50 : #ffffff6e;
     out property <color> thumb: Theme.dark ? #ffffff46 : #0000003c;
     out property <color> switch-off: Theme.dark ? #ffffff2e : #0000001e;
     out property <color> chip-off: Theme.dark ? #ffffff14 : #0000000d;
     out property <color> field: Theme.dark ? #ffffff12 : #ffffff;
-    out property <color> field-rim: Theme.dark ? #ffffff28 : #0000001e;
-    out property <color> focus: accent.with-alpha(170 / 255);
+    // a text field's edge and an off switch's: 3:1 against what is around them (WCAG 1.4.11; theme.rs tests it)
+    out property <color> field-rim: Theme.dark ? #ffffff5c : #00000070;
+    // the keyboard focus ring, 3:1 against the window too (a lighter blue on dark)
+    out property <color> focus: Theme.dark ? #3D9BFFE0 : #0071E3E0;
     // pop-up menus and the confirm sheet
     out property <color> scrim: Theme.dark ? #00000070 : #00000038;
 }
@@ -85,4 +91,12 @@ export global Anim {
     in property <float> shimmer;
     in property <float> sweep;
     out property <length> shimmer-band: 80px;
+}
+
+// Where the keyboard focus went (a control reached with Tab), so a page that scrolls brings it into view
+// (FormScroll): Slint's Flickable doesn't. Per window, like every global.
+export global FocusTrack {
+    in-out property <length> y;
+    in-out property <length> h;
+    in-out property <int> serial;
 }

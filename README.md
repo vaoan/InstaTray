@@ -366,6 +366,23 @@ en pausa», igual que en el menú de la esfera y en Ajustes) y la carpeta de vid
 - Siempre: **Detalles**, un panel plegable con la salida de yt-dlp de la fila seleccionada, en vivo mientras baja,
   y los botones *Copiar* y *Cerrar* (lo mismo que volver a pulsar *Detalles*). Recuerda si lo dejaste abierto.
 
+**Teclado y accesibilidad** (todo se puede hacer sin ratón; en Windows, Ctrl donde dice ⌘):
+- **Tab** / **⇧Tab** recorren los controles con un anillo azul alrededor del que tiene el foco (solo con el teclado:
+  un clic no lo muestra). **Espacio** o **Enter** pulsan botones e interruptores.
+- Menús desplegables: **Espacio**, **Enter** o **↓** los abren; **↑ ↓ Inicio Fin** se mueven, **Enter** elige,
+  **Esc** cierra y deja el foco donde estaba.
+- Filtros: son una sola parada de Tab, **← →** cambian de filtro; **⌘1…⌘5** van directo a cada uno.
+- Lista: **↑ ↓** (con **⇧** amplían la selección), **Inicio** / **Fin**, **⌘A** todas, **Enter** = botón azul,
+  **⌫** / **Supr** = quitar (pregunta antes); **tecla de menú**, **⇧F10** o **⌘Enter** abren el menú de la fila.
+- **⌘F** va al buscador, **⌘L** al campo del enlace, **⌘,** abre Ajustes, **⌘W** cierra.
+- Preguntas: **Enter** = el botón azul, **Esc** = No, **Tab** pasa entre No y Sí (sin salir de la pregunta).
+- Ajustes: **⌘1…⌘3** o **Ctrl+Tab** cambian de pestaña (o **← →** sobre las pestañas); la página se desplaza sola
+  hasta el control que recibe el foco. Ajustes y Acciones se cierran con **Esc** o **⌘W**.
+- VoiceOver (macOS) y Narrador (Windows) leen cada control con su nombre, su ayuda y su estado (interruptores,
+  menús, filtros, filas con su estado, barra de progreso). Solo se arma cuando un lector de pantalla lo pide.
+- Contraste AA de WCAG en textos y bordes, claro y oscuro (comprobado en las pruebas). Con **Reducir movimiento**
+  (macOS) o sin **efectos de animación** (Windows) las barras de progreso no se animan.
+
 Si cierras el programa con descargas pendientes, **las retoma al volver a abrirlo**. Guarda las últimas 200
 descargas (con su título); la salida de yt-dlp solo se conserva durante la sesión.
 

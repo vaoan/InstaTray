@@ -407,9 +407,9 @@ impl Settings {
     }
 
     /// The yes/no sheet; yes_default false = Enter answers No (questions that delete files).
-    fn confirm(&self, question: String, yes_default: bool, answer: Answer) {
+    fn confirm(&self, question: crate::Question, yes_default: bool, answer: Answer) {
         self.st.borrow_mut().answer = Some(answer);
-        self.ui.set_confirm_question(question.into());
+        self.ui.set_confirm_question(question);
         self.ui.set_confirm_yes_default(yes_default);
         self.ui.set_confirm_open(true);
     }

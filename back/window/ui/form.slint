@@ -2,8 +2,8 @@
 // card per section, one row per option (title + grey help on the left, the control on the right), pages that
 // scroll with the thin glass bar, and the tabs as pills.
 
-import { Theme, Glass, Fonts } from "theme.slint";
-import { PillButton } from "widgets.slint";
+import { Theme, Glass, Fonts, FocusTrack } from "theme.slint";
+import { PillButton, Tip, Ring } from "widgets.slint";
 
 // Form.PAD: the rows' side padding. Form.CONTROL_W: what menus and plain buttons share, so controls form a column.
 export global Form {
@@ -101,7 +101,7 @@ export component Option inherits Rectangle {
                 color: Theme.c.secondary;
                 wrap: single-line ? no-wrap : word-wrap;
                 overflow: elide;
-                Tooltip { text: @markdown("\{root.help-tip}"); }
+                if root.help-tip != "": Tooltip { Tip { text: root.help-tip; } }
             }
         }
         VerticalLayout {
@@ -121,11 +121,19 @@ export component Value inherits Text {
 }
 
 // A tab of the window: a pill, filled while its page is the one showing.
+// Not a tab stop itself: the tab row is one (settings.slint), whose ring is drawn on the tab that is on.
 export component Tab inherits PillButton {
     in property <bool> on;
+    in property <bool> ring;
     primary: on;
+    tab-stop: false;
     width: self.preferred-width + 8px;
     height: 28px;
+    accessible-role: tab;
+    accessible-label: self.text;
+    accessible-item-selectable: true;
+    accessible-item-selected: on;
+    if ring: Ring { x: -2px; y: -2px; width: root.width + 4px; height: root.height + 3px; }
 }
 
 // A page that scrolls when it doesn't fit: the content keeps its width, the thin capsule sits in the right margin.
@@ -134,6 +142,17 @@ export component FormScroll inherits Rectangle {
     in-out property <length> viewport-y <=> flick.content-y;
     out property <length> content-width: root.width - 2 * Form.side;
     property <bool> overflows: content-height > flick.height + 0.5px;
+    // a control reached with Tab out of view: scrolled in, with a margin
+    property <int> focus-serial: FocusTrack.serial;
+    changed focus-serial => {
+        if !overflows { return; }
+        let top = FocusTrack.y - root.absolute-position.y;
+        if top < 8px {
+            flick.content-y = min(0px, flick.content-y - top + 8px);
+        } else if top + FocusTrack.h > root.height - 8px {
+            flick.content-y = max(root.height - content-height, flick.content-y - (top + FocusTrack.h - root.height + 8px));
+        }
+    }
     flick := Flickable {
         content-height: max(content-height, self.height);
         @children

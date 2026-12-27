@@ -1,24 +1,41 @@
-// The app's yes/no questions (Dialogs.java), as a sheet over the window: the app's icon, the question in the app's
-// language, Sí / No. The default button is the blue one and answers Enter; Esc answers No. Questions that delete
-// files default to No (yes-default false).
+// The app's yes/no questions (Dialogs.java), as a sheet over the window laid out like a macOS alert: the app's icon
+// top-left, a bold short question, what it is about on its own line (a file name or a title: it may break anywhere,
+// so a long name without spaces wraps inside the column instead of running off it), a smaller grey line saying
+// what follows, and Sí / No on the right. The default button is the blue one and answers Enter; Esc answers No.
+// Questions that delete files default to No (yes-default false). The card is never wider than the window allows.
 
 import { Theme, Glass, Fonts } from "theme.slint";
 import { PillButton } from "widgets.slint";
 
+// What a sheet says: the question, its subject (may be empty) and the line under them (may be empty).
+export struct Question {
+    headline: string,
+    subject: string,
+    detail: string,
+}
+
 export component ConfirmSheet inherits Rectangle {
-    in property <string> question;
+    in property <Question> question;
     in property <bool> yes-default: true;
     in property <image> icon;
     in property <string> yes-text;
     in property <string> no-text;
     callback answered(bool);
-    // takes the keyboard as soon as it shows: Enter and Esc answer it
+    // takes the keyboard as soon as it shows
     init => { keys.focus(); }
 
     background: Glass.scrim;
     // swallows clicks on the window behind
     TouchArea { }
+    // the sheet keeps the keyboard: Enter = the default button, Esc = No, Tab goes between No and Sí (never to
+    // the window behind); Space / Enter on a button Tab reached press that one
     keys := FocusScope {
+        // focused when the window shows (so Esc / ⌘W work at once), never a Tab stop of its own
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        accessible-role: groupbox;
+        accessible-label: question.headline;
+        accessible-description: question.subject == "" ? question.detail : question.subject + ". " + question.detail;
         key-pressed(e) => {
             if e.text == Key.Return {
                 root.answered(root.yes-default);
@@ -28,55 +45,82 @@ export component ConfirmSheet inherits Rectangle {
                 root.answered(false);
                 return accept;
             }
+            if e.text == Key.Tab || e.text == Key.Backtab {
+                if no-button.focused { yes-button.focus-key(); } else { no-button.focus-key(); }
+                return accept;
+            }
             accept
         }
-    }
-    card := Rectangle {
-        width: min(420px, root.width - 40px);
-        height: layout.preferred-height;
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
-        border-radius: 12px;
-        background: Theme.c.row;
-        border-width: 1px;
-        border-color: Theme.c.button-border;
-        drop-shadow-blur: 24px;
-        drop-shadow-color: #00000050;
-        drop-shadow-offset-y: 6px;
-        layout := VerticalLayout {
-            padding: 20px;
-            spacing: 18px;
-            HorizontalLayout {
-                spacing: 16px;
-                alignment: start;
-                Image {
-                    width: 64px; height: 64px;
-                    source: icon;
-                    image-rendering: smooth;
+        card := Rectangle {
+            width: min(440px, root.width - 48px);
+            height: layout.preferred-height;
+            x: (root.width - self.width) / 2;
+            y: max(16px, (root.height - self.height) / 2);
+            border-radius: 12px;
+            background: Theme.c.row;
+            border-width: 1px;
+            border-color: Theme.c.button-border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000050;
+            drop-shadow-offset-y: 6px;
+            layout := VerticalLayout {
+                padding: 20px;
+                padding-bottom: 18px;
+                spacing: 18px;
+                HorizontalLayout {
+                    spacing: 16px;
+                    VerticalLayout {
+                        alignment: start;
+                        Image {
+                            width: 52px; height: 52px;
+                            source: icon;
+                            image-rendering: smooth;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        horizontal-stretch: 1;
+                        padding-top: 2px;
+                        Text {
+                            text: question.headline;
+                            // elide only matters for its minimum width: the column, not its longest word
+                            wrap: word-wrap;
+                            overflow: elide;
+                            font-size: Fonts.base;
+                            font-weight: 700;
+                            color: Theme.c.text;
+                        }
+                        if question.subject != "": Text {
+                            text: question.subject;
+                            wrap: char-wrap;
+                            font-size: Fonts.small;
+                            color: Theme.c.text;
+                        }
+                        if question.detail != "": Text {
+                            text: question.detail;
+                            wrap: word-wrap;
+                            overflow: elide;
+                            font-size: Fonts.small;
+                            color: Theme.c.secondary;
+                        }
+                    }
                 }
-                Text {
-                    text: question;
-                    wrap: word-wrap;
-                    vertical-alignment: center;
-                    font-size: Fonts.base;
-                    color: Theme.c.text;
-                    horizontal-stretch: 1;
-                }
-            }
-            HorizontalLayout {
-                alignment: end;
-                spacing: 8px;
-                PillButton {
-                    width: max(90px, self.preferred-width);
-                    text: no-text;
-                    primary: !yes-default;
-                    clicked => { root.answered(false); }
-                }
-                PillButton {
-                    width: max(90px, self.preferred-width);
-                    text: yes-text;
-                    primary: yes-default;
-                    clicked => { root.answered(true); }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    no-button := PillButton {
+                        width: max(84px, self.preferred-width);
+                        text: no-text;
+                        primary: !yes-default;
+                        clicked => { root.answered(false); }
+                    }
+                    yes-button := PillButton {
+                        width: max(84px, self.preferred-width);
+                        text: yes-text;
+                        primary: yes-default;
+                        clicked => { root.answered(true); }
+                    }
                 }
             }
         }

@@ -30,6 +30,8 @@ export struct RowData {
 export component JobRow inherits Rectangle {
     in property <RowData> data;
     in property <string> actions-tip;
+    in property <int> index;
+    in property <int> count;
     // which: 0 primary, 1 secondary, 2 dismiss, 3 actions
     callback button(int);
     // a click on the row itself: shift extends, toggle (⌘ / Ctrl) adds or takes it out
@@ -40,6 +42,14 @@ export component JobRow inherits Rectangle {
 
     height: Grid.row-h;
     background: Theme.c.row;
+    // the list (downloads.slint) has the keyboard; screen readers read each row as an item with its status
+    accessible-role: list-item;
+    accessible-label: data.title;
+    accessible-description: data.subtitle;
+    accessible-item-selectable: true;
+    accessible-item-selected: data.selected;
+    accessible-item-index: index;
+    accessible-item-count: count;
 
     property <length> second-x: self.width - Grid.right-inset - Grid.button-w;
     property <length> first-x: second-x - Grid.gap - Grid.button-w;
@@ -115,6 +125,7 @@ export component JobRow inherits Rectangle {
         glyph: GlyphKind.more;
         hover-ink: Theme.c.text;
         tip: actions-tip;
+        tab-stop: false;
         clicked => { root.button(3); }
     }
     IconButton {
@@ -122,6 +133,7 @@ export component JobRow inherits Rectangle {
         glyph: data.dismiss-glyph;
         hover-ink: Theme.c.bad;
         tip: data.dismiss-tip;
+        tab-stop: false;
         clicked => { root.button(2); }
     }
     if data.has-primary: PillButton {
@@ -129,12 +141,14 @@ export component JobRow inherits Rectangle {
         text: data.primary-label;
         glyph: data.primary-glyph;
         primary: true;
+        tab-stop: false;
         clicked => { root.button(0); }
     }
     PillButton {
         x: second-x; y: button-y; width: Grid.button-w; height: Grid.button-h;
         text: data.secondary-label;
         glyph: data.secondary-glyph;
+        tab-stop: false;
         clicked => { root.button(1); }
     }
 }

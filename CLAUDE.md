@@ -387,6 +387,31 @@ reason constants mapped in `queue.rs` `reason_text`).
   icon). Busy = active site's palette. Instagram (multicolor, yellow-orange bottom → violet-blue top) and YouTube
   (flat single-tone red) must stay clearly distinct at 22pt. Site colors only, never logos.
 
+## Window UI rules (popups, keyboard, accessibility; user asked, 2026-12-26)
+"los textos en los popups están mal hechos", then "agrega a11y standards y manejo con teclado … tan accesible como
+sea posible sin comprometer la ram". Keep all of this when adding UI:
+- Popups: the `PopupWindow`'s width/height come from its content (content at x/y 0), else Slint centres an empty
+  popup off its button. Menus as wide as the longest entry (cap 320 px, "…"), 24 px rows, check column, long lists
+  scroll. Slint 1.19/winit draws popups inside the window and pushes them back inside its edges.
+- Tooltips: always `if tip != "": Tooltip { Tip { text: tip; } }` (ours: themed, wraps at 300 px), never Slint's
+  text tooltip (ignores Tema, never wraps). `Tip` must not set x/y (left out of the tooltip's size).
+- Yes/no sheets: `Question { headline, subject, detail }` (bold question, the file/title wrapping at any character,
+  grey consequence), card ≤ 440 px and ≤ window − 48; Enter = blue (default) button, Esc = No, Tab between the two.
+  No by default for file deletes.
+- Keyboard: every control is a Tab stop with `focus-on-click: false`, Space/Enter, a `Ring` while focused (only
+  when Tab brought it; never animates) and the `FocusTrack` update (scrolls Ajustes to it). Groups (chips, Ajustes
+  tabs, the list) are one Tab stop with arrows. Shortcuts: ⌘1–5 chips, ⌘F search, ⌘L link field, ⌘, Ajustes, ⌘W
+  close, ⌘A select all, ↑↓/Shift/Home/End in the list, Enter = blue button, ⌫/Delete = trash (asks), Menu key /
+  Shift-F10 / ⌘Enter = row menu; Ajustes ⌘1–3 / Ctrl-Tab / ←→. The window takes keyboard focus on show but puts no
+  cursor in the link field (idle cost). Selection logic tested in `selection.rs`.
+- Screen readers: Slint `accessibility` (AccessKit; tree built only when a reader connects: +0.2 MB measured).
+  Every interactive widget sets `accessible-role/label/description/checked/value` + default action; icon-only
+  buttons are named by their tip; labels go through @tr/lang.
+- Contrast WCAG AA (text 4.5:1, controls 3:1, light and dark): `theme::tests::wcag_aa_contrast` — new colours must
+  pass it (accent fills #0071E3 / #0A6FE0 for that). Targets ≥ 24 px. State never by colour alone. Reduce motion
+  (macOS setting / Windows animations off) read once per show → no shimmer/sweep timer.
+- Previews (`--preview DIR`, `INSTATRAY_PREVIEW_ONLY=part`) also open popups and press keys: check popups there.
+
 ## Idle cost (user: "que apenas se sienta en RAM y CPU")
 Measured idle, window closed, 2026-12-26: Rust back **5.5 MB physical footprint**, 7 threads, 0 % CPU (the Java back
 it replaced: 64 MB, 21 threads) + the Swift helper ~10 MB. Keep it so:

@@ -121,13 +121,17 @@ pub fn unreadable_note(r: &Residue) -> String {
 }
 
 /// None when there is nothing to delete; else the question (asked with No by default).
-pub fn residue_question(r: &Residue) -> Option<String> {
+pub fn residue_question(r: &Residue) -> Option<crate::Question> {
     let size = names::bytes(r.bytes as f64);
-    match r.files.len() {
-        0 => None,
-        1 => Some(lang::f("Se borrará 1 archivo de residuos (%s) para siempre. ¿Seguir?", &[&size])),
-        n => Some(lang::f("Se borrarán %d archivos de residuos (%s) para siempre. ¿Seguir?", &[&n, &size])),
-    }
+    let (headline, detail) = match r.files.len() {
+        0 => return None,
+        1 => (t("¿Borrar 1 archivo de residuos?"), lang::f("Ocupa %s. Se borra para siempre (no va a la Papelera).", &[&size])),
+        n => (
+            lang::f("¿Borrar %d archivos de residuos?", &[&n]),
+            lang::f("Ocupan %s. Se borran para siempre (no van a la Papelera).", &[&size]),
+        ),
+    };
+    Some(crate::view::question(headline, "", detail))
 }
 
 pub fn tools_text(missing: &[String]) -> String {
@@ -213,9 +217,11 @@ mod tests {
         assert_eq!(residue_question(&none), None);
         assert_eq!(unreadable_note(&none), "");
         let one = Residue { files: vec!["/tmp/a.part".into()], bytes: 2 * 1024 * 1024, folder_unreadable: true };
-        assert_eq!(residue_question(&one).unwrap(), "Se borrará 1 archivo de residuos (2.0 MB) para siempre. ¿Seguir?");
+        let q = residue_question(&one).unwrap();
+        assert_eq!((q.headline.as_str(), q.detail.as_str()), ("¿Borrar 1 archivo de residuos?", "Ocupa 2.0 MB. Se borra para siempre (no va a la Papelera)."));
         assert!(unreadable_note(&one).starts_with(" (La carpeta de videos no se revisó"));
         let two = Residue { files: vec!["/tmp/a.part".into(), "/tmp/b.ytdl".into()], bytes: 3 * 1024, ..Residue::default() };
-        assert_eq!(residue_question(&two).unwrap(), "Se borrarán 2 archivos de residuos (3 KB) para siempre. ¿Seguir?");
+        let q = residue_question(&two).unwrap();
+        assert_eq!((q.headline.as_str(), q.detail.as_str()), ("¿Borrar 2 archivos de residuos?", "Ocupan 3 KB. Se borran para siempre (no van a la Papelera)."));
     }
 }

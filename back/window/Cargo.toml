@@ -19,10 +19,14 @@ instatray-engine = { path = "../engine" }
 instatray-icon = { path = "../icon" }
 serde_json = { version = "1", features = ["preserve_order"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "unstable-winit-030"] }
-# (unstable-winit-030: the winit Slint runs on, for the macOS activation policy (no Dock icon) and raising the window)
+slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "unstable-winit-030", "accessibility"] }
+# (unstable-winit-030: the winit Slint runs on, for the macOS activation policy (no Dock icon) and raising the window;
+# accessibility: AccessKit, so VoiceOver / Narrator read the window. Its tree is built only once a screen reader asks)
 png = "0.17"
 rfd = { version = "0.15", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 regex = "1"

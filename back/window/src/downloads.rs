@@ -86,6 +86,8 @@ pub struct Downloads {
     st: RefCell<State>,
     rows: Rc<VecModel<RowData>>,
     visible: Cell<bool>,
+    /// The system asks for less motion (read at each show): the bars stand still.
+    still: Cell<bool>,
     poll: Timer,
     anim: Timer,
     anim_start: Instant,
@@ -126,6 +128,7 @@ impl Downloads {
             st: RefCell::new(State::new()),
             rows,
             visible: Cell::new(false),
+            still: Cell::new(false),
             poll: Timer::default(),
             anim: Timer::default(),
             anim_start: Instant::now(),
@@ -210,13 +213,44 @@ impl Downloads {
             }
         });
         on!(on_list_delete, |d| d.delete_selected());
-        on!(on_list_move, |d, delta| {
+        on!(on_list_move, |d, delta, extend| {
             let shown = d.st.borrow().shown.clone();
-            let at = d.st.borrow_mut().selection.step(&shown, delta);
+            let at = d.st.borrow_mut().selection.step(&shown, delta, extend);
             d.reload();
             if let Some(i) = at {
                 d.ui.invoke_scroll_to_row(i as i32);
             }
+        });
+        on!(on_list_select_all, |d| {
+            let shown = d.st.borrow().shown.clone();
+            d.st.borrow_mut().selection.all(&shown);
+            d.reload();
+        });
+        on!(on_list_focused, |d| {
+            // Tab brought the keyboard: something to act on, like a list control
+            let (empty, shown) = {
+                let st = d.st.borrow();
+                (st.selection.is_empty(), st.shown.clone())
+            };
+            if empty && !shown.is_empty() {
+                d.st.borrow_mut().selection.step(&shown, 1, false);
+                d.reload();
+                d.ui.invoke_scroll_to_row(0);
+            }
+        });
+        on!(on_list_menu, |d| {
+            let at = {
+                let st = d.st.borrow();
+                st.selection.first(&st.shown).and_then(|id| st.shown.iter().position(|&x| x == id))
+            };
+            if let Some(i) = at {
+                d.ui.invoke_scroll_to_row(i as i32);
+                d.ui.invoke_menu_for_row(i as i32);
+            }
+        });
+        on!(on_chip_step, |d, delta| {
+            let now = d.st.borrow().filter;
+            d.set_filter(view::chip_step(now, delta));
         });
         on!(on_footer_action, |d, i| {
             let actions = view::footer(d.st.borrow().filter);
@@ -263,6 +297,8 @@ impl Downloads {
             return;
         }
         self.visible.set(true);
+        self.still.set(crate::look::reduce_motion());
+        self.ui.invoke_focus_window();
         // no cursor in the link field until clicked (as the Java window): its blink repaints the whole window twice
         // a second (3.5 % CPU idle against 0.2 %)
         let w = Rc::downgrade(self);
@@ -478,7 +514,13 @@ impl Downloads {
 
     /// The bars move only while a download row shows and the window is visible.
     fn animate(&self, downloading: bool) {
-        let on = downloading && self.visible.get();
+        let on = downloading && self.visible.get() && !self.still.get();
+        if self.still.get() {
+            // a still picture: no shimmer, the indeterminate block in the middle
+            let a = self.ui.global::<Anim>();
+            a.set_shimmer(0.0);
+            a.set_sweep(0.5);
+        }
         if on == self.anim.running() {
             return;
         }
@@ -582,7 +624,7 @@ impl Downloads {
             Action::RETRY => r.retry(j.id),
             Action::DELETE => {
                 let id = j.id;
-                self.confirm(remove_question(&[j]), true, Box::new(move |d| d.remote.remove(id)));
+                self.confirm(view::remove_question(&[j]), true, Box::new(move |d| d.remote.remove(id)));
             }
             Action::DELETE_FILE => {
                 let id = j.id;
@@ -605,7 +647,7 @@ impl Downloads {
         let refs: Vec<&Job> = jobs.iter().collect();
         let ids: Vec<u64> = jobs.iter().map(|j| j.id).collect();
         self.confirm(
-            remove_question(&refs),
+            view::remove_question(&refs),
             true,
             Box::new(move |d| {
                 for id in ids {
@@ -622,7 +664,7 @@ impl Downloads {
                 self.remote.set_paused(!paused);
             }
             FooterAction::CANCEL_ALL => self.confirm(
-                t("¿Cancelar la descarga actual y quitar las que esperan?"),
+                view::question(t("¿Cancelar la descarga actual y quitar las que esperan?"), "", String::new()),
                 true,
                 Box::new(|d| d.remote.cancel_all()),
             ),
@@ -632,11 +674,12 @@ impl Downloads {
                 }
             }
             FooterAction::DELETE_ALL_FAILED => {
-                self.remove_all(|j| Filter::FAILED.matches(j.status), lang::key("¿Quitar de la lista las %d descargas fallidas?"))
+                self.remove_all(|j| Filter::FAILED.matches(j.status), lang::key("¿Quitar de la lista las %d descargas fallidas?"), "")
             }
             FooterAction::REMOVE_ALL_DONE => self.remove_all(
                 |j| j.status == Status::DONE,
-                lang::key("¿Quitar de la lista las %d descargas listas? Los videos se quedan en tu carpeta."),
+                lang::key("¿Quitar de la lista las %d descargas listas?"),
+                lang::key("Los videos se quedan en tu carpeta."),
             ),
             FooterAction::DETAILS => {
                 let p = self.remote.prefs();
@@ -653,20 +696,21 @@ impl Downloads {
         ids.into_iter().filter(|id| m.job(*id).is_some_and(&which)).collect()
     }
 
-    /// question: Spanish key with one %d.
-    fn remove_all(&self, which: impl Fn(&Job) -> bool, question: &str) {
+    /// question: Spanish key with one %d; detail: Spanish key ("" for none).
+    fn remove_all(&self, which: impl Fn(&Job) -> bool, question: &str, detail: &str) {
         let ids = self.shown_where(which);
         if ids.is_empty() {
             return;
         }
-        let q = lang::f(question, &[&ids.len()]);
+        let detail = if detail.is_empty() { String::new() } else { t(detail) };
+        let q = view::question(lang::f(question, &[&ids.len()]), "", detail);
         self.confirm(q, true, Box::new(move |d| d.remote.remove_finished(&ids)));
     }
 
     /// The yes/no sheet; yes_default false = Enter answers No (questions that delete files).
-    fn confirm(&self, question: String, yes_default: bool, on_yes: Pending) {
+    fn confirm(&self, question: crate::Question, yes_default: bool, on_yes: Pending) {
         self.st.borrow_mut().pending = Some(on_yes);
-        self.ui.set_confirm_question(question.into());
+        self.ui.set_confirm_question(question);
         self.ui.set_confirm_yes_default(yes_default);
         self.ui.set_confirm_open(true);
     }
@@ -839,15 +883,6 @@ fn author_menu(chosen: &str, found: &[(String, usize)]) -> (Vec<String>, Vec<Men
     (values, entries, text)
 }
 
-/// "Take it off the list?" naming the download (or how many); the files stay.
-fn remove_question(jobs: &[&Job]) -> String {
-    if jobs.len() == 1 {
-        let title = names::shorten(&view::title(jobs[0]), 60);
-        lang::f("¿Quitar «%s» de la lista de descargas?", &[&title])
-    } else {
-        lang::f("¿Quitar %d descargas de la lista?", &[&jobs.len()])
-    }
-}
 
 
 /// A list property differs from these values: a new model always counts as a change (models compare by identity),

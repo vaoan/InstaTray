@@ -4,10 +4,10 @@
 
 import { Theme, Glass, Fonts, Grid } from "theme.slint";
 import { Glyph, GlyphKind } from "glyph.slint";
-import { PillButton, Chip, Choice, Field, Switch, GlassScroll, MenuList, MenuEntry } from "widgets.slint";
+import { PillButton, Chip, Choice, Field, Switch, GlassScroll, MenuList, MenuEntry, Ring } from "widgets.slint";
 import { JobRow, RowData } from "rows.slint";
 import { NoticeCard } from "notice.slint";
-import { ConfirmSheet } from "confirm.slint";
+import { ConfirmSheet, Question } from "confirm.slint";
 
 export struct ChipData {
     label: string,
@@ -21,14 +21,32 @@ export struct FooterItem {
     mark: GlyphKind,
 }
 
+// Tab reaches it, Space / Enter clicks it; a button for screen readers.
 component FooterLink inherits Text {
     callback clicked;
     font-size: Fonts.small;
     vertical-alignment: center;
+    // 24 px tall for the pointer, more than the line of text
     TouchArea {
+        y: (root.height - self.height) / 2;
+        height: max(24px, root.height);
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+    keys := FocusScope {
+        focus-on-click: false;
+        accessible-role: button;
+        accessible-label: root.text;
+        accessible-action-default => { root.clicked(); }
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    if keys.has-focus: Ring { x: -4px; y: -1px; width: root.width + 8px; height: root.height + 2px; radius: 5px; }
 }
 
 export component DownloadsWindow inherits Window {
@@ -81,7 +99,7 @@ export component DownloadsWindow inherits Window {
     in property <length> menu-y;
     // the yes/no sheet
     in property <bool> confirm-open;
-    in property <string> confirm-question;
+    in property <Question> confirm-question;
     in property <bool> confirm-yes-default: true;
 
     callback submit();
@@ -100,7 +118,15 @@ export component DownloadsWindow inherits Window {
     callback menu-picked(int);
     callback list-enter();
     callback list-delete();
-    callback list-move(int);
+    // ↑ ↓ (delta ±1), Home / End (a delta past the ends); extend: with Shift
+    callback list-move(int, bool);
+    callback list-select-all();
+    // the menu key, Shift-F10 or ⌘/Ctrl-Enter: the context menu of the selected row
+    callback list-menu();
+    // Tab brought the keyboard to the list
+    callback list-focused();
+    // ← / → on the chips
+    callback chip-step(int);
     callback footer-action(int);
     callback toggle-watch();
     callback open-folder();
@@ -110,7 +136,14 @@ export component DownloadsWindow inherits Window {
     callback close-window();
 
     public function show-menu() { menu-popup.show(); }
+    // the context menu of row i opened from the keyboard: under the row's title
+    public function menu-for-row(i: int) {
+        root.row-menu(i, 54px,
+            list-keys.absolute-position.y - root.absolute-position.y + scroll.viewport-y + (i + 1) * Grid.row-h - 8px);
+    }
     public function focus-list() { list-keys.focus(); }
+    // the window's shortcuts work at once; no text cursor (its blink would repaint twice a second)
+    public function focus-window() { window-keys.focus(); }
     // keeps row i in view (arrow keys)
     public function scroll-to-row(i: int) {
         if i * Grid.row-h + scroll.viewport-y < 0 {
@@ -121,6 +154,9 @@ export component DownloadsWindow inherits Window {
     }
 
     window-keys := FocusScope {
+        // focused when the window shows (so Esc / ⌘W work at once), never a Tab stop of its own
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
         key-pressed(e) => {
             // ⌘ on macOS, Ctrl on Windows
             if e.modifiers.control && (e.text == "w" || e.text == "W") {
@@ -129,6 +165,22 @@ export component DownloadsWindow inherits Window {
             }
             if e.modifiers.control && e.text == "," {
                 root.open-settings();
+                return accept;
+            }
+            // ⌘F / Ctrl-F: the search box; ⌘L / Ctrl-L: the link field
+            if e.modifiers.control && (e.text == "f" || e.text == "F") {
+                search.focus-input();
+                return accept;
+            }
+            if e.modifiers.control && (e.text == "l" || e.text == "L") {
+                link.focus-input();
+                return accept;
+            }
+            // ⌘1…⌘5 / Ctrl-1…5: the chips
+            if e.modifiers.control && e.text.character-count == 1 && e.text.is-float() && e.text.to-float() >= 1 {
+                if e.text.to-float() <= chips.length {
+                    root.chip-clicked(e.text.to-float() - 1);
+                }
                 return accept;
             }
             reject
@@ -201,14 +253,26 @@ export component DownloadsWindow inherits Window {
                             dismiss => { root.notice-dismiss(); }
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        alignment: start;
-                        for chip[i] in chips: Chip {
-                            label: chip.label;
-                            count: chip.count;
-                            on: chip.on;
-                            clicked => { root.chip-clicked(i); }
+                    // one tab stop for the chips: ← / → move the filter (the ring is on the chip that is on)
+                    chip-keys := FocusScope {
+                        focus-on-click: false;
+                        accessible-role: tab-list;
+                        accessible-label: @tr("Filtro");
+                        key-pressed(e) => {
+                            if e.text == Key.LeftArrow { root.chip-step(-1); return accept; }
+                            if e.text == Key.RightArrow { root.chip-step(1); return accept; }
+                            reject
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            for chip[i] in chips: Chip {
+                                label: chip.label;
+                                count: chip.count;
+                                on: chip.on;
+                                ring: chip.on && chip-keys.has-focus;
+                                clicked => { root.chip-clicked(i); }
+                            }
                         }
                     }
                     // a row of its own under the chips: the chips never get squeezed out
@@ -270,7 +334,21 @@ export component DownloadsWindow inherits Window {
                 list-keys := FocusScope {
                     y: 6px;
                     height: parent.height - 6px;
+                    accessible-role: list;
+                    accessible-label: @tr("Descargas");
+                    // the ring only when Tab brought the keyboard here (a click on a row focuses the list too)
+                    property <bool> by-key;
+                    focus-gained(reason) => {
+                        self.by-key = reason == FocusReason.tab-navigation;
+                        if self.by-key { root.list-focused(); }
+                    }
+                    focus-lost => { self.by-key = false; }
                     key-pressed(e) => {
+                        if e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift)
+                                || (e.text == Key.Return && e.modifiers.control) {
+                            root.list-menu();
+                            return accept;
+                        }
                         if e.text == Key.Return {
                             root.list-enter();
                             return accept;
@@ -280,11 +358,23 @@ export component DownloadsWindow inherits Window {
                             return accept;
                         }
                         if e.text == Key.UpArrow {
-                            root.list-move(-1);
+                            root.list-move(-1, e.modifiers.shift);
                             return accept;
                         }
                         if e.text == Key.DownArrow {
-                            root.list-move(1);
+                            root.list-move(1, e.modifiers.shift);
+                            return accept;
+                        }
+                        if e.text == Key.Home {
+                            root.list-move(-1000000, e.modifiers.shift);
+                            return accept;
+                        }
+                        if e.text == Key.End {
+                            root.list-move(1000000, e.modifiers.shift);
+                            return accept;
+                        }
+                        if e.modifiers.control && (e.text == "a" || e.text == "A") {
+                            root.list-select-all();
                             return accept;
                         }
                         reject
@@ -296,6 +386,8 @@ export component DownloadsWindow inherits Window {
                             y: i * Grid.row-h;
                             width: scroll.content-width;
                             data: row;
+                            index: i;
+                            count: rows.length;
                             actions-tip: @tr("Acciones");
                             button(which) => { root.row-button(i, which); }
                             pressed(shift, toggle) => {
@@ -309,6 +401,12 @@ export component DownloadsWindow inherits Window {
                                     self.absolute-position.y - root.absolute-position.y + y);
                             }
                         }
+                    }
+                    if self.by-key && self.has-focus: Rectangle {
+                        x: 3px; y: -3px; width: parent.width - 6px; height: parent.height;
+                        border-radius: 6px;
+                        border-width: 2px;
+                        border-color: Glass.focus;
                     }
                     if rows.length == 0: Text {
                         text: empty-text;
@@ -334,6 +432,7 @@ export component DownloadsWindow inherits Window {
                     content-y <=> root.details-scroll;
                     details-input := TextInput {
                         x: 8px; y: 6px;
+                        accessible-label: @tr("Detalles");
                         text: details-text;
                         read-only: true;
                         single-line: false;
@@ -376,6 +475,7 @@ export component DownloadsWindow inherits Window {
                     VerticalLayout {
                         alignment: center;
                         Switch {
+                            label: @tr("Vigilar portapapeles");
                             on: watching;
                             tip: @tr("Vigilar portapapeles");
                             toggled => { root.toggle-watch(); }
@@ -435,13 +535,18 @@ export component DownloadsWindow inherits Window {
         }
     }
 
+    // at the pointer, sized to its entries (kept inside the window by Slint)
     menu-popup := PopupWindow {
         x: root.menu-x;
         y: root.menu-y;
-        MenuList {
-            width: max(180px, self.preferred-width);
+        width: row-menu.width;
+        height: row-menu.height;
+        row-menu := MenuList {
+            x: 0; y: 0;
+            min-list-width: 160px;
             entries: root.menu-entries;
             picked(i) => { root.menu-picked(i); menu-popup.close(); }
+            cancelled => { menu-popup.close(); }
         }
     }
 

@@ -5,7 +5,7 @@ import { AboutSlint, Palette as Std } from "std-widgets.slint";
 import { Theme, Fonts } from "theme.slint";
 import { PillButton, Choice, Switch, MenuEntry } from "widgets.slint";
 import { Form, Header, Hint, Card, Option, Tab, FormScroll } from "form.slint";
-import { ConfirmSheet } from "confirm.slint";
+import { ConfirmSheet, Question } from "confirm.slint";
 
 // A site's menu in the Calidad tab: "Predeterminada (1080p)" or its own cap.
 export struct PickRow {
@@ -72,7 +72,7 @@ export component SettingsWindow inherits Window {
     in property <[CookieLine]> cookie-rows;
     // the yes/no sheet
     in property <bool> confirm-open;
-    in property <string> confirm-question;
+    in property <Question> confirm-question;
     in property <bool> confirm-yes-default;
 
     callback theme-picked(int);
@@ -98,24 +98,45 @@ export component SettingsWindow inherits Window {
     public function focus-keys() { keys.focus(); }
 
     keys := FocusScope {
+        // focused when the window shows (so Esc / ⌘W work at once), never a Tab stop of its own
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
         key-pressed(e) => {
             // Esc and ⌘W (Ctrl+W on Windows) close it, as Keys.closeWith did
             if e.text == Key.Escape || (e.modifiers.control && (e.text == "w" || e.text == "W")) {
                 root.close-window();
                 return accept;
             }
+            // ⌘1…3 / Ctrl-1…3: the tabs; Ctrl-Tab / Ctrl-Shift-Tab: the next / previous one
+            if e.modifiers.control && e.text == "1" { page = 0; return accept; }
+            if e.modifiers.control && e.text == "2" { page = 1; return accept; }
+            if e.modifiers.control && e.text == "3" { page = 2; return accept; }
+            if e.modifiers.control && (e.text == Key.Tab || e.text == Key.Backtab) {
+                page = mod(page + (e.modifiers.shift || e.text == Key.Backtab ? 2 : 1), 3);
+                return accept;
+            }
             reject
         }
 
         VerticalLayout {
-            tabs := HorizontalLayout {
-                alignment: center;
-                spacing: 6px;
-                padding-top: 14px;
-                padding-bottom: 2px;
-                Tab { text: @tr("General"); on: page == 0; clicked => { page = 0; } }
-                Tab { text: @tr("Calidad"); on: page == 1; clicked => { page = 1; } }
-                Tab { text: @tr("Cookies"); on: page == 2; clicked => { page = 2; } }
+            // one tab stop: ← / → change the tab (the ring is on the one showing)
+            tab-keys := FocusScope {
+                focus-on-click: false;
+                accessible-role: tab-list;
+                key-pressed(e) => {
+                    if e.text == Key.LeftArrow { page = max(0, page - 1); return accept; }
+                    if e.text == Key.RightArrow { page = min(2, page + 1); return accept; }
+                    reject
+                }
+                tabs := HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    padding-top: 14px;
+                    padding-bottom: 2px;
+                    Tab { text: @tr("General"); on: page == 0; ring: tab-keys.has-focus && page == 0; clicked => { page = 0; } }
+                    Tab { text: @tr("Calidad"); on: page == 1; ring: tab-keys.has-focus && page == 1; clicked => { page = 1; } }
+                    Tab { text: @tr("Cookies"); on: page == 2; ring: tab-keys.has-focus && page == 2; clicked => { page = 2; } }
+                }
             }
             Rectangle {
                 vertical-stretch: 1;
@@ -135,13 +156,13 @@ export component SettingsWindow inherits Window {
                             Option {
                                 title: @tr("Tema");
                                 help: @tr("Claro, oscuro o igual que el sistema.");
-                                Choice { width: Form.control-w; text: theme-text; options: theme-options; picked(i) => { root.theme-picked(i); } }
+                                Choice { label: @tr("Tema"); description: @tr("Claro, oscuro o igual que el sistema."); width: Form.control-w; text: theme-text; options: theme-options; picked(i) => { root.theme-picked(i); } }
                             }
                             Option {
                                 first: false;
                                 title: @tr("Idioma");
                                 help: @tr("Español, inglés o el del sistema.");
-                                Choice { width: Form.control-w; text: language-text; options: language-options; picked(i) => { root.language-picked(i); } }
+                                Choice { label: @tr("Idioma"); description: @tr("Español, inglés o el del sistema."); width: Form.control-w; text: language-text; options: language-options; picked(i) => { root.language-picked(i); } }
                             }
                         }
                         Header { text: @tr("Carpeta"); }
@@ -149,13 +170,13 @@ export component SettingsWindow inherits Window {
                             Option {
                                 title: @tr("Carpeta de videos");
                                 help: folder-text;
-                                PillButton { width: Form.control-w; text: @tr("Cambiar…"); clicked => { root.change-folder(); } }
+                                PillButton { description: @tr("Carpeta de videos"); width: Form.control-w; text: @tr("Cambiar…"); clicked => { root.change-folder(); } }
                             }
                             Option {
                                 first: false;
                                 title: @tr("Una subcarpeta por red social");
                                 help: @tr("Videos/Instagram, Videos/YouTube…");
-                                Switch { on: subfolders; toggled => { root.flip("subfolders"); } }
+                                Switch { label: @tr("Una subcarpeta por red social"); description: @tr("Videos/Instagram, Videos/YouTube…"); on: subfolders; toggled => { root.flip("subfolders"); } }
                             }
                         }
                         Header { text: @tr("Descargas"); }
@@ -163,31 +184,31 @@ export component SettingsWindow inherits Window {
                             Option {
                                 title: @tr("Vigilar portapapeles");
                                 help: @tr("Descarga sola cada enlace de video que copies.");
-                                Switch { on: watching; toggled => { root.flip("watching"); } }
+                                Switch { label: @tr("Vigilar portapapeles"); description: @tr("Descarga sola cada enlace de video que copies."); on: watching; toggled => { root.flip("watching"); } }
                             }
                             Option {
                                 first: false;
                                 title: @tr("Buscar video embebido en otras páginas");
                                 help: @tr("Reproductores, HLS y <video> de sitios que no están en la lista.");
-                                Switch { on: embeds; toggled => { root.flip("embeds"); } }
+                                Switch { label: @tr("Buscar video embebido en otras páginas"); description: @tr("Reproductores, HLS y <video> de sitios que no están en la lista."); on: embeds; toggled => { root.flip("embeds"); } }
                             }
                             Option {
                                 first: false;
                                 title: @tr("Descarga rápida");
                                 help: @tr("Baja en paralelo los pedazos de los videos largos (Twitch, Kick…).");
-                                Switch { on: fast; toggled => { root.flip("fast"); } }
+                                Switch { label: @tr("Descarga rápida"); description: @tr("Baja en paralelo los pedazos de los videos largos (Twitch, Kick…)."); on: fast; toggled => { root.flip("fast"); } }
                             }
                             Option {
                                 first: false;
                                 title: @tr("Si falla, reintentar");
                                 help: @tr("Solo errores temporales: red, servidor, límite de peticiones.");
-                                Choice { width: Form.control-w; text: retries-text; options: retries-options; picked(i) => { root.retries-picked(i); } }
+                                Choice { label: @tr("Si falla, reintentar"); description: @tr("Solo errores temporales: red, servidor, límite de peticiones."); width: Form.control-w; text: retries-text; options: retries-options; picked(i) => { root.retries-picked(i); } }
                             }
                             Option {
                                 first: false;
                                 title: @tr("Espera entre reintentos");
                                 help: @tr("Cada reintento espera un poco más.");
-                                Choice { width: Form.control-w; text: delay-text; options: delay-options; picked(i) => { root.delay-picked(i); } }
+                                Choice { label: @tr("Espera entre reintentos"); description: @tr("Cada reintento espera un poco más."); width: Form.control-w; text: delay-text; options: delay-options; picked(i) => { root.delay-picked(i); } }
                             }
                         }
                         Header { text: @tr("Inicio"); }
@@ -196,13 +217,13 @@ export component SettingsWindow inherits Window {
                                 title: @tr("Abrir al iniciar sesión");
                                 help: startup-help;
                                 help-tip: startup-tip;
-                                Switch { on: startup; toggled => { root.startup-toggled(); } }
+                                Switch { label: @tr("Abrir al iniciar sesión"); description: startup-help; on: startup; toggled => { root.startup-toggled(); } }
                             }
                             Option {
                                 first: false;
                                 title: @tr("Cargar también la ventana");
                                 help: @tr("Apagada, solo arranca lo que descarga: la ventana tarda un poco más en abrir.");
-                                Switch { on: front-at-start; toggled => { root.flip("frontAtStart"); } }
+                                Switch { label: @tr("Cargar también la ventana"); description: @tr("Apagada, solo arranca lo que descarga: la ventana tarda un poco más en abrir."); on: front-at-start; toggled => { root.flip("frontAtStart"); } }
                             }
                         }
                         Header { text: @tr("Avisos"); }
@@ -210,7 +231,7 @@ export component SettingsWindow inherits Window {
                             Option {
                                 title: @tr("Avisar si una descarga falla");
                                 help: @tr("Las descargas que salen bien nunca avisan.");
-                                Switch { on: notify; toggled => { root.flip("notifications"); } }
+                                Switch { label: @tr("Avisar si una descarga falla"); description: @tr("Las descargas que salen bien nunca avisan."); on: notify; toggled => { root.flip("notifications"); } }
                             }
                         }
                         Header { text: @tr("Cookies"); }
@@ -225,7 +246,7 @@ export component SettingsWindow inherits Window {
                             Option {
                                 title: @tr("Limpiar residuos");
                                 help: clean-help;
-                                PillButton { width: Form.control-w; text: @tr("Limpiar…"); enabled: clean-enabled; clicked => { root.clean(); } }
+                                PillButton { description: @tr("Limpiar residuos"); width: Form.control-w; text: @tr("Limpiar…"); enabled: clean-enabled; clicked => { root.clean(); } }
                             }
                         }
                         Header { text: @tr("Requisitos"); }
@@ -234,7 +255,7 @@ export component SettingsWindow inherits Window {
                                 title: tools-text;
                                 help: windows ? @tr("Instala lo que falte con winget y actualiza yt-dlp, gallery-dl, ffmpeg y deno.")
                                     : @tr("Instala lo que falte con Homebrew y actualiza yt-dlp, gallery-dl, ffmpeg y deno.");
-                                PillButton { text: @tr("Instalar o actualizar"); primary: true; enabled: install-enabled; clicked => { root.install(); } }
+                                PillButton { description: tools-text; text: @tr("Instalar o actualizar"); primary: true; enabled: install-enabled; clicked => { root.install(); } }
                             }
                         }
                         // Slint's royalty-free license asks for its "About" widget in the app's About screen
@@ -282,7 +303,7 @@ export component SettingsWindow inherits Window {
                             Option {
                                 title: @tr("Calidad predeterminada");
                                 help: @tr("La usan todas las redes sin una propia.");
-                                Choice { width: Form.control-w; text: quality-text; options: quality-options; picked(i) => { root.quality-picked(i); } }
+                                Choice { label: @tr("Calidad predeterminada"); description: @tr("La usan todas las redes sin una propia."); width: Form.control-w; text: quality-text; options: quality-options; picked(i) => { root.quality-picked(i); } }
                             }
                         }
                         Header { text: @tr("Por red social"); }
@@ -290,7 +311,7 @@ export component SettingsWindow inherits Window {
                             for row[r] in site-qualities: Option {
                                 first: r == 0;
                                 title: row.name;
-                                Choice { width: 190px; text: row.text; options: row.options; picked(i) => { root.site-quality-picked(r, i); } }
+                                Choice { label: row.name; width: 190px; text: row.text; options: row.options; picked(i) => { root.site-quality-picked(r, i); } }
                             }
                         }
                     }
@@ -317,12 +338,12 @@ export component SettingsWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 6px;
                                     alignment: end;
-                                    if row.chosen: PillButton { text: @tr("Quitar"); clicked => { root.cookie-remove(r); } }
-                                    PillButton { text: @tr("Elegir…"); clicked => { root.cookie-choose(r); } }
+                                    if row.chosen: PillButton { description: row.name; text: @tr("Quitar"); clicked => { root.cookie-remove(r); } }
+                                    PillButton { description: row.name; text: @tr("Elegir…"); clicked => { root.cookie-choose(r); } }
                                     VerticalLayout {
                                         padding-left: 6px;
                                         alignment: center;
-                                        Switch { on: row.on; tip: @tr("Bajar los enlaces de esta red social"); toggled => { root.cookie-toggled(r); } }
+                                        Switch { label: row.name; description: row.file; on: row.on; tip: @tr("Bajar los enlaces de esta red social"); toggled => { root.cookie-toggled(r); } }
                                     }
                                 }
                             }
