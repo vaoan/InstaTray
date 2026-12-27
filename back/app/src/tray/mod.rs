@@ -7,6 +7,7 @@ mod mac;
 #[cfg(windows)]
 mod windows;
 
+use crate::hosts::QueueHost;
 use crate::job::JobRef;
 use crate::lang::{self, t};
 use crate::names;
@@ -32,15 +33,13 @@ pub trait Ui: Send + Sync {
     fn refresh_tooltip(&self);
 }
 
-/// What the icon and the tooltip show of the queue.
-pub trait Source: Send + Sync {
+/// What the icon and the tooltip show of the queue, besides what the window sees of it (paused, tools busy).
+pub trait Source: QueueHost {
     fn pending_count(&self) -> usize;
     fn active_site(&self) -> Option<Site>;
     /// Progress of the current download, 0..100, or -1 when unknown.
     fn active_percent(&self) -> i32;
     fn current(&self) -> Option<JobRef>;
-    fn is_paused(&self) -> bool;
-    fn tools_busy(&self) -> bool;
 }
 
 /// The clipboard, as the backend reads it.
@@ -123,9 +122,10 @@ pub struct TrayUi {
 
 const IDLE_WATCHING: &str = lang::key("Listo — copia un enlace de video");
 const IDLE_NOT_WATCHING: &str = lang::key("Listo — pega un enlace en la ventana");
-const CLOSE_FRONT: usize = 6;
 const WATCH: usize = 2;
 const NOTIFY: usize = 3;
+const SHOW_WINDOW: usize = 5;
+const CLOSE_FRONT: usize = 6;
 
 impl TrayUi {
     pub fn new(prefs: Arc<Prefs>, actions: Actions) -> Arc<TrayUi> {
@@ -245,7 +245,7 @@ impl TrayUi {
 
     fn show_action(&self) -> Action {
         let s = self.st.lock().unwrap();
-        match &s.entries[5] {
+        match &s.entries[SHOW_WINDOW] {
             Entry::Item { action, .. } => action.clone(),
             _ => Arc::new(|| {}),
         }
@@ -555,12 +555,32 @@ mod tests {
         fn current(&self) -> Option<JobRef> {
             self.current.clone()
         }
-        fn is_paused(&self) -> bool {
-            self.paused
+    }
+
+    /// Only the two flags the tray reads; the window's operations are never called here.
+    impl QueueHost for Queue {
+        fn queue_snapshot(&self) -> Vec<JobRef> {
+            self.current.iter().cloned().collect()
+        }
+        fn finished_snapshot(&self) -> Vec<JobRef> {
+            Vec::new()
         }
         fn tools_busy(&self) -> bool {
             self.busy
         }
+        fn move_job(&self, _: &JobRef, _: i32) {}
+        fn cancel(&self, _: &JobRef) {}
+        fn cancel_all(&self) {}
+        fn retry(&self, _: &JobRef) {}
+        fn remove(&self, _: &JobRef) {}
+        fn remove_finished(&self, _: &dyn Fn(&JobRef) -> bool) {}
+        fn is_paused(&self) -> bool {
+            self.paused
+        }
+        fn set_paused(&self, _: bool) {}
+        fn check_files(&self) {}
+        fn delete_files(&self, _: &JobRef) {}
+        fn redownload(&self, _: &JobRef) {}
     }
 
     /// The menu actions that ran, by name.

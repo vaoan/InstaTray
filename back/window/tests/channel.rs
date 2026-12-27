@@ -84,10 +84,10 @@ fn world(name: &str) -> World {
         s.title = "Baile viral".into();
         s.files = vec![video.to_string_lossy().into_owned()];
     }
-    std::fs::write(dir.join("jobs.tsv"), format!("{}\n", done.to_line())).unwrap();
+    std::fs::write(dir.join("jobs.tsv"), format!("{}\n", instatray::jobline::to_line(&done))).unwrap();
     std::fs::write(dir.join("downloaded.txt"), "tt:3\n").unwrap();
 
-    let mut start = instatray::settings::Props::new();
+    let mut start = instatray_shared::prefs::Props::new();
     start.insert("videosDir".into(), dir.join("Videos").to_string_lossy().into_owned());
     let prefs = Arc::new(Prefs::memory(start));
     let cookies = Arc::new(CookieFiles::new(prefs.clone(), dir.join("Downloads")));
@@ -136,13 +136,11 @@ fn shows(r: &Arc<Remote>, what: &str, f: impl Fn(&Remote) -> bool) {
 }
 
 fn key_status(r: &Remote, key: &str) -> Option<Status> {
-    let m = r.mirror.lock().unwrap();
-    m.queue_jobs().into_iter().chain(m.finished_jobs()).find(|j| j.link.key == key).map(|j| j.status)
+    r.with_mirror(|m| m.by_key(key).map(|j| j.status))
 }
 
 fn id_of(r: &Remote, key: &str) -> u64 {
-    let m = r.mirror.lock().unwrap();
-    m.queue_jobs().into_iter().chain(m.finished_jobs()).find(|j| j.link.key == key).map(|j| j.id).expect(key)
+    r.with_mirror(|m| m.by_key(key).map(|j| j.id)).expect(key)
 }
 
 #[test]
@@ -165,7 +163,7 @@ fn the_window_drives_the_back() {
     r.start(move |e| ev.lock().unwrap().push(e.to_string()), move || c.store(true, Ordering::SeqCst));
     assert!(r.first_state());
     assert_eq!(key_status(&r, "tt:3"), Some(Status::DONE), "the saved list");
-    assert_ne!(r.mirror.lock().unwrap().videos_folder, "");
+    assert_eq!(r.prefs().videos_dir(), w.prefs.videos_dir(), "the back's choices");
 
     // a pasted link: the back's intake finds it and queues it (no worker: it waits)
     let nothing = Arc::new(AtomicBool::new(false));
@@ -179,10 +177,10 @@ fn the_window_drives_the_back() {
 
     // the row's buttons, each a request the queue carries out
     r.submit("https://www.youtube.com/watch?v=aaaaaaaaaaa", || {});
-    shows(&r, "a second row", |r| r.mirror.lock().unwrap().queue.len() == 2);
+    shows(&r, "a second row", |r| r.with_mirror(|m| m.queue.len() == 2));
     let second = id_of(&r, "yt:aaaaaaaaaaa");
     r.move_job(second, None);
-    shows(&r, "moved first", |r| r.mirror.lock().unwrap().queue.first() == Some(&second));
+    shows(&r, "moved first", |r| r.with_mirror(|m| m.queue.first() == Some(&second)));
     let first = id_of(&r, "yt:dQw4w9WgXcQ");
     r.cancel(first);
     shows(&r, "cancelled", |r| key_status(r, "yt:dQw4w9WgXcQ") == Some(Status::CANCELLED));
@@ -203,21 +201,19 @@ fn the_window_drives_the_back() {
     // the query travels with each state: the back filters and counts
     r.set_query(Query { status: instatray::job::Filter::DONE, ..Query::default() });
     shows(&r, "only the finished row", |r| {
-        let m = r.mirror.lock().unwrap();
-        m.shown().len() == 1 && m.filtered.as_ref().is_some_and(|f| f.count(instatray::job::Filter::ALL) == 2)
+        r.with_mirror(|m| {
+            m.shown().len() == 1 && m.filtered.as_ref().is_some_and(|f| f.count(instatray::job::Filter::ALL) == 2)
+        })
     });
 
     // Ajustes asks the machine through the back
     let got = Arc::new(Mutex::new(Vec::<String>::new()));
     let g = got.clone();
-    r.cookies_summary(move |t| g.lock().unwrap().push(format!("summary {t}")));
-    let g = got.clone();
     r.cookie_rows(move |rows| g.lock().unwrap().push(format!("rows {}", rows.len())));
     let g = got.clone();
     r.output(first, move |t| g.lock().unwrap().push(format!("output {}", t.len())));
-    wait_until("answers", || got.lock().unwrap().len() == 3);
+    wait_until("answers", || got.lock().unwrap().len() == 2);
     let got = got.lock().unwrap().clone();
-    assert!(got.iter().any(|g| g.starts_with("summary ")), "{got:?}");
     assert!(got.contains(&format!("rows {}", Site::named().len())), "{got:?}");
 
     // Borrar archivo: the file goes, the row stays (as gone)
@@ -225,7 +221,7 @@ fn the_window_drives_the_back() {
     let video = w.dir.join("Videos").join("baile.mp4");
     r.delete_files(done);
     wait_until("the file deleted", || !video.exists());
-    shows(&r, "the row says gone", |r| r.mirror.lock().unwrap().job(done).is_some_and(|j| j.missing));
+    shows(&r, "the row says gone", |r| r.job(done).is_some_and(|j| j.missing));
 
     // events from the back, then the back closes the connection
     let link = w.link.lock().unwrap().clone().expect("the front's link");

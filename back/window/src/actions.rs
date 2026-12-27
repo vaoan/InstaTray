@@ -1,22 +1,21 @@
-//! "Acciones" of one download (port of ActionsDialog.java): watch it, whether its file is still where it was
+//! "Acciones" of one download (ported from ActionsDialog.java): watch it, whether its file is still where it was
 //! saved, its sound, its quality against Ajustes and the site today, and — when the file is there and the quality
 //! differs — delete it and download it again. What it says is `actions_view.rs`; actions.slint paints it.
 
 use crate::actions_view as av;
+use crate::frame::{self, on_yes, Answer, Sheet};
 use crate::remote::Remote;
 use crate::wire::Job;
-use crate::{placement, theme, tiles, view};
-use crate::{ActionsWindow, Theme};
-use instatray::hosts::{AudioOutcome, AudioResult, Inspection};
-use instatray::lang::t;
-use instatray::names;
+use crate::ActionsWindow;
+use crate::{placement, view};
+use instatray_shared::lang::t;
+use instatray_shared::names;
+use instatray_shared::replies::{AudioOutcome, AudioResult, Inspection};
 use slint::{CloseRequestResponse, ComponentHandle};
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-
-type Answer = Box<dyn FnOnce(&Actions)>;
 
 struct State {
     job: Job,
@@ -27,13 +26,13 @@ struct State {
     extracting: bool,
     /// Counts the downloads shown: answers about an earlier one are dropped.
     generation: u64,
-    answer: Option<Answer>,
 }
 
 pub struct Actions {
     pub ui: ActionsWindow,
     remote: Arc<Remote>,
     st: RefCell<State>,
+    sheet: Sheet<Actions>,
     pub on_close: RefCell<Rc<dyn Fn()>>,
 }
 
@@ -42,17 +41,17 @@ window_slot!(Actions);
 impl Actions {
     /// Builds the window for a download (not shown); None when the back doesn't list it any more.
     pub fn new(remote: &Arc<Remote>, job: u64) -> Option<Result<Rc<Actions>, slint::PlatformError>> {
-        let job = remote.mirror.lock().unwrap().job(job).cloned()?;
+        let job = remote.job(job)?;
         let ui = match ActionsWindow::new() {
             Ok(ui) => ui,
             Err(e) => return Some(Err(e)),
         };
-        theme::install(&ui.global::<Theme>(), remote.prefs().appearance());
-        ui.set_app_icon(tiles::app_icon(128));
+        frame::dress(&ui, remote.prefs());
         let a = Rc::new(Actions {
             ui,
             remote: remote.clone(),
-            st: RefCell::new(State { job, shown: None, sound: None, extracting: false, generation: 0, answer: None }),
+            st: RefCell::new(State { job, shown: None, sound: None, extracting: false, generation: 0 }),
+            sheet: Sheet::default(),
             on_close: RefCell::new(Rc::new(|| {})),
         });
         a.wire();
@@ -76,34 +75,20 @@ impl Actions {
         on!(self, on_extract, |a| a.extract());
         on!(self, on_redownload, |a| a.redownload());
         on!(self, on_delete_file, |a| a.delete_file());
-        on!(self, on_confirm_answered, |a, yes| {
-            a.ui.set_confirm_open(false);
-            a.ui.invoke_focus_keys();
-            let answer = a.st.borrow_mut().answer.take();
-            if let (true, Some(f)) = (yes, answer) {
-                f(&a);
-            }
-        });
-        on!(self, on_close_window, |a| (a.on_close.borrow().clone())());
+        on!(self, on_confirm_answered, |a, yes| a.sheet.answered(&a.ui, &a, yes));
         on!(self, on_refit, |a| a.fit());
-        let w = Rc::downgrade(self);
-        self.ui.window().on_close_requested(move || {
-            if let Some(a) = w.upgrade() {
-                (a.on_close.borrow().clone())();
-            }
-            CloseRequestResponse::HideWindow
-        });
+        close_with!(self, CloseRequestResponse::HideWindow);
     }
 
     /// Another download in the same window (one Acciones at a time): forgets what it knew of the last one.
     pub fn set_job(&self, job: u64) -> bool {
-        let Some(j) = self.remote.mirror.lock().unwrap().job(job).cloned() else { return false };
+        let Some(j) = self.remote.job(job) else { return false };
         {
             let mut st = self.st.borrow_mut();
             let generation = st.generation + 1;
-            *st = State { job: j, generation, shown: None, sound: None, extracting: false, answer: None };
+            *st = State { job: j, generation, shown: None, sound: None, extracting: false };
         }
-        self.ui.set_confirm_open(false);
+        self.sheet.drop_question(&self.ui);
         self.render();
         true
     }
@@ -138,12 +123,9 @@ impl Actions {
 
     /// After each state: the row's status (it may finish meanwhile), the theme and the language.
     pub fn reload(&self) {
-        let p = self.remote.prefs();
-        crate::look::apply(p.language());
-        self.ui.global::<Theme>().set_mode(theme::mode(p.appearance()));
+        frame::follow(&self.ui, self.remote.prefs());
         let id = self.st.borrow().job.id;
-        let fresh = self.remote.mirror.lock().unwrap().job(id).cloned();
-        if let Some(j) = fresh {
+        if let Some(j) = self.remote.job(id) {
             self.st.borrow_mut().job = j;
         }
         self.render();
@@ -157,7 +139,6 @@ impl Actions {
         let exists = i.is_some_and(|i| i.exists);
         let ui = &self.ui;
         ui.set_video_title(view::title(j).into());
-        ui.set_video_tip(view::title(j).into());
         ui.set_site_text(names::label(&j.link).into());
         ui.set_reveal_text(t(view::reveal_label(cfg!(windows))).into());
         let file = av::file_view(i, finished);
@@ -233,7 +214,7 @@ impl Actions {
         );
         self.confirm(
             question,
-            Box::new(move |a| {
+            on_yes(move |a: &Actions| {
                 a.remote.redownload(id);
                 (a.on_close.borrow().clone())();
             }),
@@ -251,7 +232,7 @@ impl Actions {
         };
         self.confirm(
             question,
-            Box::new(move |a| {
+            on_yes(move |a: &Actions| {
                 a.remote.delete_files(id);
                 a.inspect();
             }),
@@ -259,11 +240,8 @@ impl Actions {
     }
 
     /// Both questions here delete files: Enter answers No.
-    fn confirm(&self, question: crate::Question, on_yes: Answer) {
-        self.st.borrow_mut().answer = Some(on_yes);
-        self.ui.set_confirm_question(question);
-        self.ui.set_confirm_yes_default(false);
-        self.ui.set_confirm_open(true);
+    fn confirm(&self, question: crate::Question, answer: Answer<Actions>) {
+        self.sheet.ask(&self.ui, question, false, answer);
     }
 
     pub fn fit(&self) {

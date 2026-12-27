@@ -1,6 +1,6 @@
-//! Which rows are selected: by id, so a selection survives reloads and new orders (JobRows.java kept Job objects).
+//! Which rows are selected: by id, so a selection survives reloads and new orders.
 //! Click = only that row, ⌘/Ctrl-click = add or take out, Shift-click = the range from the last click.
-//! Keys (`JList`'s): ↑ / ↓ / Home / End move the selection; with Shift they extend it from the anchor to the row
+//! Keys, as in a system list: ↑ / ↓ / Home / End move the selection; with Shift they extend it from the anchor to the row
 //! they move to (the "lead"); ⌘/Ctrl-A selects every shown row.
 
 #[derive(Default, Debug)]

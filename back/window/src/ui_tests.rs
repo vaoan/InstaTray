@@ -9,11 +9,11 @@ use crate::preview::{fixture_state, Fixture};
 use crate::remote::{Query, Remote};
 use crate::settings::{self, Settings};
 use crate::wire::Obj;
-use crate::{actions, front, Theme};
+use crate::{actions, front, RowButton, Theme};
 use i_slint_backend_testing::{self as testing, AccessibleRole, ElementHandle, ElementQuery};
-use instatray::hosts::{AudioOutcome, AudioResult, Inspection};
-use instatray::job::Filter;
 use instatray_engine::{Quality, Site};
+use instatray_shared::job::Filter;
+use instatray_shared::replies::{AudioOutcome, AudioResult, Inspection};
 use serde_json::{json, Value};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model, SharedString};
@@ -29,7 +29,7 @@ type Calls = Arc<Mutex<Vec<(String, Obj)>>>;
 fn start() -> MutexGuard<'static, ()> {
     let guard = crate::LANG.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     testing::init_no_event_loop();
-    instatray::log::to(None);
+    instatray_shared::log::to(None);
     crate::look::set_english(false);
     guard
 }
@@ -63,8 +63,7 @@ fn sample() -> Obj {
 }
 
 fn id_of(remote: &Remote, key: &str) -> u64 {
-    let m = remote.mirror.lock().unwrap();
-    m.queue_jobs().into_iter().chain(m.finished_jobs()).find(|j| j.link.key == key).map(|j| j.id).expect(key)
+    remote.with_mirror(|m| m.by_key(key).map(|j| j.id)).expect(key)
 }
 
 // ---------------------------------------------------------------- input
@@ -169,7 +168,7 @@ fn file_gone(remote: &Remote, d: &Downloads, state: &Obj) {
             j["missing"] = json!(true);
         }
     }
-    remote.mirror.lock().unwrap().apply(9, &state);
+    remote.apply_state(9, &state);
     d.reload();
 }
 
@@ -227,17 +226,17 @@ fn trash_deletes_the_file_then_the_row() {
     let row = row.expect("the finished row") as i32;
 
     // first click: "Borrar archivo", asked with No as the default
-    d.ui.invoke_row_button(row, 2);
+    d.ui.invoke_row_button(row, RowButton::Dismiss);
     settle();
     assert!(d.ui.get_confirm_open() && !d.ui.get_confirm_yes_default());
     press(w, Key::Return);
     assert!(!d.ui.get_confirm_open(), "Enter answers the default");
-    d.ui.invoke_row_button(row, 2);
+    d.ui.invoke_row_button(row, RowButton::Dismiss);
     settle();
     press(w, Key::Escape);
     assert!(!d.ui.get_confirm_open());
     assert!(!ops(&calls).contains(&"deleteFiles".to_string()), "No, twice: nothing deleted");
-    d.ui.invoke_row_button(row, 2);
+    d.ui.invoke_row_button(row, RowButton::Dismiss);
     settle();
     click(&d.ui, "Sí");
     assert_eq!(last(&calls, "deleteFiles").get("job"), Some(&json!(done)));
@@ -245,7 +244,7 @@ fn trash_deletes_the_file_then_the_row() {
 
     // the file is gone: the next click takes the row off the list, Yes by default
     file_gone(&remote, &d, &state);
-    d.ui.invoke_row_button(row, 2);
+    d.ui.invoke_row_button(row, RowButton::Dismiss);
     settle();
     assert!(d.ui.get_confirm_open() && d.ui.get_confirm_yes_default());
     press(w, Key::Return);
@@ -298,8 +297,9 @@ fn context_menu_opens_and_picks() {
 #[test]
 fn requests_reach_the_back() {
     let _g = start();
-    let (d, remote, calls) =
-        downloads_with(&sample(), |op, _| (op == "submit").then(|| instatray::wire::obj(json!({"found": false}))));
+    let (d, remote, calls) = downloads_with(&sample(), |op, _| {
+        (op == "submit").then(|| instatray_shared::wire::obj(json!({"found": false})))
+    });
     let w = d.ui.window();
 
     // a link typed in the field: "submit"; nothing found → the line under the field, the text back to fix it
@@ -315,7 +315,7 @@ fn requests_reach_the_back() {
     // a row's buttons: the waiting one goes first, the failed one is retried
     let rows: Vec<String> = d.ui.get_rows().iter().map(|r| r.title.to_string()).collect();
     let waiting = rows.iter().position(|t| t == "Reel de @fulano").unwrap() as i32;
-    d.ui.invoke_row_button(waiting, 0);
+    d.ui.invoke_row_button(waiting, RowButton::Primary);
     assert_eq!(last(&calls, "move").get("job"), Some(&json!(id_of(&remote, "ig:2"))));
     // the footer: pause the queue (shown at once), then the watcher's switch is a "set"
     d.ui.invoke_footer_action(0);
@@ -352,8 +352,7 @@ fn closing_the_window() {
 fn settings_window() -> (Rc<Settings>, Calls) {
     let state = fixture_state(&Query::default(), &Fixture { jobs: false, ..Fixture::default() });
     let (remote, calls) = back(&state, |op, _| match op {
-        "cookiesSummary" => Some(instatray::wire::obj(json!({"text": "Cookies: Instagram"}))),
-        "missingTools" => Some(instatray::wire::obj(json!({"tools": []}))),
+        "missingTools" => Some(instatray_shared::wire::obj(json!({"tools": []}))),
         _ => None,
     });
     let s = Settings::new(&remote, vec![Site::INSTAGRAM, Site::YOUTUBE]).expect("Ajustes");
@@ -484,7 +483,7 @@ fn actions_delete_file_asks_first() {
         encoder: "copy".into(),
         tried: 1,
     };
-    let (reply, sound) = (instatray::wire::inspection(&ins), instatray::wire::audio(&audio));
+    let (reply, sound) = (instatray_shared::wire::inspection(&ins), instatray_shared::wire::audio(&audio));
     let (remote, calls) = back(&state, move |op, _| match op {
         "inspect" => Some(reply.clone()),
         "extractAudio" => Some(sound.clone()),

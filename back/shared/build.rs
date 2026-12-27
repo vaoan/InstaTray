@@ -1,5 +1,5 @@
-// Concatenates the English tables (lang/en/*.tsv, shared with the Java front) into OUT_DIR/en.tsv, which
-// lang.rs embeds: one binary, nothing to find at run time.
+// Concatenates the English tables (lang/en/*.tsv; the window's build.rs makes its Slint catalog from the same
+// files) into OUT_DIR/en.tsv, which lang.rs embeds: one binary, nothing to find at run time.
 use std::{env, fs, path::Path};
 
 fn main() {

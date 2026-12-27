@@ -6,13 +6,13 @@
 //! go with every state and the back answers which rows to list. The choices are `Prefs`, whose changes are "set".
 
 use crate::wire::{self, Filtered, Job, Obj};
-use instatray::hosts::{AudioResult, CookieRow, Inspection, Residue};
-use instatray::job::{Filter, Notice};
-use instatray::prefs::Prefs;
-use instatray::query::Sort;
-use instatray::settings::Props;
-use instatray::{autostart, channel};
 use instatray_engine::Site;
+use instatray_shared::channel;
+use instatray_shared::job::{Filter, Notice};
+use instatray_shared::prefs::Prefs;
+use instatray_shared::prefs::Props;
+use instatray_shared::query::Sort;
+use instatray_shared::replies::{AudioResult, AutostartStatus, CookieRow, Freed, Inspection, Residue};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
@@ -62,8 +62,6 @@ pub struct Mirror {
     pub finished: Vec<u64>,
     pub paused: bool,
     pub tools_busy: bool,
-    /// Display text in the back's language ("Documentos/Videos").
-    pub videos_folder: String,
     pub notice: Option<Notice>,
     pub filtered: Option<Filtered>,
     /// Request id of the last change made here (pause, notice, a choice): an older state doesn't undo it.
@@ -91,7 +89,6 @@ impl Mirror {
         self.queue.retain(|id| self.jobs.contains_key(id));
         self.finished.retain(|id| self.jobs.contains_key(id));
         self.tools_busy = wire::boolean(m, "toolsBusy", false);
-        self.videos_folder = wire::str_or(m, "videosFolder", "").into();
         if let Some(f) = m.get("filtered").and_then(Value::as_object) {
             self.filtered = Some(Filtered::read(f));
         }
@@ -101,11 +98,16 @@ impl Mirror {
         self.paused = wire::boolean(m, "paused", false);
         self.notice = wire::notice(m.get("notice"));
         let props = wire::obj(m.get("prefs"));
-        Some(props.into_iter().filter_map(|(k, v)| Some((k, instatray::wire::setting_text(&v)?))).collect())
+        Some(props.into_iter().filter_map(|(k, v)| Some((k, instatray_shared::wire::setting_text(&v)?))).collect())
     }
 
     pub fn job(&self, id: u64) -> Option<&Job> {
         self.jobs.get(&id)
+    }
+
+    /// The row of a link (tests and checks name rows by key; the window by id).
+    pub fn by_key(&self, key: &str) -> Option<&Job> {
+        self.jobs.values().find(|j| j.link.key == key)
     }
 
     pub fn queue_jobs(&self) -> Vec<&Job> {
@@ -136,7 +138,7 @@ pub struct Remote {
     ids: AtomicI64,
     /// Request id → what to do with each reply; true when it was the last one.
     waiting: Mutex<HashMap<i64, Reply>>,
-    pub mirror: Mutex<Mirror>,
+    mirror: Mutex<Mirror>,
     query: Mutex<Query>,
     prefs: Prefs,
     dispatch: Dispatch,
@@ -152,8 +154,9 @@ fn sent_prefs(remote: Weak<Remote>) -> Prefs {
     let prefs = Prefs::memory(Props::new());
     prefs.on_change(move |key| {
         if let Some(r) = remote.upgrade() {
-            let value = r.prefs.snapshot().get(key).cloned(); // None: back to the default
-                                                              // the mirror has nothing to change: Prefs shows it; the back's labels (the folder) follow
+            // None: back to the default. The mirror has nothing to change: Prefs shows it; the back's labels (the
+            // folder) follow
+            let value = r.prefs.snapshot().get(key).cloned();
             r.local_change("set", json!({"key": key, "value": value}), |_| {});
         }
     });
@@ -191,13 +194,13 @@ impl Remote {
         let s = TcpStream::connect_timeout(&channel::loopback(port), TIMEOUT).ok()?;
         s.set_nodelay(true).ok()?;
         let mut reader = BufReader::new(s.try_clone().ok()?);
-        let hello = instatray::wire::line(&json!({"hello": "front", "v": wire::VERSION}));
+        let hello = instatray_shared::wire::line(&json!({"hello": "front", "v": wire::VERSION}));
         (&s).write_all(hello.as_bytes()).ok()?;
         s.set_read_timeout(Some(TIMEOUT)).ok()?;
         let mut line = String::new();
         reader.read_line(&mut line).ok()?;
         s.set_read_timeout(None).ok()?;
-        let m = serde_json::from_str::<Value>(&line).ok().map(instatray::wire::obj)?;
+        let m = serde_json::from_str::<Value>(&line).ok().map(instatray_shared::wire::obj)?;
         if wire::str_of(&m, "hello") != Some("back") {
             return None;
         }
@@ -248,6 +251,21 @@ impl Remote {
             .expect("back-link thread");
     }
 
+    /// Reads the front's copy of the back's state (held only while `f` runs).
+    pub fn with_mirror<T>(&self, f: impl FnOnce(&Mirror) -> T) -> T {
+        f(&self.mirror.lock().unwrap())
+    }
+
+    /// A copy of a row, None when the back no longer lists it.
+    pub fn job(&self, id: u64) -> Option<Job> {
+        self.with_mirror(|m| m.job(id).cloned())
+    }
+
+    /// Whether the queue is paused.
+    pub fn paused(&self) -> bool {
+        self.with_mirror(|m| m.paused)
+    }
+
     /// The choices: reading them is local, changing one sends "set".
     pub fn prefs(&self) -> &Prefs {
         &self.prefs
@@ -267,7 +285,7 @@ impl Remote {
         let Some(out) = &self.out else {
             return self.answer_offline(m);
         };
-        let line = instatray::wire::line(m);
+        let line = instatray_shared::wire::line(m);
         let mut s = out.lock().unwrap();
         s.write_all(line.as_bytes()).and_then(|()| s.flush()).is_ok()
     }
@@ -286,7 +304,7 @@ impl Remote {
 
     fn request(&self, op: &str, fields: Value) -> (i64, Value) {
         let id = self.ids.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut m = instatray::wire::obj(json!({"id": id, "op": op}));
+        let mut m = instatray_shared::wire::obj(json!({"id": id, "op": op}));
         if let Value::Object(f) = fields {
             m.extend(f);
         }
@@ -355,7 +373,7 @@ impl Remote {
         self.request("state", json!({"filter": filter}))
     }
 
-    fn apply_state(&self, id: i64, m: &Obj) {
+    pub(crate) fn apply_state(&self, id: i64, m: &Obj) {
         let props = self.mirror.lock().unwrap().apply(id, m);
         if let Some(p) = props {
             self.prefs.reload(&p);
@@ -551,10 +569,6 @@ impl Remote {
 
     // ---------------------------------------------------------------- Ajustes (SetupHost)
 
-    pub fn cookies_summary(&self, answer: impl FnOnce(String) + Send + 'static) {
-        self.ask_once("cookiesSummary", json!({}), |m| wire::str_or(m, "text", "").to_string(), answer);
-    }
-
     pub fn cookie_rows(&self, answer: impl FnOnce(Vec<CookieRow>) + Send + 'static) {
         self.ask_once("cookieRows", json!({}), wire::cookie_rows, answer);
     }
@@ -564,16 +578,16 @@ impl Remote {
     }
 
     /// What was freed, as text (the back re-checks every path).
-    pub fn delete_residue(&self, residue: &Residue, answer: impl FnOnce(String) + Send + 'static) {
+    pub fn delete_residue(&self, residue: &Residue, answer: impl FnOnce(Freed) + Send + 'static) {
         let files: Vec<String> = residue.files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-        self.ask_once("deleteResidue", json!({"files": files}), |m| wire::str_or(m, "text", "").to_string(), answer);
+        self.ask_once("deleteResidue", json!({"files": files}), wire::freed, answer);
     }
 
-    pub fn autostart(&self, answer: impl FnOnce(autostart::Status) + Send + 'static) {
+    pub fn autostart(&self, answer: impl FnOnce(AutostartStatus) + Send + 'static) {
         self.ask_once("autostart", json!({}), wire::autostart, answer);
     }
 
-    pub fn set_autostart(&self, on: bool, answer: impl FnOnce(autostart::Status) + Send + 'static) {
+    pub fn set_autostart(&self, on: bool, answer: impl FnOnce(AutostartStatus) + Send + 'static) {
         self.ask_once("setAutostart", json!({"on": on}), wire::autostart, answer);
     }
 
@@ -642,7 +656,7 @@ pub mod tests {
                 };
                 for line in BufReader::new(s).lines() {
                     let Ok(line) = line else { break };
-                    let m = instatray::wire::obj(serde_json::from_str(&line).unwrap());
+                    let m = instatray_shared::wire::obj(serde_json::from_str(&line).unwrap());
                     if m.contains_key("hello") {
                         say(json!({"hello": "back", "v": 1, "pid": 1}));
                         continue;
@@ -722,9 +736,9 @@ pub mod tests {
             assert_eq!(m.finished_jobs().len(), 3);
             assert_eq!(m.shown().len(), 5);
             assert_eq!(m.filtered.as_ref().unwrap().count(Filter::FAILED), 2);
-            assert_eq!(m.videos_folder, "Documentos/Videos");
         }
         assert_eq!(r.prefs().quality(), instatray_engine::Quality::P1080);
+        assert!(r.prefs().videos_folder_label().ends_with("Videos"));
 
         // the query travels with the state; a change asks at once
         let refreshed = Arc::new(AtomicBool::new(false));
@@ -822,9 +836,9 @@ pub mod tests {
 
     #[test]
     fn choices_read_from_states_and_sent_as_set() {
-        use instatray::prefs::Appearance;
-        use instatray::query::Sort;
         use instatray_engine::Quality;
+        use instatray_shared::prefs::Appearance;
+        use instatray_shared::query::Sort;
         let sent = Arc::new(Mutex::new(Vec::new()));
         let s = sent.clone();
         let mut state = Obj::new();

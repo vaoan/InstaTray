@@ -1,19 +1,19 @@
-//! The JSON shapes of the back/front channel (PROTOCOL.md), as the front reads them (port of Wire.java; the back
-//! writes them in back/app/src/wire.rs). Keep the field names in step with the document: either side is written
-//! from it alone. The shapes the back already has a type for (Notice, Inspection, …) are read into those types.
+//! The JSON shapes of the back/front channel (PROTOCOL.md), as the front reads them (ported from Wire.java; the
+//! back writes them with the shared crate's wire.rs). Keep the field names in step with the document: either side
+//! is written from it alone. The shapes the back already has a type for (Notice, Inspection, …) are read into those types.
 
-use instatray::autostart;
-use instatray::hosts::{AudioOutcome, AudioResult, CookieRow, Inspection, Residue};
-use instatray::job::{self, Filter, JobState, Notice, NoticeKind, Status};
 use instatray_engine::{Link, Quality, Site};
+use instatray_shared::job::{self, Filter, JobState, Notice, NoticeKind, Status};
+use instatray_shared::replies::{AudioOutcome, AudioResult, CookieRow, Freed, Inspection, Residue};
+use instatray_shared::replies::{AutostartState, AutostartStatus};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 
-pub use instatray::wire::{boolean, num, str_of, str_or, strings, Obj, VERSION};
+pub use instatray_shared::wire::{boolean, num, str_of, str_or, strings, Obj, VERSION};
 
-/// The front's copy of one row (port of the front half of Job.java): the back's `JobState`, read from the channel,
+/// The front's copy of one row: the back's `JobState`, read from the channel,
 /// plus what names the row. `id` names it in requests; the state's fields read as the job's own (`Deref`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
@@ -39,10 +39,9 @@ impl DerefMut for Job {
 impl Job {
     /// A new copy of the row, or None when its site is unknown (a newer back).
     pub fn read(m: &Obj) -> Option<Job> {
-        let site = site(str_of(m, "site"))?;
         let mut j = Job {
             id: num(m, "id", 0) as u64,
-            link: Link::new(site, str_or(m, "key", "").into(), str_or(m, "url", "").into()),
+            link: link(m)?,
             created: num(m, "created", 0),
             state: JobState::default(),
         };
@@ -82,7 +81,6 @@ impl Job {
 pub struct Filtered {
     pub shown: Vec<u64>,
     pub counts: HashMap<&'static str, usize>,
-    pub summary: String,
     pub sites: Vec<(Site, usize)>,
     pub authors: Vec<(String, usize)>,
 }
@@ -97,7 +95,6 @@ impl Filtered {
         Filtered {
             shown: ids(m.get("shown")),
             counts,
-            summary: str_or(m, "summary", "").into(),
             sites: objects(m.get("sites"))
                 .filter_map(|e| Some((site(str_of(&e, "site"))?, num(&e, "count", 0).max(0) as usize)))
                 .collect(),
@@ -162,13 +159,16 @@ pub fn residue(m: &Obj) -> Residue {
     }
 }
 
+pub fn freed(m: &Obj) -> Freed {
+    Freed { count: num(m, "count", 0).max(0) as u64, bytes: num(m, "bytes", 0).max(0) as u64 }
+}
+
 pub fn cookie_rows(m: &Obj) -> Vec<CookieRow> {
     objects(m.get("rows"))
         .filter_map(|r| {
             let site = site(str_of(&r, "site"))?;
             Some(CookieRow {
                 site,
-                name: str_or(&r, "name", site.label()).into(),
                 file: str_of(&r, "file").map(PathBuf::from),
                 chosen: boolean(&r, "chosen", false),
                 on: boolean(&r, "on", true),
@@ -177,9 +177,9 @@ pub fn cookie_rows(m: &Obj) -> Vec<CookieRow> {
         .collect()
 }
 
-pub fn autostart(m: &Obj) -> autostart::Status {
-    let state = autostart::State::parse(str_or(m, "state", "")).unwrap_or(autostart::State::UNAVAILABLE);
-    autostart::Status { state, other: str_or(m, "other", "").into() }
+pub fn autostart(m: &Obj) -> AutostartStatus {
+    let state = AutostartState::parse(str_or(m, "state", "")).unwrap_or(AutostartState::UNAVAILABLE);
+    AutostartStatus { state, other: str_or(m, "other", "").into() }
 }
 
 // ---------------------------------------------------------------- helpers
@@ -209,7 +209,7 @@ mod tests {
 
     #[test]
     fn reads_a_row_and_updates_it() {
-        let m = instatray::wire::obj(
+        let m = instatray_shared::wire::obj(
             json!({"id":17,"created":5,"site":"YOUTUBE","key":"yt:abc","url":"https://youtu.be/abc",
             "status":"DOWNLOADING","percent":45,"message":"","files":["/v/x.mp4"],"page":"","attempt":1,"title":"Pan",
             "published":"20261220","author":"horse dentist","speed":"2.1 MB/s","eta":"0:12","bytes":-1,"missing":false,"notBefore":0}),
@@ -217,10 +217,10 @@ mod tests {
         let mut j = Job::read(&m).unwrap();
         assert_eq!((j.id, j.status, j.percent, j.attempt), (17, Status::DOWNLOADING, 45, 1));
         assert!(j.has_author() && j.has_published());
-        j.update(&instatray::wire::obj(json!({"status":"DONE","author":"-","published":"-","bytes":10})));
+        j.update(&instatray_shared::wire::obj(json!({"status":"DONE","author":"-","published":"-","bytes":10})));
         assert_eq!((j.status, j.bytes, j.percent), (Status::DONE, 10, -1));
         assert!(!j.has_author() && !j.has_published());
-        assert!(Job::read(&instatray::wire::obj(json!({"id":1,"site":"NOPE"}))).is_none());
+        assert!(Job::read(&instatray_shared::wire::obj(json!({"id":1,"site":"NOPE"}))).is_none());
     }
 
     #[test]
@@ -232,7 +232,7 @@ mod tests {
         assert_eq!((n.kind, n.links.len()), (NoticeKind::ALREADY_DONE, 1));
         assert!(notice(Some(&json!({"kind":"NEW","links":[{"site":"X","key":"x:1","url":"u"}]}))).is_none());
         assert!(notice(Some(&Value::Null)).is_none());
-        let f = Filtered::read(&instatray::wire::obj(
+        let f = Filtered::read(&instatray_shared::wire::obj(
             json!({"shown":[3,1],"counts":{"ALL":2,"FAILED":1},"summary":"s",
             "sites":[{"site":"X","count":2},{"site":"?","count":1}],"authors":[{"name":"a","count":1},{"name":"","count":4}]}),
         ));
@@ -240,25 +240,26 @@ mod tests {
         assert_eq!((f.count(Filter::ALL), f.count(Filter::DONE)), (2, 0));
         assert_eq!(f.sites, vec![(Site::X, 2)]);
         assert_eq!(f.authors, vec![("a".to_string(), 1)]);
-        let a = audio(&instatray::wire::obj(
+        let a = audio(&instatray_shared::wire::obj(
             json!({"outcome":"SAVED","file":"/a.m4a","codec":"aac","encoder":"copy","tried":1}),
         ));
         assert_eq!(a.outcome, AudioOutcome::SAVED);
         assert_eq!(audio(&Obj::new()).outcome, AudioOutcome::FAILED);
-        let i =
-            inspection(&instatray::wire::obj(json!({"file":"/v.mp4","exists":true,"fileHeight":1080,"setting":"P720",
-            "ownSetting":true,"plannedHeight":720,"original":false})));
+        let i = inspection(&instatray_shared::wire::obj(
+            json!({"file":"/v.mp4","exists":true,"fileHeight":1080,"setting":"P720",
+            "ownSetting":true,"plannedHeight":720,"original":false}),
+        ));
         assert!(i.can_redownload());
         assert_eq!(
-            autostart(&instatray::wire::obj(json!({"state":"OTHER","other":"/x"}))).state,
-            autostart::State::OTHER
+            autostart(&instatray_shared::wire::obj(json!({"state":"OTHER","other":"/x"}))).state,
+            AutostartState::OTHER
         );
-        let rows = cookie_rows(&instatray::wire::obj(
+        let rows = cookie_rows(&instatray_shared::wire::obj(
             json!({"rows":[{"site":"X","name":"X","file":null,"chosen":false,"on":false}]}),
         ));
         assert_eq!(rows.len(), 1);
         assert!(!rows[0].on && rows[0].file.is_none());
-        let r = residue(&instatray::wire::obj(json!({"files":["/a.part"],"bytes":3,"folderUnreadable":true})));
+        let r = residue(&instatray_shared::wire::obj(json!({"files":["/a.part"],"bytes":3,"folderUnreadable":true})));
         assert_eq!((r.files.len(), r.bytes, r.folder_unreadable), (1, 3, true));
     }
 }

@@ -1,10 +1,10 @@
-//! The JSON shapes of the back/front channel (PROTOCOL.md), back side. (Port of Wire.java.) Keep the field names
-//! in step with the document: the front is written from it.
+//! The JSON shapes of the back/front channel (PROTOCOL.md): the back writes them with these functions, the front
+//! reads them with the same field helpers (`str_of`, `num`…; the window's wire.rs). Keep the field names in step
+//! with the document.
 
-use crate::autostart;
-use crate::hosts::{AudioResult, CookieRow, Inspection, Residue};
 use crate::job::{Filter, JobRef, Notice};
 use crate::query::QueryResult;
+use crate::replies::{AudioResult, AutostartStatus, CookieRow, Freed, Inspection, Residue};
 use instatray_engine::Link;
 use serde_json::{json, Map, Value};
 
@@ -51,7 +51,6 @@ pub fn filtered(r: &QueryResult) -> Value {
     json!({
         "shown": r.shown.iter().map(|j| j.id).collect::<Vec<_>>(),
         "counts": counts,
-        "summary": r.summary,
         "sites": r.sites.iter().map(|(s, n)| json!({"site": s.name(), "count": n})).collect::<Vec<_>>(),
         "authors": r.authors.iter().map(|(a, n)| json!({"name": a, "count": n})).collect::<Vec<_>>(),
     })
@@ -98,17 +97,20 @@ pub fn residue(r: &Residue) -> Obj {
     }))
 }
 
+pub fn freed(f: Freed) -> Obj {
+    obj(json!({"count": f.count, "bytes": f.bytes}))
+}
+
 pub fn cookie_row(r: &CookieRow) -> Value {
     json!({
         "site": r.site.name(),
-        "name": r.name,
         "file": r.file.as_ref().map(|f| f.to_string_lossy().into_owned()),
         "chosen": r.chosen,
         "on": r.on,
     })
 }
 
-pub fn autostart(s: &autostart::Status) -> Obj {
+pub fn autostart(s: &AutostartStatus) -> Obj {
     obj(json!({"state": s.state.name(), "other": s.other}))
 }
 
@@ -170,20 +172,17 @@ mod tests {
     #[test]
     fn names_read_back() {
         // what crosses the channel by name: every value is read back as itself
-        use crate::hosts::AudioOutcome;
         use crate::job::NoticeKind;
+        use crate::replies::{AudioOutcome, AutostartState};
         for o in AudioOutcome::VALUES {
             assert_eq!(AudioOutcome::parse(o.name()), Some(o));
         }
-        for s in autostart::State::VALUES {
-            assert_eq!(autostart::State::parse(s.name()), Some(s));
+        for s in AutostartState::VALUES {
+            assert_eq!(AutostartState::parse(s.name()), Some(s));
         }
         for k in NoticeKind::VALUES {
             assert_eq!(NoticeKind::parse(k.name()), Some(k));
         }
-        assert_eq!(
-            (AudioOutcome::parse("x"), autostart::State::parse(""), NoticeKind::parse("NEW")),
-            (None, None, None)
-        );
+        assert_eq!((AudioOutcome::parse("x"), AutostartState::parse(""), NoticeKind::parse("NEW")), (None, None, None));
     }
 }

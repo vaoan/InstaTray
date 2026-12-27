@@ -22,13 +22,21 @@ pub(crate) fn command(argv: &[String], env: &[(String, String)]) -> Command {
         use std::os::unix::process::CommandExt;
         c.process_group(0);
     }
+    no_window(&mut c);
+    c
+}
+
+/// Windows: no console window flashing up for the program (the apps using this library have none). Elsewhere
+/// programs open no window.
+pub fn no_window(c: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         c.creation_flags(CREATE_NO_WINDOW);
     }
-    c
+    #[cfg(not(windows))]
+    let _ = c;
 }
 
 /// Starts it with stdout and stderr in one pipe (Java's `redirectErrorStream(true)`).
@@ -197,8 +205,8 @@ pub(crate) fn is_alive(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
 
-/// `Files.isExecutable`.
-pub(crate) fn is_executable(path: &Path) -> bool {
+/// `Files.isExecutable` (a folder one may enter counts too).
+pub fn is_executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;

@@ -2137,11 +2137,9 @@ version = "2.0.0"
 dependencies = [
  "instatray-engine",
  "instatray-icon",
- "jiff",
+ "instatray-shared",
  "regex",
  "serde_json",
- "sys-locale",
- "unicode-normalization",
  "windows-sys 0.60.2",
 ]
 
@@ -2157,8 +2155,21 @@ dependencies = [
 name = "instatray-icon"
 version = "0.1.0"
 dependencies = [
+ "instatray-engine",
  "skrifa 0.44.0",
  "tiny-skia 0.11.4",
+]
+
+[[package]]
+name = "instatray-shared"
+version = "2.0.0"
+dependencies = [
+ "instatray-engine",
+ "jiff",
+ "regex",
+ "serde_json",
+ "sys-locale",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -2169,6 +2180,7 @@ dependencies = [
  "instatray",
  "instatray-engine",
  "instatray-icon",
+ "instatray-shared",
  "png 0.17.16",
  "regex",
  "rfd",

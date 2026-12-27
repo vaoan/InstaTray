@@ -7,11 +7,14 @@ InstaTray runs as two processes:
 - **front**: the downloads window, Ajustes and Acciones. It holds no state: everything it shows comes from the back,
   everything it does is a request to the back. Closing it stops nothing.
 
-This document is the contract between them, and the two sides are written in different languages from it: the back
-is Rust (`back/app/src/backlink.rs` answers the ops, `wire.rs` writes the shapes, `channel.rs` the port, `main.rs`
-the text commands), the front is `instatray-window`, Rust + Slint (`back/window/src/remote.rs` sends the ops and
-keeps the mirror of the state, `wire.rs` reads the shapes, `front.rs` the events). Each side is a different crate
-written from this file: the window's tests (`remote.rs`, against a fake listener) check the front's half;
+This document is the contract between them. Both are Rust crates that never depend on each other: the back is
+`back/app` (`backlink.rs` answers the ops, `channel.rs` the port and the text commands' listener, `main.rs` the text
+commands), the front is `back/window`, `instatray-window`, Rust + Slint (`remote.rs` sends the ops and keeps the
+mirror of the state, `wire.rs` reads the shapes, `front.rs` the events). What both read is the `back/shared` crate:
+`wire.rs` (the shapes, written by the back), `channel.rs` (the port), `replies.rs` (the answers' data), `job.rs`,
+`query.rs` and `prefs.rs` (the model), `lang.rs` (the texts). The back sends data, never texts for the window: the
+window words everything itself. The window's tests (`remote.rs`, against a fake listener) check the front's half,
+`back/window/tests/channel.rs` runs it against the real back;
 `back/app/examples/fake_back.rs` (real channel code, fake hosts; `fake_back 0` prints its port) serves a live
 window (`instatray-window --port N --show`) for checks by hand. Keep all of them in step with this file.
 
@@ -70,7 +73,7 @@ only needs the front to connect.
 
 | op | request fields | reply |
 |---|---|---|
-| `state` | `filter` (optional): `{"status","text","sort"}` | see below |
+| `state` | `filter` (optional): `{"status","text","site","author","sort"}` | see below |
 | `output` | `job` | `{"text"}` the yt-dlp output of the row (only asked while Detalles shows it) |
 | `submit` | `text` | *async*, handled in the order sent; replies only when no supported link was found: `{"found":false}` |
 | `acceptNotice`, `dismissNotice` | — | `{}` |
@@ -84,12 +87,11 @@ only needs the front to connect.
 | `open` | `url` | `{}` opens a URL or plays a file ("Ver") |
 | `copy` | `text` | `{}` puts it on the clipboard without the watcher downloading it |
 | `checkFiles` | — | `{}` re-checks finished rows' files (→ `missing`, `bytes` in later states) |
-| `inspect` | `job` | *async multi*: `{"file","exists","fileHeight","setting","ownSetting","plannedHeight","original"}`, first with `plannedHeight` -1, then the site's answer (`"end":true`) |
-| `extractAudio` | `job` | *async*: `{"outcome":"SAVED|ALREADY_THERE|NO_AUDIO|NO_FFMPEG|NO_FILE|FAILED","file","codec","encoder","tried"}` |
+| `inspect` | `job` | *async multi*: `{"file","exists","fileHeight","setting","ownSetting","plannedHeight","original"}`, first with `plannedHeight` -1, then the site's answer (`"end":true`); an unknown `job` gets only `{"end":true}` |
+| `extractAudio` | `job` | *async*: `{"outcome":"SAVED|ALREADY_THERE|NO_AUDIO|NO_FFMPEG|NO_FILE|FAILED","file","codec","encoder","tried"}`; an unknown `job` = `NO_FILE` |
 | `findResidue` | — | *async*: `{"files":[paths],"bytes","folderUnreadable"}` |
-| `deleteResidue` | `files` | *async*: `{"text"}` what was freed; the back re-checks every path |
-| `cookiesSummary` | — | *async*: `{"text"}` |
-| `cookieRows` | — | *async*: `{"rows":[{"site","name","file","chosen","on"}]}` |
+| `deleteResidue` | `files` | *async*: `{"count","bytes"}` what was deleted; the back re-checks every path |
+| `cookieRows` | — | *async*: `{"rows":[{"site","file","chosen","on"}]}` (`file`: the one the site uses, picked or found in Downloads, or `null`) |
 | `autostart` | — | *async*: `{"state":"OFF|ON|OTHER|UNAVAILABLE","other"}` |
 | `setAutostart` | `on` | *async*: same as `autostart` |
 | `missingTools` | — | `{"tools":["ffmpeg",…]}` |
@@ -100,22 +102,20 @@ Any reply may instead be `{"id":N,"error":"text"}`.
 ### `state`
 
 ```json
-{"id":3,"paused":false,"toolsBusy":false,"videosFolder":"Documentos/Videos",
+{"id":3,"paused":false,"toolsBusy":false,
  "notice":{"kind":"ALREADY_DONE","links":[{"site":"TIKTOK","key":"tt:1","url":"https://…"}]},
  "prefs":{"watching":"true","subfolders":"false","embeds":"false","fast":"true","notifications":"true",
           "maxRetries":"2","retryDelaySec":"30","quality":"BEST","quality.YOUTUBE":"P720","site.KICK":"off",
           "cookies.X":"/Users/me/x.txt","videosDir":"/Users/me/Documents/Videos","appearance":"system",
           "language":"system","details":"false","frontAtStart":"false","sort":"NEWEST"},
  "queue":[17,18],"finished":[12,9,4],"jobs":[{…row…}],
- "filtered":{"shown":[18,9],"counts":{"ALL":2,"DOWNLOADING":0,"QUEUED":1,"DONE":1,"FAILED":0},
-             "summary":"YouTube · hoy — 2 de 5"}}
+ "filtered":{"shown":[18,9],"counts":{"ALL":2,"DOWNLOADING":0,"QUEUED":1,"DONE":1,"FAILED":0}}}
 ```
 
 - `queue`: downloading first, then waiting, in order. `finished`: newest first.
 - `jobs`: only rows that changed since the previous `state` **on this connection** (all of them the first time).
   The front keeps its copy by `id`, updates it in place, and drops ids that are in neither list.
 - `notice`: links the watcher did not download (`ALREADY_DONE`, `COPIED_BEFORE`), or `null`.
-- `videosFolder` is display text in the current language (the real path is `prefs.videosDir`).
 - `prefs`: every choice exactly as `settings.properties` keeps it (key → string), plus `watching` (not saved).
   Absent keys mean the default (`quality.<SITE>` absent = the general quality, `site.<SITE>` absent = on).
 - The front asks for `state` when what it shows is older than ~250 ms (the window polls every 500 ms while visible,
@@ -127,7 +127,7 @@ The window's list is decided by the back. The front sends what the user chose wi
 `filtered` (only when a `filter` was sent):
 
 - `status`: the chip, `ALL`, `DOWNLOADING`, `QUEUED`, `DONE` or `FAILED` (FAILED includes CANCELLED).
-- `text`: the search box, plain words (the back's: `back/app/src/query.rs`; the window's previews run the same code), accents and
+- `text`: the search box, plain words (`back/shared/src/query.rs`; the window's previews run the same code), accents and
   case ignored, all conditions must hold:
   - a site name (`youtube`, `tiktok`, `x`/`twitter`…): only those sites, several = any of them;
   - `hoy|today`, `ayer|yesterday` (calendar days, local time), `semana|week` (7 days), `mes|month` (30),
@@ -144,8 +144,8 @@ The window's list is decided by the back. The front sends what the user chose wi
   queue order.
 
 `filtered.shown` are the row ids to list, in order. `counts` are per chip with the text and menus applied (what
-each chip would show). `summary` is display text in the current language saying what was understood and how many
-rows match, `""` when the text had nothing and no menu is set. `sites` (`[{"site":"X","count":2},…]`) and
+each chip would show) (the line over the list saying what was understood is the window's own: `query::summary_line`).
+`sites` (`[{"site":"X","count":2},…]`) and
 `authors` (`[{"name":"horse dentist","count":2},…]`) are what the two menus offer, most rows first, each counted
 with the text and the *other* menu applied (not the chip); `authors` holds at most 50, always including the chosen
 one.

@@ -5,8 +5,8 @@
 import { Theme, Fonts } from "theme.slint";
 import { GlyphKind } from "glyph.slint";
 import { PillButton } from "widgets.slint";
-import { Header, Card, Option, Value, FormPage } from "form.slint";
-import { ConfirmSheet, Question } from "confirm.slint";
+import { Header, Card, Option, Value, FormPage, FormFrame } from "form.slint";
+import { Question } from "confirm.slint";
 
 export component ActionsWindow inherits Window {
     title: @tr("Acciones");
@@ -22,7 +22,6 @@ export component ActionsWindow inherits Window {
 
     in property <image> app-icon;
     in property <string> video-title;
-    in property <string> video-tip;
     in property <string> site-text;
     in property <string> reveal-text;
     in property <bool> can-watch;
@@ -54,19 +53,15 @@ export component ActionsWindow inherits Window {
     // the content grew or shrank (an answer arrived, the language changed): fit the window again
     callback refit();
     changed fit-height => { root.refit(); }
-    public function focus-keys() { keys.focus(); }
+    public function focus-keys() { frame.focus-keys(); }
 
-    keys := FocusScope {
-        // focused when the window shows (so Esc / ⌘W work at once), never a Tab stop of its own
-        focus-on-tab-navigation: false;
-        focus-on-click: false;
-        key-pressed(e) => {
-            if e.text == Key.Escape || (e.modifiers.control && (e.text == "w" || e.text == "W")) {
-                root.close-window();
-                return accept;
-            }
-            reject
-        }
+    frame := FormFrame {
+        sheet-open: confirm-open;
+        question: confirm-question;
+        yes-default: confirm-yes-default;
+        icon: app-icon;
+        answered(yes) => { root.confirm-answered(yes); }
+        close => { root.close-window(); }
 
         content := FormPage {
 
@@ -79,7 +74,7 @@ export component ActionsWindow inherits Window {
                     title: video-title;
                     single-line: true;
                     help: site-text;
-                    help-tip: video-tip;
+                    help-tip: video-title;
 
                     HorizontalLayout {
                         spacing: 6px;
@@ -202,12 +197,5 @@ export component ActionsWindow inherits Window {
                 }
             }
         }
-    }
-
-    if confirm-open: ConfirmSheet {
-        question: confirm-question;
-        yes-default: confirm-yes-default;
-        icon: app-icon;
-        answered(yes) => { root.confirm-answered(yes); }
     }
 }

@@ -1,5 +1,5 @@
 //! `instatray-window --preview DIR`: PNG pictures of the window in sample states, drawn headless by Slint's
-//! software renderer at 2x (as a Retina screen shows it), light in Spanish and dark in English (port of
+//! software renderer at 2x (as a Retina screen shows it), light in Spanish and dark in English (ported from
 //! DownloadsWindow.main + PreviewHost.java). The sample rows are the back's own Job objects, turned into a "state"
 //! by the back's wire and query code, so the pictures go through the same path as the real thing.
 
@@ -8,11 +8,11 @@ use crate::downloads::{self, Downloads};
 use crate::remote::{Query, Remote};
 use crate::settings::{self, Settings};
 use crate::wire::Obj;
-use instatray::autostart;
-use instatray::hosts::{AudioOutcome, AudioResult, CookieRow, Inspection, Residue};
-use instatray::job::{self, Filter, Job, JobRef, Notice, NoticeKind, Status};
-use instatray::query::{self, Menus};
 use instatray_engine::{Link, Quality, Site};
+use instatray_shared::job::{self, Filter, Job, JobRef, Notice, NoticeKind, Status};
+use instatray_shared::query::{self, Menus};
+use instatray_shared::replies::{AudioOutcome, AudioResult, CookieRow, Inspection, Residue};
+use instatray_shared::replies::{AutostartState, AutostartStatus};
 use serde_json::{json, Value};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
@@ -51,13 +51,14 @@ impl Default for Fixture {
     }
 }
 
-/// Java's String.hashCode, so the sample links read as the Java previews' did.
-fn java_hash(s: &str) -> i32 {
+/// A stable number from a key (the 31-multiplier string hash), so every picture shows the same sample links.
+fn sample_number(s: &str) -> i32 {
     s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c)))
 }
 
 fn job(site: Site, key: &str, at: i64, status: Status, title: &str) -> JobRef {
-    let j = Job::new(Link::new(site, key.into(), format!("https://embed.ejemplo.com/video/{}", java_hash(key))), at);
+    let j =
+        Job::new(Link::new(site, key.into(), format!("https://embed.ejemplo.com/video/{}", sample_number(key))), at);
     {
         let mut s = j.state();
         s.status = status;
@@ -103,7 +104,7 @@ pub fn fixture_state(q: &Query, f: &Fixture) -> Obj {
 
 /// The state, and each row's tool output by id (what "output" answers).
 pub fn fixture(q: &Query, f: &Fixture) -> (Obj, HashMap<u64, String>) {
-    let now = instatray::time::now_ms();
+    let now = instatray_shared::time::now_ms();
     let (queue, finished) = sample(f, now);
     let all = job::ordered(&queue, &finished);
     let menus = Menus { site: q.site, author: q.author.clone() };
@@ -114,19 +115,19 @@ pub fn fixture(q: &Query, f: &Fixture) -> (Obj, HashMap<u64, String>) {
     });
     let lang = if f.dark { "en" } else { "es" };
     let outputs = all.iter().map(|j| (j.id, j.output_text())).collect();
-    let state = instatray::wire::obj(json!({
+    let state = instatray_shared::wire::obj(json!({
         "paused": false,
         "toolsBusy": f.notice,
         "videosFolder": f.folder,
-        "notice": instatray::wire::notice(notice.as_ref()),
+        "notice": instatray_shared::wire::notice(notice.as_ref()),
         // fixed choices, so the pictures don't depend on the machine: 1080p in general, YouTube at 720p
         "prefs": {"quality": "P1080", "quality.YOUTUBE": "P720", "watching": f.watching.to_string(),
                   "details": f.details.to_string(), "appearance": if f.dark { "dark" } else { "light" },
                   "language": lang, "sort": q.sort.name(), "videosDir": "/Users/me/Documents/Videos"},
         "queue": queue.iter().map(|j| j.id).collect::<Vec<_>>(),
         "finished": finished.iter().map(|j| j.id).collect::<Vec<_>>(),
-        "jobs": all.iter().map(instatray::wire::job).collect::<Vec<Value>>(),
-        "filtered": instatray::wire::filtered(&r),
+        "jobs": all.iter().map(instatray_shared::wire::job).collect::<Vec<Value>>(),
+        "filtered": instatray_shared::wire::filtered(&r),
     }));
     (state, outputs)
 }
@@ -222,7 +223,7 @@ fn play(window: &Rc<MinimalSoftwareWindow>, steps: &[Pointer]) {
 
 pub fn run(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    instatray::log::to(None);
+    instatray_shared::log::to(None);
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Headless { window: window.clone(), start: Instant::now() }))
         .map_err(|e| format!("{e:?}"))?;
@@ -301,7 +302,7 @@ fn render(window: &Rc<MinimalSoftwareWindow>, s: &Shot, out: &Path) -> Result<()
         Box::new(move |op, req| {
             let id = crate::wire::num(req, "job", 0) as u64;
             (op == "output")
-                .then(|| instatray::wire::obj(json!({"text": outputs.get(&id).cloned().unwrap_or_default()})))
+                .then(|| instatray_shared::wire::obj(json!({"text": outputs.get(&id).cloned().unwrap_or_default()})))
         }),
     );
     let d = Downloads::new(&remote).map_err(|e| e.to_string())?;
@@ -309,8 +310,9 @@ fn render(window: &Rc<MinimalSoftwareWindow>, s: &Shot, out: &Path) -> Result<()
     window.set_size(PhysicalSize::new(w * 2, h * 2));
     d.ui.set_search_text(s.search.into());
     d.preview(s.filter, s.select);
-    let sample =
-        || crate::wire::Job::read(&instatray::wire::obj(json!({"id": 1, "site": "TIKTOK", "key": "tt:3"}))).unwrap();
+    let sample = || {
+        crate::wire::Job::read(&instatray_shared::wire::obj(json!({"id": 1, "site": "TIKTOK", "key": "tt:3"}))).unwrap()
+    };
     if let Some(file) = s.confirm {
         let mut j = sample();
         j.files = vec![file.into()];
@@ -368,33 +370,28 @@ fn write_png(out: &Path, w: u32, h: u32, pixels: &[Rgb8Pixel]) -> Result<(), Str
 
 // ---------------------------------------------------------------- Ajustes and Acciones
 
-/// PreviewHost.java's answers for Ajustes: cookies for two sites, a site turned off, two tools missing, the login
+/// The answers for Ajustes: cookies for two sites, a site turned off, two tools missing, the login
 /// entry on, no leftovers (or some, for the question).
 fn setup_answer(op: &str, leftovers: bool) -> Option<Obj> {
-    let w = |v: Value| Some(instatray::wire::obj(v));
+    let w = |v: Value| Some(instatray_shared::wire::obj(v));
     match op {
-        "cookiesSummary" => w(json!({"text": "Cookies: Instagram, YouTube"})),
         "cookieRows" => {
-            let row = |site: Site, name: &str, file: Option<&str>, chosen, on| CookieRow {
-                site,
-                name: name.into(),
-                file: file.map(Into::into),
-                chosen,
-                on,
-            };
+            let row =
+                |site: Site, file: Option<&str>, chosen, on| CookieRow { site, file: file.map(Into::into), chosen, on };
             let rows = [
-                row(Site::INSTAGRAM, "Instagram", Some("/tmp/www.instagram.com_cookies.txt"), false, true),
-                row(Site::YOUTUBE, "YouTube", Some("/tmp/youtube.txt"), true, true),
-                row(Site::TIKTOK, "TikTok", None, false, false),
-                row(Site::X, "X", None, false, true),
+                row(Site::INSTAGRAM, Some("/tmp/www.instagram.com_cookies.txt"), false, true),
+                row(Site::YOUTUBE, Some("/tmp/youtube.txt"), true, true),
+                row(Site::TIKTOK, None, false, false),
+                row(Site::X, None, false, true),
             ];
-            w(json!({"rows": rows.iter().map(instatray::wire::cookie_row).collect::<Vec<_>>()}))
+            w(json!({"rows": rows.iter().map(instatray_shared::wire::cookie_row).collect::<Vec<_>>()}))
         }
-        "autostart" | "setAutostart" => {
-            Some(instatray::wire::autostart(&autostart::Status { state: autostart::State::ON, other: String::new() }))
-        }
+        "autostart" | "setAutostart" => Some(instatray_shared::wire::autostart(&AutostartStatus {
+            state: AutostartState::ON,
+            other: String::new(),
+        })),
         "missingTools" => w(json!({"tools": ["ffmpeg", "deno"]})),
-        "findResidue" => Some(instatray::wire::residue(&if leftovers {
+        "findResidue" => Some(instatray_shared::wire::residue(&if leftovers {
             Residue {
                 files: vec!["/tmp/a.part".into(), "/tmp/b.part-Frag3".into()],
                 bytes: 734_003_200,
@@ -484,15 +481,16 @@ fn actions_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> 
         let j = job(
             Site::TWITCH,
             "twvod:2955796750",
-            instatray::time::now_ms(),
+            instatray_shared::time::now_ms(),
             Status::DONE,
             "New beta patch - fool and necrobinder changes",
         );
         j.state().files = vec![file.into()];
         let mut state = fixture_state(&Query::default(), &Fixture { jobs: false, dark, ..Fixture::default() });
-        state.insert("jobs".into(), json!([instatray::wire::job(&j)]));
+        state.insert("jobs".into(), json!([instatray_shared::wire::job(&j)]));
         state.insert("finished".into(), json!([j.id]));
-        let (ins_reply, audio_reply) = (instatray::wire::inspection(&answer), instatray::wire::audio(&saved));
+        let (ins_reply, audio_reply) =
+            (instatray_shared::wire::inspection(&answer), instatray_shared::wire::audio(&saved));
         let remote = Remote::offline(
             &state,
             Query::default(),

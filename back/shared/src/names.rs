@@ -78,7 +78,7 @@ pub fn keep_end(s: &str, max: usize) -> String {
 
 /// "~/Documents/Videos" -> "Documentos/Videos" (Finder's name for Documents in the current language).
 pub fn path(p: &Path) -> String {
-    path_from(p, crate::platform::home(), crate::platform::WINDOWS)
+    path_from(p, crate::paths::home(), crate::paths::WINDOWS)
 }
 
 pub fn path_from(p: &Path, home: &Path, windows: bool) -> String {

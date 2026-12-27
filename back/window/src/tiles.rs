@@ -7,7 +7,7 @@ use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-/// 28 pt at 2x, as the Java front drew them; no arrow (badge ""), like AeroIcon.render(56, palette, "").
+/// 28 pt at 2x; no arrow (badge "").
 const TILE_PX: u32 = 56;
 
 fn image(png: &[u8]) -> Image {

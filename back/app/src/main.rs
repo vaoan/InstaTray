@@ -13,15 +13,13 @@ use instatray::cookiefiles::CookieFiles;
 use instatray::frontlink::FrontLink;
 use instatray::hosts::{IntakeHost, QueueHost};
 use instatray::intake::LinkIntake;
-use instatray::job::JobRef;
 use instatray::prefs::Prefs;
 use instatray::queue::DownloadQueue;
 use instatray::toolsetup::ToolSetup;
 use instatray::tray::{Actions, TrayUi, Ui};
-use instatray::{channel, jobfiles, log, opener, platform, prefs, setup};
+use instatray::{channel, jobfiles, log, opener, platform, settings, setup};
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::mpsc;
 use std::sync::{Arc, OnceLock};
 
 struct App {
@@ -44,7 +42,7 @@ fn main() {
     let _ = std::fs::create_dir_all(&state_dir);
     log::to(Some(&state_dir.join("instatray.log")));
 
-    let prefs = Arc::new(Prefs::new(Box::new(prefs::Disk)));
+    let prefs = Arc::new(Prefs::new(Box::new(settings::Disk)));
     prefs.apply_look();
     let cookies = Arc::new(CookieFiles::new(prefs.clone(), platform::downloads_dir()));
 
@@ -81,7 +79,7 @@ fn main() {
     let _ = std::fs::create_dir_all(app.prefs.videos_dir());
     app.queue.load();
 
-    let clip_tx = clipboard_thread(intake.clone());
+    let clip_tx = intake.watch();
 
     let control_app = app.clone();
     channel::serve(listener, move |cmd| control(&control_app, cmd), front.clone());
@@ -116,28 +114,11 @@ fn menu_actions(front_cell: &Arc<OnceLock<Arc<FrontLink>>>, intake_cell: &Arc<On
         quit: Arc::new(move || {
             log::write("Quit");
             if let Some(f) = f3.get() {
-                f.close();
+                f.close_and_flush();
             }
-            std::thread::sleep(std::time::Duration::from_millis(300)); // the front's "quit" goes out
             std::process::exit(0);
         }),
     }
-}
-
-/// The clipboard is read on a thread of its own: the helper's reader (macOS) and the message loop (Windows) only
-/// say that it may have changed, through the returned sender.
-fn clipboard_thread(poller: Arc<LinkIntake>) -> mpsc::Sender<()> {
-    let (clip_tx, clip_rx) = mpsc::channel::<()>();
-    std::thread::Builder::new()
-        .name("clipboard".into())
-        .spawn(move || {
-            while clip_rx.recv().is_ok() {
-                while clip_rx.try_recv().is_ok() {} // several notices, one look
-                poller.poll();
-            }
-        })
-        .expect("clipboard thread");
-    clip_tx
 }
 
 /// Once the menu-bar item is up (on its thread).
@@ -147,14 +128,7 @@ fn on_ready(app: &Arc<App>) {
     }
     // what is copied already is offered, not downloaded; the watcher starts after this look
     app.intake.skip_what_is_copied();
-    let tools = app.tools.clone();
-    std::thread::Builder::new()
-        .name("maintenance".into())
-        .spawn(move || {
-            tools.ensure_tools();
-            tools.upgrade_yt_dlp_if_stale();
-        })
-        .ok();
+    app.tools.start_maintenance();
     app.tray.refresh(); // initial tooltip
     app.queue.start();
     app.tray.status_idle();
@@ -170,16 +144,14 @@ fn on_ready(app: &Arc<App>) {
     ));
 }
 
-fn find(jobs: &[JobRef], key: &str) -> Option<JobRef> {
-    jobs.iter().find(|j| j.link.key == key).cloned()
-}
-
 /// The control channel's commands. An empty line (a second launch) shows the window; the others exist so the
 /// queue can be exercised from a terminal: queue, tooltip, notice, accept, get TEXT, pause, resume, top KEY,
 /// cancel KEY, remove KEY, menu, front (connected or none), closefront, playable FILE (what "Ver" opens).
 fn control(app: &App, cmd: &str) -> String {
     let (name, arg) = cmd.split_once(char::is_whitespace).map_or((cmd, ""), |(n, a)| (n, a.trim()));
-    let job = find(&app.queue.queue_snapshot(), arg);
+    let job = app.queue.find_key(arg);
+    // top and cancel: only what is downloading or waiting
+    let queued = job.clone().filter(|j| !j.is_finished());
     let no_job = || "no such job".to_string();
     match name {
         "" => app.front.show(),
@@ -194,7 +166,10 @@ fn control(app: &App, cmd: &str) -> String {
         "notice" => {
             return match app.intake.notice() {
                 None => "none".into(),
-                Some(n) => format!("{} | {} | {}", n.kind.name(), n.text(), n.action()),
+                Some(n) => {
+                    let keys: Vec<&str> = n.links.iter().map(|l| l.key.as_str()).collect();
+                    format!("{} | {}", n.kind.name(), keys.join(" "))
+                }
             }
         }
         "accept" => app.intake.accept_notice(),
@@ -211,15 +186,15 @@ fn control(app: &App, cmd: &str) -> String {
         }
         "pause" => app.queue.set_paused(true),
         "resume" => app.queue.set_paused(false),
-        "top" => match job {
+        "top" => match queued {
             Some(j) => app.queue.move_job(&j, i32::MIN),
             None => return no_job(),
         },
-        "cancel" => match job {
+        "cancel" => match queued {
             Some(j) => app.queue.cancel(&j),
             None => return no_job(),
         },
-        "remove" => match job.or_else(|| find(&app.queue.jobs_snapshot(), arg)) {
+        "remove" => match job {
             Some(j) => app.queue.remove(&j),
             None => return no_job(),
         },

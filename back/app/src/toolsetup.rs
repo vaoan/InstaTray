@@ -2,6 +2,7 @@
 //! them up to date. macOS: Homebrew (installing Homebrew itself too). Windows: winget, plus the app's own Python
 //! environment for yt-dlp and gallery-dl. (Port of ToolSetup.java.)
 
+use crate::hosts::{Many, Once};
 use crate::lang::{self, t};
 use crate::platform;
 use crate::proc;
@@ -9,12 +10,10 @@ use crate::settings;
 use crate::time::now_ms;
 use crate::tray::Ui;
 use instatray_engine::{probe, Tools};
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The queue, as far as installing cares: it must wait while a tool is replaced.
 pub trait Gate: Send + Sync {
@@ -59,7 +58,7 @@ pub struct ToolSetup {
     ui: Arc<dyn Ui>,
     gate: Arc<dyn Gate>,
     installing_tools: AtomicBool,
-    /// `ensure_tools` runs one at a time (Java: synchronized).
+    /// `ensure_tools` runs one at a time.
     ensure_lock: Mutex<()>,
     /// Set once Terminal was opened for the Pixiv login, so repeated failures don't keep opening it.
     pixiv_login_opened: AtomicBool,
@@ -74,11 +73,6 @@ impl ToolSetup {
             ensure_lock: Mutex::new(()),
             pixiv_login_opened: AtomicBool::new(false),
         })
-    }
-
-    /// Download tools not found, empty when all are there.
-    pub fn missing_tools(&self) -> Vec<String> {
-        missing_tools()
     }
 
     /// Installs missing download tools (Homebrew, or winget/pip on Windows). The launcher already does this
@@ -118,11 +112,7 @@ impl ToolSetup {
     }
 
     /// The Ajustes button: install what is missing, then upgrade everything (the weekly upgrade only does yt-dlp).
-    pub fn install_tools(
-        self: &Arc<Self>,
-        progress: Box<dyn Fn(String) + Send + Sync>,
-        done: Box<dyn FnOnce(()) + Send>,
-    ) {
+    pub fn install_tools(self: &Arc<Self>, progress: Many<String>, done: Once<()>) {
         if self.installing_tools.swap(true, Ordering::SeqCst) {
             done(());
             return;
@@ -274,8 +264,21 @@ impl ToolSetup {
         ok
     }
 
-    /// Sites change often and old yt-dlp versions stop working: upgrade it silently once a week.
-    pub fn upgrade_yt_dlp_if_stale(&self) {
+    /// At start, off the caller's thread: installs what is missing, then the weekly upgrade.
+    pub fn start_maintenance(self: &Arc<Self>) {
+        let me = self.clone();
+        std::thread::Builder::new()
+            .name("maintenance".into())
+            .spawn(move || {
+                me.ensure_tools();
+                me.upgrade_tools_if_stale();
+            })
+            .ok();
+    }
+
+    /// Sites change often and old yt-dlp / gallery-dl versions stop working: upgrades both silently once a week
+    /// (installing gallery-dl first if it went missing).
+    pub fn upgrade_tools_if_stale(&self) {
         let last: i64 = settings::load().get(UPGRADED_AT).and_then(|v| v.parse().ok()).unwrap_or(0);
         if now_ms() - last < UPGRADE_EVERY_MS {
             return;
@@ -420,38 +423,20 @@ fn run_logged(cmd: &[String], what: &str, out: &mut dyn FnMut(&str)) -> bool {
     if !platform::WINDOWS {
         env.push(("HOMEBREW_NO_AUTO_UPDATE".into(), "1".into()));
     }
-    let mut c = proc::command(cmd, &env);
-    c.stdin(Stdio::null());
-    let (reader, writer) = match std::io::pipe() {
-        Ok(p) => p,
-        Err(e) => {
-            crate::log::write(format!("{}{what}: {e}", tag.3));
-            return false;
-        }
-    };
-    let Ok(w2) = writer.try_clone() else { return false };
-    c.stdout(writer).stderr(w2);
-    let mut child = match c.spawn() {
-        Ok(ch) => ch,
-        Err(e) => {
-            crate::log::write(format!("{}{what}: {e}", tag.3));
-            return false;
-        }
-    };
-    drop(c); // closes our copies of the pipe's writing end
-    let started = Instant::now();
-    for line in BufReader::new(reader).lines() {
-        let Ok(line) = line else { break };
+    let ran = proc::run_lines(cmd, &env, Some(Duration::from_mins(20)), &mut |line| {
         crate::log::write(format!("{}{line}", tag.1));
-        out(&line);
-        if started.elapsed() > Duration::from_mins(20) {
-            let _ = child.kill();
-            break;
+        out(line);
+    });
+    match ran {
+        Ok(exit) => {
+            crate::log::write(format!("{}{what} -> exit {exit}", tag.2));
+            exit == 0
+        }
+        Err(e) => {
+            crate::log::write(format!("{}{what}: {e}", tag.3));
+            false
         }
     }
-    let exit = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
-    crate::log::write(format!("{}{what} -> exit {exit}", tag.2));
-    exit == 0
 }
 
 /// winget.exe is an app-execution alias under WindowsApps: a link that ordinary file checks may not see.
@@ -473,10 +458,7 @@ fn find_python() -> Option<String> {
 }
 
 fn find_brew() -> Option<String> {
-    ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
-        .iter()
-        .find(|b| is_executable(Path::new(b)))
-        .map(ToString::to_string)
+    ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].iter().find(|b| is_program(Path::new(b))).map(ToString::to_string)
 }
 
 /// Homebrew on /opt/homebrew refuses installs from a process running under Rosetta.
@@ -574,23 +556,16 @@ pub fn library_python(tool: &str) -> Option<String> {
     probe::shebang_python(find_bin(tool).as_deref())
 }
 
-fn is_executable(p: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        p.is_file()
-    }
+/// An executable file (not a folder).
+fn is_program(p: &Path) -> bool {
+    p.is_file() && instatray_engine::is_executable(p)
 }
 
 pub fn find_bin(name: &str) -> Option<String> {
     for dir in platform::bin_dirs() {
         for file in platform::exe_names(platform::WINDOWS, name) {
             let p = dir.join(file);
-            if is_executable(&p) {
+            if is_program(&p) {
                 return Some(p.to_string_lossy().into_owned());
             }
         }

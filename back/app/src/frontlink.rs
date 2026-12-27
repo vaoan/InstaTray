@@ -5,6 +5,7 @@
 
 use crate::backlink::{Back, BackLink};
 use crate::channel::Handoff;
+use crate::hosts::Many;
 use crate::platform;
 use std::io::BufReader;
 use std::net::TcpStream;
@@ -21,7 +22,7 @@ struct Started {
 pub struct FrontLink {
     state_dir: PathBuf,
     back: Back,
-    on_change: Box<dyn Fn(bool) + Send + Sync>,
+    on_change: Many<bool>,
     /// The connected front.
     front: Mutex<Option<Arc<BackLink>>>,
     /// The front this back started, until it connects, or for good.
@@ -115,6 +116,22 @@ impl FrontLink {
             });
         }
     }
+
+    /// "Salir del todo": the front is told to quit and given a moment for that line to go out (the caller exits).
+    pub fn close_and_flush(&self) {
+        self.close();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// The protocol version of a front's hello line (`{"hello":"front","v":N}`, PROTOCOL.md); None when the line is
+/// something else (an old one-line text command).
+pub fn parse_hello(line: &str) -> Option<i64> {
+    let Ok(serde_json::Value::Object(m)) = serde_json::from_str::<serde_json::Value>(line) else { return None };
+    if m.get("hello").and_then(|v| v.as_str()) != Some("front") {
+        return None;
+    }
+    Some(crate::wire::num(&m, "v", 0))
 }
 
 fn reap(child: &mut Child) {
@@ -127,11 +144,7 @@ fn reap(child: &mut Child) {
 impl Handoff for Arc<FrontLink> {
     /// A first line that is the front's hello: the connection becomes the front's.
     fn take(&self, socket: TcpStream, input: BufReader<TcpStream>, hello: &str) -> bool {
-        let Ok(serde_json::Value::Object(m)) = serde_json::from_str::<serde_json::Value>(hello) else { return false };
-        if m.get("hello").and_then(|v| v.as_str()) != Some("front") {
-            return false;
-        }
-        let version = crate::wire::num(&m, "v", 0);
+        let Some(version) = parse_hello(hello) else { return false };
         let Ok(link) = BackLink::new(&socket, self.back.clone()) else { return false };
         let old = self.front.lock().unwrap().replace(link.clone());
         if let Some(old) = old {
@@ -205,6 +218,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn hello() {
+        assert_eq!(parse_hello(r#"{"hello":"front","v":2}"#), Some(2));
+        assert_eq!(parse_hello(r#"{"hello":"front"}"#), Some(0));
+        assert_eq!(parse_hello(r#"{"hello":"other","v":2}"#), None);
+        assert_eq!(parse_hello("queue"), None);
+        assert_eq!(parse_hello(r#"{"x":"front"}"#), None);
     }
 
     #[test]

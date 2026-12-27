@@ -44,7 +44,7 @@ fn placeholders(s: &str) -> Vec<String> {
 
 #[test]
 fn every_text_translated() {
-    let table = instatray::lang::table();
+    let table = instatray_shared::lang::table();
     let found = literals();
     assert!(found.len() > 50, "the scan found {} literals", found.len());
     let missing: Vec<String> =
@@ -73,7 +73,7 @@ fn no_unused_window_lines() {
         if !name.starts_with("window-") {
             continue;
         }
-        let lines: HashMap<String, String> = instatray::lang::parse(&std::fs::read_to_string(&f).unwrap());
+        let lines: HashMap<String, String> = instatray_shared::lang::parse(&std::fs::read_to_string(&f).unwrap());
         let unused: Vec<&String> = lines.keys().filter(|k| !used.contains(*k)).collect();
         assert!(unused.is_empty(), "{name}: unused {unused:?}");
     }
@@ -82,11 +82,11 @@ fn no_unused_window_lines() {
 #[test]
 fn switches_both_halves() {
     let _l = crate::LANG.lock().unwrap();
-    instatray::lang::force(false);
-    assert_eq!(instatray::lang::t("Detalles"), "Detalles");
-    instatray::lang::force(true);
-    assert_eq!(instatray::lang::t("Detalles"), "Details");
-    instatray::lang::force(false);
-    assert!(!instatray::lang::english_for(instatray::lang::Choice::System, "es"));
-    assert!(instatray::lang::english_for(instatray::lang::Choice::System, "en"));
+    instatray_shared::lang::force(false);
+    assert_eq!(instatray_shared::lang::t("Detalles"), "Detalles");
+    instatray_shared::lang::force(true);
+    assert_eq!(instatray_shared::lang::t("Detalles"), "Details");
+    instatray_shared::lang::force(false);
+    assert!(!instatray_shared::lang::english_for(instatray_shared::lang::Choice::System, "es"));
+    assert!(instatray_shared::lang::english_for(instatray_shared::lang::Choice::System, "en"));
 }

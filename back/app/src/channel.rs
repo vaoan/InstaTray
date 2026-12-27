@@ -1,16 +1,10 @@
 //! The loopback port that makes the app single-instance, lets it be driven from a terminal (one line in, one
 //! line out) and carries the front's connection (PROTOCOL.md). (Port of ControlChannel.java.)
 
+pub use instatray_shared::channel::{loopback, PORT};
 use std::io::{BufRead, BufReader, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
-
-pub const PORT: u16 = 48623;
-
-/// The channel's address on a loopback port (the app's own is PORT).
-pub fn loopback(port: u16) -> SocketAddr {
-    SocketAddr::from((Ipv4Addr::LOCALHOST, port))
-}
 
 fn addr() -> SocketAddr {
     loopback(PORT)

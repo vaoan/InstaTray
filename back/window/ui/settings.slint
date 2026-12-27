@@ -14,8 +14,12 @@ import {
     OptionChoice,
     Tab,
     FormPage,
+    FormFrame,
 } from "form.slint";
-import { ConfirmSheet, Question } from "confirm.slint";
+import { Question } from "confirm.slint";
+
+// The switches backed by one choice each (settings.rs flips it).
+export enum PrefSwitch { subfolders, watching, embeds, fast, front-at-start, notifications }
 
 // A site's menu in the Calidad tab: "Predeterminada (1080p)" or its own cap.
 export struct PickRow {
@@ -41,14 +45,14 @@ export component SettingsWindow inherits Window {
     min-width: 560px;
     min-height: 300px;
     preferred-width: 640px;
-    // pack(), capped at the screen: settings.rs sets the cap and resizes when the General tab's height changes
+    // as tall as the tabs and the General page, capped at the screen: settings.rs sets the cap and resizes when the
+    // General page's height changes
     in property <length> height-cap: 100000px;
     preferred-height: min(fit-height, height-cap);
     out property <length> fit-height: tabs.preferred-height + general.fit-height;
 
     in property <image> app-icon;
     in-out property <int> page;
-    in property <bool> windows;
     // General
     in property <string> theme-text;
     in property <[MenuEntry]> theme-options;
@@ -72,6 +76,7 @@ export component SettingsWindow inherits Window {
     in property <string> clean-help;
     in property <bool> clean-enabled: true;
     in property <string> tools-text;
+    in property <string> tools-help;
     in property <bool> install-enabled: true;
     in property <string> version-text;
     // Calidad
@@ -88,8 +93,7 @@ export component SettingsWindow inherits Window {
     callback theme-picked(int);
     callback language-picked(int);
     callback change-folder();
-    // a switch backed by one settings.properties key ("watching", "fast"…)
-    callback flip(string);
+    callback flip(PrefSwitch);
     callback retries-picked(int);
     callback delay-picked(int);
     callback startup-toggled();
@@ -105,18 +109,16 @@ export component SettingsWindow inherits Window {
     // the content grew or shrank (an answer arrived, the language changed): fit the window again
     callback refit();
     changed fit-height => { root.refit(); }
-    public function focus-keys() { keys.focus(); }
+    public function focus-keys() { frame.focus-keys(); }
 
-    keys := FocusScope {
-        // focused when the window shows (so Esc / ⌘W work at once), never a Tab stop of its own
-        focus-on-tab-navigation: false;
-        focus-on-click: false;
-        key-pressed(e) => {
-            // Esc and ⌘W (Ctrl+W on Windows) close it, as Keys.closeWith did
-            if e.text == Key.Escape || (e.modifiers.control && (e.text == "w" || e.text == "W")) {
-                root.close-window();
-                return accept;
-            }
+    frame := FormFrame {
+        sheet-open: confirm-open;
+        question: confirm-question;
+        yes-default: confirm-yes-default;
+        icon: app-icon;
+        answered(yes) => { root.confirm-answered(yes); }
+        close => { root.close-window(); }
+        more-keys(e) => {
             // ⌘1…3 / Ctrl-1…3: the tabs; Ctrl-Tab / Ctrl-Shift-Tab: the next / previous one
             if e.modifiers.control && e.text == "1" { page = 0; return accept; }
             if e.modifiers.control && e.text == "2" { page = 1; return accept; }
@@ -219,7 +221,7 @@ export component SettingsWindow inherits Window {
                             title: @tr("Una subcarpeta por red social");
                             help: @tr("Videos/Instagram, Videos/YouTube…");
                             on: subfolders;
-                            toggled => { root.flip("subfolders"); }
+                            toggled => { root.flip(PrefSwitch.subfolders); }
                         }
                     }
 
@@ -232,7 +234,7 @@ export component SettingsWindow inherits Window {
                             title: @tr("Vigilar portapapeles");
                             help: @tr("Descarga sola cada enlace de video que copies.");
                             on: watching;
-                            toggled => { root.flip("watching"); }
+                            toggled => { root.flip(PrefSwitch.watching); }
                         }
 
                         OptionSwitch {
@@ -240,7 +242,7 @@ export component SettingsWindow inherits Window {
                             title: @tr("Buscar video embebido en otras páginas");
                             help: @tr("Reproductores, HLS y <video> de sitios que no están en la lista.");
                             on: embeds;
-                            toggled => { root.flip("embeds"); }
+                            toggled => { root.flip(PrefSwitch.embeds); }
                         }
 
                         OptionSwitch {
@@ -248,7 +250,7 @@ export component SettingsWindow inherits Window {
                             title: @tr("Descarga rápida");
                             help: @tr("Baja en paralelo los pedazos de los videos largos (Twitch, Kick…).");
                             on: fast;
-                            toggled => { root.flip("fast"); }
+                            toggled => { root.flip(PrefSwitch.fast); }
                         }
 
                         OptionChoice {
@@ -288,7 +290,7 @@ export component SettingsWindow inherits Window {
                             title: @tr("Cargar también la ventana");
                             help: @tr("Apagada, solo arranca lo que descarga: la ventana tarda un poco más en abrir.");
                             on: front-at-start;
-                            toggled => { root.flip("frontAtStart"); }
+                            toggled => { root.flip(PrefSwitch.front-at-start); }
                         }
                     }
 
@@ -301,7 +303,7 @@ export component SettingsWindow inherits Window {
                             title: @tr("Avisar si una descarga falla");
                             help: @tr("Las descargas que salen bien nunca avisan.");
                             on: notify;
-                            toggled => { root.flip("notifications"); }
+                            toggled => { root.flip(PrefSwitch.notifications); }
                         }
                     }
 
@@ -342,8 +344,7 @@ export component SettingsWindow inherits Window {
                     Card {
                         Option {
                             title: tools-text;
-                            help: windows ? @tr("Instala lo que falte con winget y actualiza yt-dlp, gallery-dl, ffmpeg y deno.")
-                                : @tr("Instala lo que falte con Homebrew y actualiza yt-dlp, gallery-dl, ffmpeg y deno.");
+                            help: tools-help;
 
                             PillButton {
                                 description: tools-text;
@@ -489,12 +490,5 @@ export component SettingsWindow inherits Window {
                 }
             }
         }
-    }
-
-    if confirm-open: ConfirmSheet {
-        question: confirm-question;
-        yes-default: confirm-yes-default;
-        icon: app-icon;
-        answered(yes) => { root.confirm-answered(yes); }
     }
 }

@@ -1,26 +1,26 @@
-//! The downloads window's behaviour (port of DownloadsWindow.java + the mouse half of JobRows.java): it shows the
+//! The downloads window's behaviour (ported from DownloadsWindow.java + the mouse half of JobRows.java): it shows the
 //! mirror of the back's state and turns clicks into requests. Pure rules live in view.rs; what the back answers
 //! lives in remote.rs; downloads.slint only paints.
 //!
 //! It refreshes every 500 ms while visible (a state round trip, nothing when hidden), and moves the progress bars
 //! every 40 ms only while a download row shows.
 
+use crate::frame::{self, on_yes, Answer, Sheet};
 use crate::remote::{Mirror, Query, Remote};
 use crate::selection::Selection;
-use crate::view::{self, entry, Action, Bar, FooterAction, Glyph, Tone};
+use crate::view::{self, entry, Action, FooterAction, MenuCmd};
 use crate::wire::Filtered;
 use crate::wire::Job;
-use crate::{glass, theme, tiles};
-use crate::{Anim, ChipData, DownloadsWindow, FooterItem, GlyphKind, MenuEntry, RowData, Theme};
-use instatray::job::{Filter, Status};
-use instatray::lang::{self, t};
-use instatray::names;
-use instatray::query::Sort;
+use crate::{glass, tiles};
+use crate::{Anim, ChipData, DownloadsWindow, FooterItem, GlyphKind, MenuEntry, RowButton, RowData};
 use instatray_engine::Site;
+use instatray_shared::job::{Filter, Status};
+use instatray_shared::lang::{self, t};
+use instatray_shared::names;
+use instatray_shared::query::{self, Menus, Sort};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -28,17 +28,6 @@ use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(500);
 const MESSAGE: Duration = Duration::from_secs(6);
-
-/// What the context menu's entries do.
-#[derive(Clone, Copy)]
-enum MenuCmd {
-    Act(Action),
-    CopyLink,
-    Details,
-    None,
-}
-
-type Pending = Box<dyn FnOnce(&Downloads)>;
 
 struct State {
     filter: Filter,
@@ -54,8 +43,6 @@ struct State {
     details_for: Option<u64>,
     details_text: String,
     output_asked: bool,
-    /// The question on the sheet: what Sí does.
-    pending: Option<Pending>,
     menu: Vec<MenuCmd>,
     menu_job: u64,
     ticks: u32,
@@ -74,7 +61,6 @@ impl State {
             details_for: None,
             details_text: String::new(),
             output_asked: false,
-            pending: None,
             menu: Vec::new(),
             menu_job: 0,
             ticks: 0,
@@ -86,6 +72,7 @@ pub struct Downloads {
     pub ui: DownloadsWindow,
     remote: Arc<Remote>,
     st: RefCell<State>,
+    sheet: Sheet<Downloads>,
     rows: Rc<VecModel<RowData>>,
     visible: Cell<bool>,
     /// The system asks for less motion (read at each show): the bars stand still.
@@ -106,14 +93,14 @@ impl Downloads {
     /// Builds the window (not shown) and wires it.
     pub fn new(remote: &Arc<Remote>) -> Result<Rc<Downloads>, slint::PlatformError> {
         let ui = DownloadsWindow::new()?;
-        theme::install(&ui.global::<Theme>(), remote.prefs().appearance());
-        ui.set_app_icon(tiles::app_icon(128));
+        frame::dress(&ui, remote.prefs());
         let rows = Rc::new(VecModel::<RowData>::default());
         ui.set_rows(ModelRc::from(rows.clone()));
         let d = Rc::new(Downloads {
             ui,
             remote: remote.clone(),
             st: RefCell::new(State::new()),
+            sheet: Sheet::default(),
             rows,
             visible: Cell::new(false),
             still: Cell::new(false),
@@ -135,11 +122,9 @@ impl Downloads {
         Ok(d)
     }
 
-    #[expect(clippy::too_many_lines, reason = "one line per callback of downloads.slint: the window's wiring table")]
     fn wire(self: &Rc<Self>) {
         on!(self, on_submit, |d| d.submit());
         on!(self, on_open_settings, |d| (d.on_settings.borrow().clone())());
-        on!(self, on_close_window, |d| (d.on_close.borrow().clone())());
         on!(self, on_chip_clicked, |d, i| d.set_filter(Filter::VALUES[i as usize]));
         on!(self, on_search_edited, |d| d.query_changed());
         on!(self, on_site_picked, |d, i| {
@@ -174,22 +159,10 @@ impl Downloads {
             d.st.borrow_mut().selection.press(&shown, row as usize, shift, toggle);
             d.reload();
         });
-        on!(self, on_row_double_clicked, |d, row| {
-            if let Some(j) = d.job_at(row as usize) {
-                if let Some(a) = view::primary(&j) {
-                    d.run(a, &j);
-                }
-            }
-        });
+        on!(self, on_row_double_clicked, |d, row| d.run_primary(d.job_at(row as usize)));
         on!(self, on_row_menu, |d, row, x, y| d.show_menu(row as usize, x, y));
         on!(self, on_menu_picked, |d, i| d.menu_picked(i as usize));
-        on!(self, on_list_enter, |d| {
-            if let Some(j) = d.first_selected() {
-                if let Some(a) = view::primary(&j) {
-                    d.run(a, &j);
-                }
-            }
-        });
+        on!(self, on_list_enter, |d| d.run_primary(d.first_selected()));
         on!(self, on_list_delete, |d| d.delete_selected());
         on!(self, on_list_move, |d, delta, extend| {
             let shown = d.st.borrow().shown.clone();
@@ -247,22 +220,9 @@ impl Downloads {
             d.remote.copy(&text);
         });
         on!(self, on_close_details, |d| d.footer_action(FooterAction::DETAILS));
-        on!(self, on_confirm_answered, |d, yes| {
-            d.ui.set_confirm_open(false);
-            let pending = d.st.borrow_mut().pending.take();
-            if let (true, Some(f)) = (yes, pending) {
-                f(&d);
-            }
-            d.ui.invoke_focus_list();
-        });
-
-        let w = Rc::downgrade(self);
-        self.ui.window().on_close_requested(move || {
-            if let Some(d) = w.upgrade() {
-                (d.on_close.borrow().clone())();
-            }
-            CloseRequestResponse::KeepWindowShown // on_close hides it or ends the process
-        });
+        on!(self, on_confirm_answered, |d, yes| d.sheet.answered(&d.ui, &d, yes));
+        // on_close hides it or ends the process
+        close_with!(self, CloseRequestResponse::KeepWindowShown);
     }
 
     // ---------------------------------------------------------------- showing
@@ -277,8 +237,8 @@ impl Downloads {
         self.visible.set(true);
         self.still.set(crate::look::reduce_motion());
         self.ui.invoke_focus_window();
-        // no cursor in the link field until clicked (as the Java window): its blink repaints the whole window twice
-        // a second (3.5 % CPU idle against 0.2 %)
+        // no cursor in the link field until clicked: its blink repaints the whole window twice a second (3.5 % CPU
+        // idle against 0.2 %)
         let w = Rc::downgrade(self);
         self.poll.start(TimerMode::Repeated, POLL, move || {
             if let Some(d) = w.upgrade() {
@@ -374,7 +334,7 @@ impl Downloads {
     // ---------------------------------------------------------------- reading the mirror
 
     fn job(&self, id: u64) -> Option<Job> {
-        self.remote.mirror.lock().unwrap().job(id).cloned()
+        self.remote.job(id)
     }
 
     fn job_at(&self, row: usize) -> Option<Job> {
@@ -392,52 +352,52 @@ impl Downloads {
 
     /// Everything the window shows, from the mirror. Cheap: runs after each state and after each click.
     pub fn reload(&self) {
-        let now = instatray::time::now_ms();
-        let prefs = self.remote.prefs();
-        if crate::look::apply(prefs.language()) {
+        let now = instatray_shared::time::now_ms();
+        if frame::follow(&self.ui, self.remote.prefs()) {
             let mut st = self.st.borrow_mut();
             st.details_for = None; // written in the other language
             st.details_text.clear();
             drop(st);
             self.ui.set_field_message(SharedString::new());
         }
-        self.ui.global::<Theme>().set_mode(theme::mode(prefs.appearance()));
-        let m = self.remote.mirror.lock().unwrap();
-        let queue = m.queue_jobs();
-        let shown: Vec<&Job> = m.shown();
-        let ids: Vec<u64> = shown.iter().map(|j| j.id).collect();
-        let filtered = m.filtered.clone().unwrap_or_default();
-        let mut st = self.st.borrow_mut();
-        st.selection.retain(&ids);
+        let (downloading, details_open, first) = self.remote.with_mirror(|m| {
+            let queue = m.queue_jobs();
+            let shown: Vec<&Job> = m.shown();
+            let ids: Vec<u64> = shown.iter().map(|j| j.id).collect();
+            let filtered = m.filtered.clone().unwrap_or_default();
+            let mut st = self.st.borrow_mut();
+            st.selection.retain(&ids);
 
-        // rows: replaced only when the list changed, else row by row where something changed
-        let data: Vec<RowData> = shown
-            .iter()
-            .map(|j| row_data(j, view::queue_position(&queue, j.id), now, m.tools_busy, st.selection.contains(j.id)))
-            .collect();
-        if self.rows.row_count() != data.len() || st.shown != ids {
-            self.rows.set_vec(data);
-        } else {
-            for (i, r) in data.into_iter().enumerate() {
-                if self.rows.row_data(i).as_ref() != Some(&r) {
-                    self.rows.set_row_data(i, r);
+            // rows: replaced only when the list changed, else row by row where something changed
+            let data: Vec<RowData> = shown
+                .iter()
+                .map(|j| {
+                    row_data(j, view::queue_position(&queue, j.id), now, m.tools_busy, st.selection.contains(j.id))
+                })
+                .collect();
+            if self.rows.row_count() != data.len() || st.shown != ids {
+                self.rows.set_vec(data);
+            } else {
+                for (i, r) in data.into_iter().enumerate() {
+                    if self.rows.row_data(i).as_ref() != Some(&r) {
+                        self.rows.set_row_data(i, r);
+                    }
                 }
             }
-        }
-        let downloading = shown.iter().any(|j| j.status == Status::DOWNLOADING);
-        st.shown = ids;
-        self.reload_filters(&mut st, &filtered);
-        self.reload_notice(&m);
-        let details_open = self.reload_footer(&st, &m);
-        let first = st.selection.first(&st.shown).and_then(|id| m.job(id).cloned());
-        drop(st);
-        drop(m);
+            let downloading = shown.iter().any(|j| j.status == Status::DOWNLOADING);
+            st.shown = ids;
+            self.reload_filters(&mut st, &filtered, m.jobs.len());
+            self.reload_notice(m);
+            let details_open = self.reload_footer(&st, m);
+            let first = st.selection.first(&st.shown).and_then(|id| m.job(id).cloned());
+            (downloading, details_open, first)
+        });
         self.animate(downloading);
         self.refresh_details(details_open, first);
     }
 
     /// The chips, the site / author / order menus, the summary and the empty list's text.
-    fn reload_filters(&self, st: &mut State, filtered: &Filtered) {
+    fn reload_filters(&self, st: &mut State, filtered: &Filtered, total: usize) {
         let ui = &self.ui;
         let chips: Vec<ChipData> = Filter::VALUES
             .iter()
@@ -460,7 +420,9 @@ impl Downloads {
         let sorts: Vec<MenuEntry> = Sort::VALUES.iter().map(|s| entry(&t(view::sort_label(*s)), *s == sort)).collect();
         update(&ui.get_sort_options(), sorts, |e| ui.set_sort_options(e));
         ui.set_sort_text(t(view::sort_label(sort)).into());
-        ui.set_summary(filtered.summary.clone().into());
+        let q = self.remote.query();
+        let menus = Menus { site: q.site, author: q.author };
+        ui.set_summary(query::summary_line(&q.text, &menus, filtered.shown.len(), total).into());
         let searching = !ui.get_search_text().trim().is_empty();
         ui.set_empty_text(
             if searching { t("Nada coincide con la búsqueda.") } else { view::empty_text(st.filter) }.into(),
@@ -477,7 +439,7 @@ impl Downloads {
                 self.ui.set_notice_tile(tiles::tile(n.links[0].site));
                 self.ui.set_notice_headline(view::headline(n).into());
                 self.ui.set_notice_detail(view::detail(n, |k| titles.get(k).map(ToString::to_string)).into());
-                self.ui.set_notice_action(n.action().into());
+                self.ui.set_notice_action(view::notice_action(n.kind).into());
             }
             None => self.ui.set_has_notice(false),
         }
@@ -489,14 +451,13 @@ impl Downloads {
         let watching = prefs.is_watching();
         self.ui.set_watching(watching);
         self.ui.set_watch_text(if watching { t("Vigilando portapapeles") } else { t("Portapapeles en pausa") }.into());
-        self.ui.set_folder_text(m.videos_folder.clone().into());
+        self.ui.set_folder_text(prefs.videos_folder_label().into());
         let details_open = prefs.details_open();
         self.ui.set_details_open(details_open);
         let footer: Vec<FooterItem> = view::footer(st.filter)
             .into_iter()
             .map(|a| {
-                let text = view::footer_label(a, m.paused, details_open);
-                let (mark, label) = split_mark(&text);
+                let (mark, label) = view::footer_label(a, m.paused, details_open);
                 FooterItem { label: label.into(), mark }
             })
             .collect();
@@ -547,17 +508,7 @@ impl Downloads {
         self.remote.output(id, move |out| {
             with(|d| {
                 d.st.borrow_mut().output_asked = false;
-                let now = instatray::time::now_ms();
-                let mut text = format!("{}\n{}", j.link.url, j.status_text(now));
-                if !j.message.is_empty() {
-                    _ = write!(text, " — {}", t(&j.message));
-                }
-                if !j.files.is_empty() {
-                    _ = write!(text, "\n{}", lang::f("Archivo: %s", &[&j.files.join(", ")]));
-                }
-                let out = if out.is_empty() { t("(sin salida todavía, o de una sesión anterior)") } else { out };
-                _ = write!(text, "\n\n{out}");
-                d.set_details(Some(id), text);
+                d.set_details(Some(id), view::details_text(&j, instatray_shared::time::now_ms(), &out));
             });
         });
     }
@@ -581,15 +532,22 @@ impl Downloads {
 
     // ---------------------------------------------------------------- doing
 
-    fn row_button(&self, row: usize, which: i32) {
+    fn row_button(&self, row: usize, which: RowButton) {
         let Some(j) = self.job_at(row) else { return };
         let action = match which {
-            0 => view::primary(&j),
-            1 => Some(view::secondary(&j)),
-            2 => Some(view::dismiss(&j)),
-            _ => Some(Action::ACTIONS),
+            RowButton::Primary => view::primary(&j),
+            RowButton::Secondary => Some(view::secondary(&j)),
+            RowButton::Dismiss => Some(view::dismiss(&j)),
+            RowButton::Actions => Some(Action::ACTIONS),
         };
         if let Some(a) = action {
+            self.run(a, &j);
+        }
+    }
+
+    /// The blue button's action (double click, Enter), when the row has one.
+    fn run_primary(&self, j: Option<Job>) {
+        if let Some((a, j)) = j.and_then(|j| Some((view::primary(&j)?, j))) {
             self.run(a, &j);
         }
     }
@@ -617,11 +575,12 @@ impl Downloads {
             Action::RETRY => r.retry(j.id),
             Action::DELETE => {
                 let id = j.id;
-                self.confirm(view::remove_question(&[j]), true, Box::new(move |d| d.remote.remove(id)));
+                self.confirm(view::remove_question(&[j]), true, on_yes(move |d: &Downloads| d.remote.remove(id)));
             }
             Action::DELETE_FILE => {
                 let id = j.id;
-                self.confirm(view::delete_file_question(j), false, Box::new(move |d| d.remote.delete_files(id)));
+                let delete = on_yes(move |d: &Downloads| d.remote.delete_files(id));
+                self.confirm(view::delete_file_question(j), false, delete);
             }
             Action::ACTIONS => (self.on_actions.borrow().clone())(j.id),
         }
@@ -642,7 +601,7 @@ impl Downloads {
         self.confirm(
             view::remove_question(&refs),
             true,
-            Box::new(move |d| {
+            on_yes(move |d: &Downloads| {
                 for id in ids {
                     d.remote.remove(id);
                 }
@@ -652,14 +611,11 @@ impl Downloads {
 
     fn footer_action(&self, a: FooterAction) {
         match a {
-            FooterAction::PAUSE => {
-                let paused = self.remote.mirror.lock().unwrap().paused;
-                self.remote.set_paused(!paused);
-            }
+            FooterAction::PAUSE => self.remote.set_paused(!self.remote.paused()),
             FooterAction::CANCEL_ALL => self.confirm(
                 view::question(t("¿Cancelar la descarga actual y quitar las que esperan?"), "", String::new()),
                 true,
-                Box::new(|d| d.remote.cancel_all()),
+                on_yes(|d: &Downloads| d.remote.cancel_all()),
             ),
             FooterAction::RETRY_ALL => {
                 for j in self.shown_where(|j| Filter::FAILED.matches(j.status)) {
@@ -687,8 +643,7 @@ impl Downloads {
     /// The shown rows that match (bulk actions only touch what the list shows: with a search, the rest stays).
     fn shown_where(&self, which: impl Fn(&Job) -> bool) -> Vec<u64> {
         let ids = self.st.borrow().shown.clone();
-        let m = self.remote.mirror.lock().unwrap();
-        ids.into_iter().filter(|id| m.job(*id).is_some_and(&which)).collect()
+        self.remote.with_mirror(|m| ids.into_iter().filter(|id| m.job(*id).is_some_and(&which)).collect())
     }
 
     /// question: Spanish key with one %d; detail: Spanish key ("" for none).
@@ -699,15 +654,12 @@ impl Downloads {
         }
         let detail = if detail.is_empty() { String::new() } else { t(detail) };
         let q = view::question(lang::f(question, &[&ids.len()]), "", detail);
-        self.confirm(q, true, Box::new(move |d| d.remote.remove_finished(&ids)));
+        self.confirm(q, true, on_yes(move |d: &Downloads| d.remote.remove_finished(&ids)));
     }
 
     /// The yes/no sheet; `yes_default` false = Enter answers No (questions that delete files).
-    fn confirm(&self, question: crate::Question, yes_default: bool, on_yes: Pending) {
-        self.st.borrow_mut().pending = Some(on_yes);
-        self.ui.set_confirm_question(question);
-        self.ui.set_confirm_yes_default(yes_default);
-        self.ui.set_confirm_open(true);
+    fn confirm(&self, question: crate::Question, yes_default: bool, answer: Answer<Downloads>) {
+        self.sheet.ask(&self.ui, question, yes_default, answer);
     }
 
     fn footer_action_details_on(&self) {
@@ -723,20 +675,7 @@ impl Downloads {
         if !self.st.borrow().selection.contains(j.id) {
             self.st.borrow_mut().selection.only(j.id);
         }
-        let mut cmds = Vec::new();
-        let mut entries = Vec::new();
-        for a in [view::primary(&j), Some(view::secondary(&j)), Some(view::dismiss(&j))].into_iter().flatten() {
-            cmds.push(MenuCmd::Act(a));
-            entries.push(entry(&a.text(), false));
-        }
-        cmds.push(MenuCmd::Act(Action::ACTIONS));
-        entries.push(entry(&t("Acciones…"), false));
-        cmds.push(MenuCmd::None);
-        entries.push(MenuEntry { label: SharedString::new(), checked: false, separator: true });
-        cmds.push(MenuCmd::CopyLink);
-        entries.push(entry(&t("Copiar enlace"), false));
-        cmds.push(MenuCmd::Details);
-        entries.push(entry(&t("Detalles"), false));
+        let (cmds, entries): (Vec<MenuCmd>, Vec<MenuEntry>) = view::row_menu(&j).into_iter().unzip();
         {
             let mut st = self.st.borrow_mut();
             st.menu = cmds;
@@ -770,66 +709,25 @@ impl Downloads {
 
 // ---------------------------------------------------------------- building what the .slint shows
 
-fn glyph(g: Glyph) -> GlyphKind {
-    match g {
-        Glyph::Cross => GlyphKind::Cross,
-        Glyph::Up => GlyphKind::Up,
-        Glyph::Play => GlyphKind::Play,
-        Glyph::Magnifier => GlyphKind::Magnifier,
-        Glyph::Globe => GlyphKind::Globe,
-        Glyph::Retry => GlyphKind::Retry,
-        Glyph::Trash => GlyphKind::Trash,
-        Glyph::More => GlyphKind::More,
-    }
-}
-
-/// The leading symbol of a text, drawn as a glyph: ✕ ⏸ ▶ ↻ 🗑 aren't in every system font (the software renderer
-/// left a gap), and drawn they match the buttons'.
-fn split_mark(text: &str) -> (GlyphKind, &str) {
-    let marks = [
-        ("✕ ", GlyphKind::Cross),
-        ("⏸ ", GlyphKind::Pause),
-        ("▶ ", GlyphKind::Play),
-        ("↻ ", GlyphKind::Retry),
-        ("🗑 ", GlyphKind::Trash),
-    ];
-    for (mark, g) in marks {
-        if let Some(rest) = text.strip_prefix(mark) {
-            return (g, rest);
-        }
-    }
-    (GlyphKind::None, text)
-}
-
 fn row_data(j: &Job, queue_position: usize, now: i64, tools_busy: bool, selected: bool) -> RowData {
     let primary = view::primary(j);
-    let subtitle = view::subtitle(j, queue_position, now, tools_busy);
-    let (mark, subtitle) = split_mark(&subtitle);
+    let (mark, subtitle) = view::subtitle(j, queue_position, now, tools_busy);
     let (secondary, dismiss) = (view::secondary(j), view::dismiss(j));
     RowData {
         id: j.id as i32,
         title: view::title(j).into(),
         subtitle: subtitle.into(),
         mark,
-        tone: match view::tone(j) {
-            Tone::Normal => 0,
-            Tone::Ok => 1,
-            Tone::Bad => 2,
-            Tone::Muted => 3,
-        },
+        tone: view::tone(j),
         tile: tiles::tile(j.link.site),
-        bar: match view::bar_mode(j) {
-            Bar::None => 0,
-            Bar::Determinate => 1,
-            Bar::Indeterminate => 2,
-        },
+        bar: view::bar_mode(j),
         fraction: j.percent.max(0) as f32 / 100.0,
         primary_label: primary.map(Action::text).unwrap_or_default().into(),
-        primary_glyph: primary.map_or(GlyphKind::None, |a| glyph(a.glyph())),
+        primary_glyph: primary.map_or(GlyphKind::None, Action::glyph),
         has_primary: primary.is_some(),
         secondary_label: secondary.text().into(),
-        secondary_glyph: glyph(secondary.glyph()),
-        dismiss_glyph: glyph(dismiss.glyph()),
+        secondary_glyph: secondary.glyph(),
+        dismiss_glyph: dismiss.glyph(),
         // the icon-only column: the tooltip names the action
         dismiss_tip: dismiss.text().into(),
         selected,
@@ -888,13 +786,6 @@ fn update<T: Clone + PartialEq + 'static>(current: &ModelRc<T>, new: Vec<T>, set
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn marks_become_glyphs() {
-        assert!(matches!(split_mark("✕ Falló"), (GlyphKind::Cross, "Falló")));
-        assert!(matches!(split_mark("⏸ Pausar"), (GlyphKind::Pause, "Pausar")));
-        assert!(matches!(split_mark("✓ Listo"), (GlyphKind::None, "✓ Listo")));
-    }
 
     #[test]
     fn menus_offer_what_the_back_counted() {

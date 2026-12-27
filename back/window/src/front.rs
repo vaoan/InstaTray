@@ -30,7 +30,7 @@ pub enum Also {
 }
 
 pub fn run(port: u16, show: bool, also: Also) -> i32 {
-    instatray::log::to(None); // the back logs every change it applies: the front would only write each line twice
+    instatray_shared::log::to(None); // the back logs every change it applies: the front would only write each line twice
     if let Err(e) = backend() {
         eprintln!("InstaTray front: no window system: {e}");
         return 1;
@@ -47,13 +47,13 @@ pub fn run(port: u16, show: bool, also: Also) -> i32 {
         eprintln!("InstaTray front: the back did not answer");
         return 1;
     }
-    REMOTE.with(|r| *r.borrow_mut() = Some(remote));
+    REMOTE.with(|r| *r.borrow_mut() = Some(remote.clone()));
     if show || also != Also::Nothing {
         show_window();
     }
     match also {
-        Also::Settings => open_settings(&remote_of()),
-        Also::Actions(id) => open_actions(&remote_of(), id),
+        Also::Settings => open_settings(&remote),
+        Also::Actions(id) => open_actions(&remote, id),
         Also::Nothing => {}
     }
     // runs with no window too: a hidden front waits for "show"
@@ -66,13 +66,14 @@ pub fn run(port: u16, show: bool, also: Also) -> i32 {
 
 /// winit + the software renderer (the lightest: ~40 MB for a window); on macOS no Dock icon, like a menu-bar app.
 fn backend() -> Result<(), slint::PlatformError> {
-    #[allow(unused_mut)]
-    let mut events: EventLoopBuilder = winit::event_loop::EventLoop::with_user_event();
+    let events: EventLoopBuilder = winit::event_loop::EventLoop::with_user_event();
     #[cfg(target_os = "macos")]
-    {
+    let events = {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        let mut events = events;
         events.with_activation_policy(ActivationPolicy::Accessory);
-    }
+        events
+    };
     slint::BackendSelector::new()
         .backend_name("winit".into())
         .renderer_name("software".into())
@@ -87,10 +88,6 @@ fn event(ev: &str) {
         "quit" => std::process::exit(0),
         _ => {}
     }
-}
-
-fn remote_of() -> Arc<Remote> {
-    REMOTE.with(|r| r.borrow().clone()).expect("connected")
 }
 
 fn show_window() {
@@ -151,12 +148,7 @@ fn open_settings(remote: &Arc<Remote>) {
         Ok(s) => s,
         Err(e) => return eprintln!("InstaTray front: can't build Ajustes: {e}"),
     };
-    *s.on_close.borrow_mut() = Rc::new(|| {
-        settings::with(|s| {
-            let _ = s.ui.hide();
-        });
-        later(settings::forget); // not from inside its own callback
-    });
+    *s.on_close.borrow_mut() = Rc::new(settings::close);
     s.open();
     place(&s.ui);
 }
@@ -177,12 +169,7 @@ fn open_actions(remote: &Arc<Remote>, job: u64) {
         Some(Err(e)) => return eprintln!("InstaTray front: can't build Acciones: {e}"),
         None => return,
     };
-    *a.on_close.borrow_mut() = Rc::new(|| {
-        actions::with(|a| {
-            let _ = a.ui.hide();
-        });
-        later(actions::forget);
-    });
+    *a.on_close.borrow_mut() = Rc::new(actions::close);
     a.open();
     place(&a.ui);
 }
@@ -196,9 +183,4 @@ fn place<C: ComponentHandle + 'static>(ui: &C) {
         downloads::with(|d| placement::center_over(ui.window(), d.ui.window()));
     });
     placement::raise(ui);
-}
-
-/// Runs after the current event (a window is let go only once its callbacks have returned).
-fn later(f: fn()) {
-    slint::Timer::single_shot(Duration::ZERO, f);
 }

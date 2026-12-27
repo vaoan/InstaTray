@@ -1,11 +1,11 @@
-//! What Acciones says about a download (the pure half of ActionsDialog.java): the file line, the three qualities,
+//! What Acciones says about a download (its pure half, ported from ActionsDialog.java): the file line, the three qualities,
 //! why "Volver a bajar" is or isn't offered, and the sound's line. Tested; actions.rs only shows them.
 
-use crate::settings_view::quality_text;
-use instatray::hosts::{AudioOutcome, AudioResult, Inspection};
-use instatray::lang::{self, t};
-use instatray::names;
+use crate::view::{height_text, quality_text};
 use instatray_engine::Site;
+use instatray_shared::lang::{self, t};
+use instatray_shared::names;
+use instatray_shared::replies::{AudioOutcome, AudioResult, Inspection};
 
 /// The path line keeps its end (the file name) within the window's width.
 pub const PATH_CHARS: usize = 64;
@@ -34,14 +34,6 @@ pub fn file_view(i: Option<&Inspection>, finished: bool) -> FileView {
         }
     }
     v
-}
-
-pub fn height_text(h: i32) -> String {
-    if h > 0 {
-        format!("{h}p")
-    } else {
-        t("No se pudo leer")
-    }
 }
 
 /// The Calidad card: of the file, in Ajustes (+ its help) and if downloaded today.
@@ -95,8 +87,8 @@ pub fn redownload_reason(i: Option<&Inspection>, finished: bool) -> String {
         return t("No se pudo leer la calidad del archivo.");
     }
     if i.differs() {
-        let target = if i.planned_height > 0 { format!("{}p", i.planned_height) } else { quality_text(i.setting) };
-        return lang::f("Borra el archivo (%s) y lo baja en %s.", &[&format!("{}p", i.file_height), &target]);
+        let target = if i.planned_height > 0 { height_text(i.planned_height) } else { quality_text(i.setting) };
+        return lang::f("Borra el archivo (%s) y lo baja en %s.", &[&height_text(i.file_height), &target]);
     }
     if i.planned_height < 0 {
         return t("Revisando qué ofrece el sitio…");

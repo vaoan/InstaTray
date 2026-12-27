@@ -15,12 +15,12 @@
 use instatray::backlink::{Back, BackLink};
 use instatray::channel::{self, Handoff};
 use instatray::hosts::{
-    ActionsHost, AudioOutcome, AudioResult, CookieRow, Inspection, IntakeHost, Many, Once, QueueHost, Residue,
+    ActionsHost, AudioOutcome, AudioResult, CookieRow, Freed, Inspection, IntakeHost, Many, Once, QueueHost, Residue,
     SetupHost,
 };
 use instatray::job::{Job, JobRef, Notice, Status};
 use instatray::prefs::Prefs;
-use instatray::{autostart, time};
+use instatray::{autostart, frontlink, time};
 use instatray_engine::{Link, Quality, Site};
 use std::io::BufReader;
 use std::net::TcpStream;
@@ -38,12 +38,6 @@ struct Fake {
 impl Fake {
     fn call(&self, c: String) {
         self.calls.lock().unwrap().push(c);
-    }
-
-    fn find(&self, key: &str) -> Option<JobRef> {
-        let q = self.queue.lock().unwrap();
-        let f = self.finished.lock().unwrap();
-        q.iter().chain(f.iter()).find(|j| j.link.key == key).cloned()
     }
 }
 
@@ -119,7 +113,7 @@ impl ActionsHost for Fake {
     /// A 1080p file that would now come at 720p.
     fn inspect(&self, job: &JobRef, answer: Many<Inspection>) {
         answer(Inspection {
-            file: job.state().files.first().map(PathBuf::from),
+            file: job.first_file(),
             exists: true,
             file_height: 1080,
             setting: Quality::P720,
@@ -140,28 +134,19 @@ impl ActionsHost for Fake {
 }
 
 impl SetupHost for Fake {
-    fn cookies_summary(&self, answer: Once<String>) {
-        answer("Cookies: Instagram, YouTube".into());
-    }
     fn cookie_rows(&self, answer: Once<Vec<CookieRow>>) {
-        let row = |site, name: &str, file: Option<&str>, chosen, on| CookieRow {
-            site,
-            name: name.into(),
-            file: file.map(PathBuf::from),
-            chosen,
-            on,
-        };
+        let row = |site, file: Option<&str>, chosen, on| CookieRow { site, file: file.map(PathBuf::from), chosen, on };
         answer(vec![
-            row(Site::INSTAGRAM, "Instagram", Some("/tmp/www.instagram.com_cookies.txt"), false, true),
-            row(Site::YOUTUBE, "YouTube", Some("/tmp/youtube.txt"), true, true),
-            row(Site::TIKTOK, "TikTok", None, false, false),
-            row(Site::X, "X", None, false, true),
+            row(Site::INSTAGRAM, Some("/tmp/www.instagram.com_cookies.txt"), false, true),
+            row(Site::YOUTUBE, Some("/tmp/youtube.txt"), true, true),
+            row(Site::TIKTOK, None, false, false),
+            row(Site::X, None, false, true),
         ]);
     }
     fn find_residue(&self, answer: Once<Residue>) {
         answer(Residue { files: vec![], bytes: 0, folder_unreadable: false });
     }
-    fn delete_residue(&self, _: Residue, _: Once<String>) {}
+    fn delete_residue(&self, _: Residue, _: Once<Freed>) {}
     fn autostart(&self, answer: Once<autostart::Status>) {
         answer(autostart::Status { state: autostart::State::ON, other: String::new() });
     }
@@ -186,7 +171,7 @@ struct Handle(Arc<Front>);
 
 impl Handoff for Handle {
     fn take(&self, socket: TcpStream, input: BufReader<TcpStream>, hello: &str) -> bool {
-        if !hello.contains("\"front\"") {
+        if frontlink::parse_hello(hello).is_none() {
             return false;
         }
         let Ok(link) = BackLink::new(&socket, self.0.back.clone()) else { return false };
@@ -252,12 +237,12 @@ fn main() {
             "pref" => return prefs.snapshot().get(a).cloned().unwrap_or_else(|| "null".into()),
             "watching" => prefs.set_watching(a == "true"),
             "percent" => {
-                if let Some(j) = fake.find(a) {
+                if let Some(j) = fake.find_key(a) {
                     j.state().percent = b.parse().unwrap_or(0);
                 }
             }
             "status" => {
-                if let (Some(j), Some(st)) = (fake.find(a), Status::parse(b)) {
+                if let (Some(j), Some(st)) = (fake.find_key(a), Status::parse(b)) {
                     j.state().status = st;
                 }
             }
@@ -269,7 +254,7 @@ fn main() {
                     j.state().published = a.into();
                 }
             }
-            "id" => return fake.find(a).map_or("none".into(), |j| j.id.to_string()),
+            "id" => return fake.find_key(a).map_or("none".into(), |j| j.id.to_string()),
             "event" | "close" => {
                 let Some(link) = f.link.lock().unwrap().clone() else { return "no front".into() };
                 if cmd == "event" {

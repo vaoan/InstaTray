@@ -1,6 +1,6 @@
 # InstaTray for Windows: installs what the app needs and creates the Start menu shortcut.
-# build.sh puts this script inside "Install InstaTray.cmd" (double-click), which runs it: it is never opened as a
-# .ps1. It can be opened again: it updates what is already there.
+# build.sh puts this script inside "Install InstaTray.cmd" (double-click), after common.ps1 (Msg, Stop-InstaTray),
+# which runs it: it is never opened as a .ps1. It can be opened again: it updates what is already there.
 #   Python 3, ffmpeg and deno with winget; yt-dlp and gallery-dl in the app's own Python
 #   environment (%LOCALAPPDATA%\InstaTray\tools), which is where the app looks for them.
 $ErrorActionPreference = 'Stop'
@@ -8,21 +8,6 @@ $ErrorActionPreference = 'Stop'
 $here = Join-Path (Split-Path -Parent $env:INSTATRAY_CMD) 'files'
 $app = Join-Path $env:LOCALAPPDATA 'InstaTray'
 $venv = Join-Path $app 'tools'
-
-# Messages in the app's language (Ajustes → Idioma): the "language" setting, else Windows' display language
-# (Spanish only if it is Spanish), like Lang.Choice in the app.
-function Lang-English {
-    $f = Join-Path $env:APPDATA 'InstaTray\settings.properties'
-    if (Test-Path $f) {
-        $line = Get-Content $f -ErrorAction SilentlyContinue | Where-Object { $_ -match '^language=' } | Select-Object -Last 1
-        if ($line -match '^language=en') { return $true }
-        if ($line -match '^language=es') { return $false }
-    }
-    return (Get-UICulture).TwoLetterISOLanguageName -ne 'es'
-}
-$english = Lang-English
-# Msg 'Spanish text' 'English text'
-function Msg($es, $en) { if ($english) { $en } else { $es } }
 
 function Say($text) { Write-Host "InstaTray: $text" }
 function Quit($code) { Read-Host (Msg 'Pulsa Enter para cerrar' 'Press Enter to close') | Out-Null; exit $code }
@@ -95,16 +80,12 @@ foreach ($tool in @(@{ name = 'ffmpeg'; id = 'Gyan.FFmpeg' }, @{ name = 'deno'; 
 # ---- the app and its shortcut
 Say (Msg 'Copiando InstaTray…' 'Copying InstaTray…')
 New-Item -ItemType Directory -Force -Path $app | Out-Null
-# the running copy: the back (InstaTray.exe) and its window (InstaTrayWindow.exe; older versions: javaw with the jar)
-Get-Process -Name 'InstaTray', 'InstaTrayWindow' -ErrorAction SilentlyContinue | Stop-Process -Force
-Get-CimInstance Win32_Process -Filter "Name = 'javaw.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -like '*InstaTray.jar*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Start-Sleep -Seconds 1 # a stopped program's file can stay locked for a moment
+Stop-InstaTray
 # the back starts the window next to itself (InstaTrayWindow.exe)
 foreach ($file in @('InstaTray.exe', 'InstaTrayWindow.exe', 'InstaTray.ico')) {
     Copy-Item (Join-Path $here $file) $app -Force
 }
-# what older versions left: the Java window and the Java the back started it with
+# One-time cleanup from 2026-12-26: what older versions left, the Java window and the Java the back started it with
 foreach ($old in @('InstaTray.jar', 'java.txt')) {
     $p = Join-Path $app $old
     if (Test-Path $p) { Remove-Item $p -Force }

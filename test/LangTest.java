@@ -41,8 +41,10 @@ public class LangTest {
                 }
             }
         }
-        // the back (Rust, back/app/src): t("…"), lang::f("…", …), lang::key("…"), ui.status("…", …)
-        try (var files = Files.walk(Paths.get("back", "app", "src"))) {
+        // the back and what it shares with the window (Rust, back/app/src, back/shared/src): t("…"),
+        // lang::f("…", …), lang::key("…"), ui.status("…", …)
+        for (Path dir : List.of(Paths.get("back", "app", "src"), Paths.get("back", "shared", "src")))
+        try (var files = Files.walk(dir)) {
             for (Path p : files.filter(f -> f.toString().endsWith(".rs")).sorted().toList()) {
                 String code = Files.readString(p, StandardCharsets.UTF_8);
                 int tests = code.indexOf("#[cfg(test)]");

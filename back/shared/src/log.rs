@@ -1,4 +1,5 @@
-//! The app's log file (tray menu → "Ver registro"): one timestamped line per call. (Port of Log.java.)
+//! The back's log file (tray menu → "Ver registro"): one timestamped line per call; writes nowhere until told
+//! where (the window never is: its errors go to stderr, front.log). (Port of Log.java.)
 
 use std::fs::OpenOptions;
 use std::io::Write;

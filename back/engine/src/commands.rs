@@ -153,12 +153,24 @@ fn ending_with_url(mut cmd: Vec<String>, r: &Request) -> Vec<String> {
     cmd
 }
 
+/// The end of the questions asked without downloading (height, details, date): a catch-all's first item only,
+/// the cookies, the URL.
+fn question_tail(mut cmd: Vec<String>, r: &Request, cookies_copy: Option<&Path>) -> Vec<String> {
+    if catch_all(r.link.site) {
+        cmd.extend([s("--playlist-items"), s("1")]);
+    }
+    if let Some(c) = cookies_copy {
+        cmd.extend([s("--cookies"), path(c)]);
+    }
+    ending_with_url(cmd, r)
+}
+
 /// The same sort in the download and in the question about its height, or the answer would be another format.
 const CODEC_ORDER: &str = "vcodec:h264,res,acodec:aac";
 
 /// The command line of `fetch::planned_height`: the download's format choice, printing only the height.
 pub(crate) fn planned_height(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path>) -> Vec<String> {
-    let mut cmd = vec![
+    let cmd = vec![
         tool(tools.yt_dlp()),
         s("--no-warnings"),
         s("--no-playlist"),
@@ -169,18 +181,12 @@ pub(crate) fn planned_height(r: &Request, tools: &dyn Tools, cookies_copy: Optio
         s("--print"),
         s("%(height)s"),
     ];
-    if catch_all(r.link.site) {
-        cmd.extend([s("--playlist-items"), s("1")]);
-    }
-    if let Some(c) = cookies_copy {
-        cmd.extend([s("--cookies"), path(c)]);
-    }
-    ending_with_url(cmd, r)
+    question_tail(cmd, r, cookies_copy)
 }
 
 /// The command line of `fetch::details`: "date TAB author" on one line, nothing downloaded.
 pub(crate) fn details(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path>) -> Vec<String> {
-    let mut cmd = vec![
+    let cmd = vec![
         tool(tools.yt_dlp()),
         s("--no-warnings"),
         s("--no-playlist"),
@@ -188,18 +194,12 @@ pub(crate) fn details(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path
         s("--print"),
         format!("%(upload_date)s\t{}", fetch::AUTHOR_FIELDS),
     ];
-    if catch_all(r.link.site) {
-        cmd.extend([s("--playlist-items"), s("1")]);
-    }
-    if let Some(c) = cookies_copy {
-        cmd.extend([s("--cookies"), path(c)]);
-    }
-    ending_with_url(cmd, r)
+    question_tail(cmd, r, cookies_copy)
 }
 
 /// The command line of `fetch::published_date`: only the upload date, nothing downloaded.
 pub(crate) fn published_date(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path>) -> Vec<String> {
-    let mut cmd = vec![
+    let cmd = vec![
         tool(tools.yt_dlp()),
         s("--no-warnings"),
         s("--no-playlist"),
@@ -207,13 +207,7 @@ pub(crate) fn published_date(r: &Request, tools: &dyn Tools, cookies_copy: Optio
         s("--print"),
         s("%(upload_date)s"),
     ];
-    if catch_all(r.link.site) {
-        cmd.extend([s("--playlist-items"), s("1")]);
-    }
-    if let Some(c) = cookies_copy {
-        cmd.extend([s("--cookies"), path(c)]);
-    }
-    ending_with_url(cmd, r)
+    question_tail(cmd, r, cookies_copy)
 }
 
 /// "name.%(ext)s" → "name [tag].%(ext)s".

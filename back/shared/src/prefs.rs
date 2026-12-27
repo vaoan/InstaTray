@@ -1,33 +1,24 @@
 //! What the user chose in Ajustes (and the tray's switches): read once from the store, kept in memory, each
-//! change saved at once under its key and told to the listeners. (Port of Prefs.java, back side: the front
-//! changes them through the channel's "set", which calls `apply()`.)
+//! change saved at once under its key and told to the listeners. The back keeps them in settings.properties (its
+//! `settings::Disk` store); the front holds a copy in memory, `reload`ed from each state, and its changes go to the
+//! back as "set", which calls `apply()`.
 
 use crate::lang;
 use crate::names;
 use crate::query::Sort;
-use crate::settings::{self, Props};
 use instatray_engine::{Engine, Quality, Site};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
-/// Where the choices are kept: settings.properties for the app, nothing for tests.
+/// The choices by settings.properties key (also how they cross the channel: a state's "prefs", "set").
+pub type Props = BTreeMap<String, String>;
+
+/// Where the choices are kept: settings.properties for the back, memory for the front and tests.
 pub trait Store: Send + Sync {
     fn load(&self) -> Props;
     /// value None: the key is removed.
     fn save(&self, key: &str, value: Option<&str>);
-}
-
-pub struct Disk;
-
-impl Store for Disk {
-    fn load(&self) -> Props {
-        settings::load()
-    }
-
-    fn save(&self, key: &str, value: Option<&str>) {
-        settings::save(key, value);
-    }
 }
 
 /// A store that forgets: starts from the given choices and saves nothing.
@@ -148,7 +139,7 @@ pub fn read(p: &Props) -> Values {
         details_open: flag(p, "details", false),
         max_retries: number(p, "maxRetries", 2),
         retry_delay_sec: number(p, "retryDelaySec", 30),
-        videos_dir: p.get("videosDir").map_or_else(crate::platform::default_videos_dir, PathBuf::from),
+        videos_dir: p.get("videosDir").map_or_else(crate::paths::default_videos_dir, PathBuf::from),
         quality: Quality::parse(p.get("quality").map_or("", String::as_str)),
         site_qualities,
         sites_off,

@@ -8,17 +8,8 @@
 use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
-pub const WINDOWS: bool = cfg!(windows);
-
-pub fn home() -> &'static Path {
-    static HOME: OnceLock<PathBuf> = OnceLock::new();
-    HOME.get_or_init(|| {
-        let var = if WINDOWS { "USERPROFILE" } else { "HOME" };
-        env::var_os(var).map_or_else(|| PathBuf::from("."), PathBuf::from)
-    })
-}
+pub use instatray_shared::paths::{default_videos_dir, default_videos_dir_for, home, WINDOWS};
 
 pub fn env_map() -> HashMap<String, String> {
     env::vars().collect()
@@ -58,19 +49,6 @@ pub fn venv_for(windows: bool, home: &Path, env: &HashMap<String, String>) -> Op
 
 pub fn venv() -> Option<PathBuf> {
     venv_for(WINDOWS, home(), &env_map())
-}
-
-/// macOS: ~/Documents/Videos. Windows: the user's Videos folder, in its own InstaTray subfolder.
-pub fn default_videos_dir_for(windows: bool, home: &Path) -> PathBuf {
-    if windows {
-        home.join("Videos").join("InstaTray")
-    } else {
-        home.join("Documents").join("Videos")
-    }
-}
-
-pub fn default_videos_dir() -> PathBuf {
-    default_videos_dir_for(WINDOWS, home())
 }
 
 /// The registry value that holds the Downloads folder (Windows lets the user move it to another drive).
@@ -265,14 +243,10 @@ pub fn apple_script_text(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Opens a file, a folder or a web address with its default app.
-pub fn open_command(windows: bool, target: &str) -> Vec<String> {
-    if windows {
-        // "start" needs an empty title first, or a quoted target is taken as the title
-        vec!["cmd.exe".into(), "/c".into(), "start".into(), "\"\"".into(), target.to_string()]
-    } else {
-        strings(&["open", target])
-    }
+/// Opens a file, a folder or a web address with its default app, macOS (Windows uses `ShellExecute`: see
+/// opener.rs).
+pub fn open_command(target: &str) -> Vec<String> {
+    strings(&["open", target])
 }
 
 /// A visible console running a command and staying open (the Pixiv login), Windows.
@@ -361,8 +335,6 @@ mod tests {
             PathBuf::from("/Users/me/Library/Application Support/InstaTray")
         );
         assert_eq!(state_dir_for(true, home, &env(&[("APPDATA", "C:/R")])), PathBuf::from("C:/R").join("InstaTray"));
-        assert_eq!(default_videos_dir_for(false, home), PathBuf::from("/Users/me/Documents/Videos"));
-        assert_eq!(default_videos_dir_for(true, home), home.join("Videos").join("InstaTray"));
         assert!(venv_for(false, home, &env(&[])).is_none());
     }
 
@@ -385,6 +357,7 @@ mod tests {
         assert!(!parse_windows_dark("    AppsUseLightTheme    REG_DWORD    0x1"));
         assert_eq!(reveal_command(true, "C:/My Videos/a.mp4")[2], "\"C:\\My Videos\\a.mp4\"");
         assert_eq!(reveal_command(false, "/a b.mp4"), strings(&["open", "-R", "/a b.mp4"]));
+        assert_eq!(open_command("https://a.example/?x=1&y=2"), strings(&["open", "https://a.example/?x=1&y=2"]));
         assert_eq!(exe_names(true, "deno"), strings(&["deno.exe", "deno.cmd", "deno.bat"]));
         assert_eq!(path_env(&[PathBuf::from("a"), PathBuf::from("b")], true), "a;b");
         let pip = pip_install(Path::new("v"), true, &["yt-dlp", "gallery-dl"]);

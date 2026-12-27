@@ -1,9 +1,9 @@
-//! Light and dark Liquid Glass colours (port of Theme.java). The palettes live here, where they are tested, and go
+//! Light and dark Liquid Glass colours (ported from Theme.java). The palettes live here, where they are tested, and go
 //! into every window's `Theme` global; Ajustes → Tema ("appearance": system/light/dark) picks one, and with
 //! "system" the window follows the system's appearance by itself (winit tells Slint when it switches).
 
-use crate::{Colors, Theme};
-use instatray::prefs::Appearance;
+use crate::{Colors, Theme, ThemeMode};
+use instatray_shared::prefs::Appearance;
 use slint::Color;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -109,21 +109,12 @@ fn colors(p: &Palette) -> Colors {
     }
 }
 
-/// The `mode` of the Theme global: 0 the system's, 1 light, 2 dark.
-pub fn mode(a: Appearance) -> i32 {
+/// The `mode` of the Theme global (theme.slint picks the palette from it and the system's appearance).
+pub fn mode(a: Appearance) -> ThemeMode {
     match a {
-        Appearance::System => 0,
-        Appearance::Light => 1,
-        Appearance::Dark => 2,
-    }
-}
-
-/// Whether a choice paints dark, given the system's appearance.
-pub fn is_dark(a: Appearance, system_dark: bool) -> bool {
-    match a {
-        Appearance::System => system_dark,
-        Appearance::Light => false,
-        Appearance::Dark => true,
+        Appearance::System => ThemeMode::System,
+        Appearance::Light => ThemeMode::Light,
+        Appearance::Dark => ThemeMode::Dark,
     }
 }
 
@@ -188,7 +179,7 @@ mod tests {
         };
         for (name, p, dark) in [("light", LIGHT, false), ("dark", DARK, true)] {
             let (white, black) = (0xFFFFFF, 0x000000);
-            let band = if dark { 0x1A1A1C } else { 0xF2F2F7 };
+            let band = p.window; // Glass.band
             let chip_off = if dark { over(white, 0x14, band) } else { over(black, 0x0d, band) };
             let field = if dark { over(white, 0x12, band) } else { white };
             let selection = over(p.accent, if dark { 56 } else { 30 }, p.row);
@@ -227,10 +218,11 @@ mod tests {
 
     #[test]
     fn choices() {
-        assert!(is_dark(Appearance::Dark, false) && !is_dark(Appearance::Light, true));
-        assert!(is_dark(Appearance::System, true) && !is_dark(Appearance::System, false));
         assert_eq!(Appearance::parse("dark"), Appearance::Dark);
         assert_eq!(Appearance::parse(""), Appearance::System);
-        assert_eq!((mode(Appearance::System), mode(Appearance::Light), mode(Appearance::Dark)), (0, 1, 2));
+        assert_eq!(
+            (mode(Appearance::System), mode(Appearance::Light), mode(Appearance::Dark)),
+            (ThemeMode::System, ThemeMode::Light, ThemeMode::Dark)
+        );
     }
 }

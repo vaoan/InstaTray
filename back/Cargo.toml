@@ -1,10 +1,12 @@
 # InstaTray's back in Rust (see PROTOCOL.md and CLAUDE.md "Back and front").
 # engine = the download engine, kept identical to the Java library in core/ (Unichat uses that one).
-# app    = the back: menu-bar / notification-area item, clipboard, queue, choices, the channel to the window.
+# shared = what both processes read: the channel and its shapes, jobs, query, choices, texts (no back logic).
+# app    = the back: menu-bar / notification-area item, clipboard, queue, choices on disk, the channel's end.
 # window = the interface (Slint): downloads window, Ajustes, Acciones; started and closed by the back.
+#          Depends on shared, never on app (app only as a dev-dependency, for the end-to-end channel test).
 # icon   = the Liquid Glass tiles (menu bar, rows) and the app icon files (bin instatray-icon).
 [workspace]
-members = ["engine", "app", "icon", "window"]
+members = ["engine", "shared", "app", "icon", "window"]
 resolver = "2"
 
 [workspace.package]

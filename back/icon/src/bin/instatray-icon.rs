@@ -1,4 +1,4 @@
-//! Build-time icon files (build.sh), replacing `java AeroIcon`:
+//! Build-time icon files (build.sh):
 //!   instatray-icon iconset DIR   PNG set for iconutil (16…512 pt, @1x and @2x)
 //!   instatray-icon ico FILE      Windows icon: the idle tile at 16…256 px, PNG-compressed (Vista and later)
 
@@ -33,7 +33,7 @@ fn iconset(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// ICONDIR + one ICONDIRENTRY per size + the PNGs, little-endian (as AeroIcon.writeIco).
+/// ICONDIR + one ICONDIRENTRY per size + the PNGs, little-endian.
 fn ico(sizes: &[u32]) -> Vec<u8> {
     let pngs: Vec<Vec<u8>> = sizes.iter().map(|s| instatray_icon::render_idle(*s)).collect();
     let mut out = Vec::new();

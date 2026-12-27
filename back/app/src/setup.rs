@@ -3,8 +3,7 @@
 
 use crate::autostart;
 use crate::cookiefiles::CookieFiles;
-use crate::hosts::{CookieRow, Many, Once, Residue, SetupHost};
-use crate::lang;
+use crate::hosts::{answer, CookieRow, Freed, Many, Once, Residue, SetupHost};
 use crate::names;
 use crate::opener;
 use crate::platform;
@@ -12,7 +11,7 @@ use crate::prefs::Prefs;
 use crate::queue::DownloadQueue;
 use crate::residues::{self, Context};
 use crate::time::now_ms;
-use crate::toolsetup::ToolSetup;
+use crate::toolsetup::{self, ToolSetup};
 use instatray_engine::Site;
 use std::sync::Arc;
 
@@ -21,11 +20,6 @@ pub struct Setup {
     cookies: Arc<CookieFiles>,
     tools: Arc<ToolSetup>,
     queue: Arc<DownloadQueue>,
-}
-
-/// Works the answer out in the background and hands it over.
-fn answer<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, to: Once<T>) {
-    std::thread::spawn(move || to(work()));
 }
 
 impl Setup {
@@ -57,11 +51,6 @@ fn residue_context(prefs: &Prefs, queue: &DownloadQueue) -> Context {
 }
 
 impl SetupHost for Setup {
-    fn cookies_summary(&self, to: Once<String>) {
-        let c = self.cookies.clone();
-        answer(move || c.summary(), to);
-    }
-
     fn cookie_rows(&self, to: Once<Vec<CookieRow>>) {
         let c = self.cookies.clone();
         answer(move || c.rows(), to);
@@ -84,18 +73,14 @@ impl SetupHost for Setup {
         );
     }
 
-    fn delete_residue(&self, residue: Residue, to: Once<String>) {
+    fn delete_residue(&self, residue: Residue, to: Once<Freed>) {
         let (p, q) = (self.prefs.clone(), self.queue.clone());
         answer(
             move || {
                 // checked again file by file: one may have become the running download's since the search
-                let (n, bytes) = residues::delete(&residue.files, &residue_context(&p, &q), &|l| crate::log::write(l));
-                let size = names::bytes(bytes as f64);
-                if n == 1 {
-                    lang::f("Se borró 1 archivo (%s).", &[&size])
-                } else {
-                    lang::f("Se borraron %d archivos (%s).", &[&n, &size])
-                }
+                let (count, bytes) =
+                    residues::delete(&residue.files, &residue_context(&p, &q), &|l| crate::log::write(l));
+                Freed { count, bytes }
             },
             to,
         );
@@ -117,7 +102,7 @@ impl SetupHost for Setup {
     }
 
     fn missing_tools(&self) -> Vec<String> {
-        self.tools.missing_tools()
+        toolsetup::missing_tools()
     }
 
     fn install_tools(&self, progress: Many<String>, done: Once<()>) {

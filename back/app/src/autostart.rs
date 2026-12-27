@@ -6,50 +6,10 @@
 
 use crate::platform;
 use crate::proc;
+pub use instatray_shared::replies::{AutostartState as State, AutostartStatus as Status};
 use regex::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-
-/// OTHER: the system opens InstaTray, but another copy (or also another copy).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
-pub enum State {
-    OFF,
-    ON,
-    OTHER,
-    UNAVAILABLE,
-}
-
-impl State {
-    pub const VALUES: [State; 4] = [State::OFF, State::ON, State::OTHER, State::UNAVAILABLE];
-
-    /// The state a name stands for (what crosses the channel).
-    pub fn parse(name: &str) -> Option<State> {
-        State::VALUES.into_iter().find(|s| s.name() == name)
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            State::OFF => "OFF",
-            State::ON => "ON",
-            State::OTHER => "OTHER",
-            State::UNAVAILABLE => "UNAVAILABLE",
-        }
-    }
-}
-
-/// other: the copy opened instead of this one (OTHER only), as a path to show.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Status {
-    pub state: State,
-    pub other: String,
-}
-
-impl Status {
-    fn of(state: State) -> Status {
-        Status { state, other: String::new() }
-    }
-}
 
 /// kind: "lnk" (id = the shortcut file), "run" (id = the registry value) or "agent" (id = the plist file).
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -24,19 +24,15 @@ pub fn open(target: &str) {
     }
     if instatray_engine::fetch::is_absolute_path(target) {
         let file = PathBuf::from(target);
-        std::thread::spawn(move || run_open(&playable_path(&file).to_string_lossy()));
+        std::thread::spawn(move || shell_open(&playable_path(&file).to_string_lossy()));
         return;
     }
-    run_open(target);
+    shell_open(target);
 }
 
 /// A folder or a file, where it is.
 pub fn open_path(p: &Path) {
-    if platform::WINDOWS {
-        shell_open(&p.to_string_lossy());
-    } else {
-        run_open(&p.to_string_lossy());
-    }
+    shell_open(&p.to_string_lossy());
 }
 
 /// The path to hand the player. QuickTime is sandboxed: it may read ~/Movies on its own, but a file in
@@ -68,10 +64,6 @@ pub fn playable_path(file: &Path) -> PathBuf {
     })
 }
 
-fn run_open(target: &str) {
-    proc::start(&platform::open_command(false, target), &[]);
-}
-
 /// Windows: a file or folder opens with its default app, anything else goes to the browser (`ShellExecute`:
 /// "cmd /c start" would read & in a web address as a command separator).
 #[cfg(windows)]
@@ -95,7 +87,8 @@ fn shell_open(target: &str) {
     }
 }
 
+/// macOS: `open`.
 #[cfg(not(windows))]
 fn shell_open(target: &str) {
-    run_open(target);
+    proc::start(&platform::open_command(target), &[]);
 }

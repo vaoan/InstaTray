@@ -3,7 +3,7 @@
 //! "quit"). Rows travel as changes only: per connection it remembers what it last sent of each job.
 //! (Port of BackLink.java.)
 
-use crate::hosts::{ActionsHost, AudioOutcome, AudioResult, IntakeHost, QueueHost, Residue, SetupHost};
+use crate::hosts::{ActionsHost, AudioOutcome, AudioResult, IntakeHost, Once, QueueHost, Residue, SetupHost};
 use crate::job::{self, Filter, JobRef};
 use crate::opener;
 use crate::prefs::Prefs;
@@ -162,8 +162,7 @@ impl BackLink {
                 let r = self.later(id);
                 let intake = self.back.intake.clone();
                 let text = wire::str_or(req, "text", "").to_string();
-                let nothing_found: Box<dyn FnOnce(()) + Send> =
-                    Box::new(move |()| r(wire::obj(json!({"found": false}))));
+                let nothing_found: Once<()> = Box::new(move |()| r(wire::obj(json!({"found": false}))));
                 self.in_order(Box::new(move || intake.submit(&text, nothing_found)));
             }
             "acceptNotice" => {
@@ -263,11 +262,7 @@ impl BackLink {
                 let r = self.later(id);
                 let files = wire::strings(req, "files").into_iter().map(PathBuf::from).collect();
                 let residue = Residue { files, bytes: 0, folder_unreadable: false };
-                self.back.setup.delete_residue(residue, Box::new(move |text| r(wire::obj(json!({"text": text})))));
-            }
-            "cookiesSummary" => {
-                let r = self.later(id);
-                self.back.setup.cookies_summary(Box::new(move |text| r(wire::obj(json!({"text": text})))));
+                self.back.setup.delete_residue(residue, Box::new(move |freed| r(wire::freed(freed))));
             }
             "cookieRows" => {
                 let r = self.later(id);

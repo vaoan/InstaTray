@@ -16,7 +16,7 @@ import {
     Ring,
     PressKeys,
 } from "widgets.slint";
-import { JobRow, RowData } from "rows.slint";
+import { JobRow, RowData, RowButton } from "rows.slint";
 import { NoticeCard } from "notice.slint";
 import { ConfirmSheet, Question } from "confirm.slint";
 
@@ -122,7 +122,7 @@ export component DownloadsWindow inherits Window {
     callback sort-picked(int);
     callback notice-accept();
     callback notice-dismiss();
-    callback row-button(int /* row */, int /* which */);
+    callback row-button(int /* row */, RowButton);
     callback row-pressed(int, bool /* shift */, bool /* toggle */);
     callback row-double-clicked(int);
     callback row-menu(int, length, length);
@@ -494,7 +494,7 @@ export component DownloadsWindow inherits Window {
                         font-family: Theme.mono-family;
                         font-size: 11px;
                         color: Theme.c.text;
-                        selection-background-color: Glass.accent.with-alpha(0.35);
+                        selection-background-color: Glass.text-selection;
                     }
                 }
 

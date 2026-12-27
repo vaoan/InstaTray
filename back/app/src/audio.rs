@@ -124,6 +124,44 @@ pub fn run(video: Option<&Path>, ffmpeg: Option<&str>, env: &[(String, String)])
     let (Some(probe), Some(ffmpeg)) = (ffprobe(ffmpeg), ffmpeg) else {
         return AudioResult::of(AudioOutcome::NO_FFMPEG);
     };
+    let Some(codec) = sound_codec(&probe, video, env) else { return AudioResult::of(AudioOutcome::NO_AUDIO) };
+    let candidates = candidates(&codec);
+    let tried = candidates.len() as u32;
+    let answer = |outcome, file, encoder: &str, tried| AudioResult {
+        outcome,
+        file,
+        codec: codec.clone(),
+        encoder: encoder.to_string(),
+        tried,
+    };
+    if let Some(there) = candidates.iter().map(|c| target(video, c.extension)).find(|t| t.exists()) {
+        return answer(AudioOutcome::ALREADY_THERE, Some(there), "", 0);
+    }
+    let file_name = names::file_name(video);
+    let temps: Vec<PathBuf> = candidates
+        .iter()
+        .enumerate()
+        .map(|(i, c)| video.with_file_name(format!("{file_name}.sound{i}.temp.{}", c.extension)))
+        .collect();
+    let sizes: Vec<i64> = candidates.iter().zip(&temps).map(|(c, temp)| encode(ffmpeg, video, c, temp, env)).collect();
+    let result = match smallest(&sizes) {
+        None => answer(AudioOutcome::FAILED, None, "", tried),
+        Some(best) => {
+            let out = target(video, candidates[best].extension);
+            match std::fs::rename(&temps[best], &out) {
+                Ok(()) => answer(AudioOutcome::SAVED, Some(out), candidates[best].name, tried),
+                Err(_) => AudioResult::of(AudioOutcome::FAILED),
+            }
+        }
+    };
+    for t in &temps {
+        let _ = std::fs::remove_file(t);
+    }
+    result
+}
+
+/// The codec of the video's first sound stream (ffprobe); None when it has no sound.
+fn sound_codec(probe: &Path, video: &Path, env: &[(String, String)]) -> Option<String> {
     let mut cmd: Vec<String> = [
         probe.to_string_lossy().as_ref(),
         "-v",
@@ -139,76 +177,33 @@ pub fn run(video: Option<&Path>, ffmpeg: Option<&str>, env: &[(String, String)])
     .to_vec();
     cmd.push(video.to_string_lossy().into_owned());
     let codec = proc::run(&cmd, env).map(|o| o.text.trim().to_string()).unwrap_or_default();
-    if codec.is_empty() || codec.contains(' ') || codec.contains('\n') {
-        return AudioResult::of(AudioOutcome::NO_AUDIO);
-    }
-    let candidates = candidates(&codec);
-    for c in &candidates {
-        let there = target(video, c.extension);
-        if there.exists() {
-            return AudioResult {
-                outcome: AudioOutcome::ALREADY_THERE,
-                file: Some(there),
-                codec,
-                encoder: String::new(),
-                tried: 0,
-            };
-        }
-    }
-    let file_name = names::file_name(video);
-    let temps: Vec<PathBuf> = candidates
-        .iter()
-        .enumerate()
-        .map(|(i, c)| video.with_file_name(format!("{file_name}.sound{i}.temp.{}", c.extension)))
-        .collect();
-    let mut sizes = vec![-1i64; candidates.len()];
-    for (i, c) in candidates.iter().enumerate() {
-        let mut p = proc::command(&command(ffmpeg, video, c, &temps[i]), env);
-        p.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        let Ok(mut child) = p.spawn() else { continue };
-        let started = Instant::now();
-        let ok = loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break s.success(),
-                Ok(None) if started.elapsed() > Duration::from_mins(30) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break false;
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
-                Err(_) => break false,
+    let one_word = !codec.is_empty() && !codec.contains(' ') && !codec.contains('\n');
+    one_word.then_some(codec)
+}
+
+/// Writes the sound into temp with one candidate (at most 30 minutes): the file's size, -1 when it failed.
+fn encode(ffmpeg: &str, video: &Path, c: &Candidate, temp: &Path, env: &[(String, String)]) -> i64 {
+    let mut p = proc::command(&command(ffmpeg, video, c, temp), env);
+    p.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let Ok(mut child) = p.spawn() else { return -1 };
+    let started = Instant::now();
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s.success(),
+            Ok(None) if started.elapsed() > Duration::from_mins(30) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
             }
-        };
-        if ok {
-            sizes[i] = std::fs::metadata(&temps[i]).map_or(-1, |m| m.len() as i64);
-        }
-    }
-    let result = match smallest(&sizes) {
-        None => AudioResult {
-            outcome: AudioOutcome::FAILED,
-            file: None,
-            codec,
-            encoder: String::new(),
-            tried: candidates.len() as u32,
-        },
-        Some(best) => {
-            let out = target(video, candidates[best].extension);
-            match std::fs::rename(&temps[best], &out) {
-                Ok(()) => AudioResult {
-                    outcome: AudioOutcome::SAVED,
-                    file: Some(out),
-                    codec,
-                    encoder: candidates[best].name.to_string(),
-                    tried: candidates.len() as u32,
-                },
-                Err(_) => AudioResult::of(AudioOutcome::FAILED),
-            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(_) => break false,
         }
     };
-    for t in &temps {
-        let _ = std::fs::remove_file(t);
+    if ok {
+        std::fs::metadata(temp).map_or(-1, |m| m.len() as i64)
+    } else {
+        -1
     }
-    result
 }
 
 #[cfg(test)]

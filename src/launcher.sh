@@ -3,30 +3,14 @@
 # the back (Contents/MacOS/instatray-back) detached.
 APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 RES="$APP_DIR/Contents/Resources"
-STATE="$HOME/Library/Application Support/InstaTray"
+# STATE, TOOLS, msg, find_brew, brew_native
+. "$RES/common.sh"
 LOG="$STATE/setup.log"
 mkdir -p "$STATE"
 
-# Messages in the app's language (Ajustes → Idioma): the "language" setting, else the system's first language
-# (Spanish only if it is Spanish), like Lang.Choice in the app.
-lang_english() {
-  local s first
-  s=$(sed -n 's/^language=//p' "$HOME/Library/Application Support/InstaTray/settings.properties" 2>/dev/null | tail -1 | tr -d '\r' | tr '[:upper:]' '[:lower:]')
-  case "$s" in en) return 0 ;; es) return 1 ;; esac
-  first=$(defaults read -g AppleLanguages 2>/dev/null | sed -n '2p' | tr -d ' ",')
-  case "$first" in es*) return 1 ;; *) return 0 ;; esac
-}
-LANG_EN=0
-lang_english && LANG_EN=1
-# msg "español" "English"
-msg() { if [ "$LANG_EN" = 1 ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
-
 notify() { osascript -e "display notification \"$1\" with title \"InstaTray\"" >/dev/null 2>&1; }
 
-BREW=""
-for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
-  [ -x "$b" ] && BREW="$b" && break
-done
+find_brew
 # test hook: INSTATRAY_FAKE_NO_BREW=1 behaves as if Homebrew were missing
 [ -n "${INSTATRAY_FAKE_NO_BREW:-}" ] && BREW=""
 
@@ -45,18 +29,9 @@ Terminal will open with Homebrew's official installer; it will ask for your admi
   exit 0
 fi
 
-# Opening the .app from Finder can run this script under Rosetta; Homebrew refuses installs into /opt/homebrew then.
-brew_native() {
-  if [ "$BREW" = /opt/homebrew/bin/brew ] && [ "$(uname -m)" = x86_64 ]; then
-    arch -arm64 "$BREW" "$@"
-  else
-    "$BREW" "$@"
-  fi
-}
-
 PREFIX="$(brew_native --prefix)"
 missing=()
-for tool in yt-dlp gallery-dl ffmpeg deno; do
+for tool in "${TOOLS[@]}"; do
   [ -x "$PREFIX/bin/$tool" ] || missing+=("$tool")
 done
 # test hook: INSTATRAY_FORCE_INSTALL="deno" treats that package as missing

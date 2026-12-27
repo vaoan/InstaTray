@@ -1,7 +1,7 @@
-//! The interface language: Spanish or English. (Port of Lang.java, the parts the back uses.)
+//! The interface language: Spanish or English, for the back (tray, notifications) and the window alike.
 //! Code writes the Spanish text, which is also the key of its English line in lang/en/*.tsv (concatenated into
-//! the binary by build.rs), so a missing translation shows Spanish instead of a blank. `lang_test` checks every
-//! literal passed to t!/f!-style calls has its line, with the same placeholders.
+//! the binary by build.rs), so a missing translation shows Spanish instead of a blank. test/LangTest.java and the
+//! window's `lang_check.rs` check every literal passed to t/f/key has its line, with the same placeholders.
 //!
 //! Ajustes "Idioma" (setting "language"): Sistema follows the system's first preferred language (Spanish only if
 //! it is Spanish), or a fixed Español/English. Until `set()` is called the language is Spanish.

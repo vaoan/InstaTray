@@ -21,49 +21,54 @@ final class Media {
      * the limit (60 s when the request has none). Blocking.
      */
     static int plannedHeight(Fetch.Request r, Tools tools) throws InterruptedException {
-        if (r.link().site().engine() == Engine.GALLERY_DL || tools.ytDlp() == null) return 0;
-        try (CookieCopy cookies = CookieCopy.of(r)) {
-            ProcessBuilder pb = new ProcessBuilder(Commands.plannedHeight(r, tools, cookies.file())).redirectErrorStream(true);
-            pb.environment().putAll(tools.environment());
-            return lastNumber(runQuietly(pb, r.limit() == null ? Duration.ofSeconds(60) : r.limit()));
-        } catch (IOException e) {
-            return 0;
-        }
+        String out = ask(r, tools, Commands::plannedHeight, Duration.ofSeconds(60));
+        return out == null ? 0 : lastNumber(out);
     }
 
     /** See {@link Fetch#publishedDate}. */
     static String publishedDate(Fetch.Request r, Tools tools) throws InterruptedException {
-        if (r.link().site().engine() == Engine.GALLERY_DL || tools.ytDlp() == null) return null;
-        try (CookieCopy cookies = CookieCopy.of(r)) {
-            ProcessBuilder pb = new ProcessBuilder(Commands.publishedDate(r, tools, cookies.file())).redirectErrorStream(true);
-            pb.environment().putAll(tools.environment());
-            String found = null;
-            for (String line : runQuietly(pb, r.limit() == null ? Duration.ofSeconds(45) : r.limit()).split("\\R")) {
-                String d = Fetch.uploadDate(line);
-                if (d != null) found = d;
-            }
-            return found;
-        } catch (IOException e) {
-            return null;
+        String out = ask(r, tools, Commands::publishedDate, Duration.ofSeconds(45));
+        if (out == null) return null;
+        String found = null;
+        for (String line : out.split("\\R")) {
+            String d = Fetch.uploadDate(line);
+            if (d != null) found = d;
         }
+        return found;
     }
 
     /** See {@link Fetch#details}. */
     static Fetch.Details details(Fetch.Request r, Tools tools) throws InterruptedException {
+        String out = ask(r, tools, Commands::details, Duration.ofSeconds(45));
+        if (out == null) return null;
+        Fetch.Details found = null;
+        for (String line : out.split("\\R")) {
+            int tab = line.indexOf('\t');
+            if (tab < 0) continue;
+            String date = line.substring(0, tab).strip();
+            // the answer line: a date or yt-dlp's "NA" before the tab (anything else is noise)
+            if (Fetch.uploadDate(date) == null && !date.equals("NA")) continue;
+            found = new Fetch.Details(Fetch.uploadDate(date), Fetch.author(line.substring(tab + 1)));
+        }
+        return found;
+    }
+
+    /** A command line of {@link Commands} asking yt-dlp something without downloading. */
+    private interface Question {
+        List<String> command(Fetch.Request r, Tools tools, Path cookiesCopy);
+    }
+
+    /**
+     * yt-dlp's output to a question (with the request's cookies, within its limit or {@code defaultLimit}), or null
+     * when it can't be asked or the run failed: gallery-dl sites, no yt-dlp, no cookie copy, the tool not starting.
+     */
+    private static String ask(Fetch.Request r, Tools tools, Question question, Duration defaultLimit)
+            throws InterruptedException {
         if (r.link().site().engine() == Engine.GALLERY_DL || tools.ytDlp() == null) return null;
         try (CookieCopy cookies = CookieCopy.of(r)) {
-            ProcessBuilder pb = new ProcessBuilder(Commands.details(r, tools, cookies.file())).redirectErrorStream(true);
+            ProcessBuilder pb = new ProcessBuilder(question.command(r, tools, cookies.file())).redirectErrorStream(true);
             pb.environment().putAll(tools.environment());
-            Fetch.Details found = null;
-            for (String line : runQuietly(pb, r.limit() == null ? Duration.ofSeconds(45) : r.limit()).split("\\R")) {
-                int tab = line.indexOf('\t');
-                if (tab < 0) continue;
-                String date = line.substring(0, tab).strip();
-                // the answer line: a date or yt-dlp's "NA" before the tab (anything else is noise)
-                if (Fetch.uploadDate(date) == null && !date.equals("NA")) continue;
-                found = new Fetch.Details(Fetch.uploadDate(date), Fetch.author(line.substring(tab + 1)));
-            }
-            return found;
+            return runQuietly(pb, r.limit() == null ? defaultLimit : r.limit());
         } catch (IOException e) {
             return null;
         }

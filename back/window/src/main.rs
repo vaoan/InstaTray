@@ -17,7 +17,7 @@ fn main() {
         }
         return;
     }
-    let port = value("--port").and_then(|p| p.parse().ok()).unwrap_or(instatray::channel::PORT);
+    let port = value("--port").and_then(|p| p.parse().ok()).unwrap_or(instatray_shared::channel::PORT);
     let also = if args.iter().any(|a| a == "--settings") {
         front::Also::Settings
     } else if let Some(id) = value("--actions").and_then(|v| v.parse().ok()) {

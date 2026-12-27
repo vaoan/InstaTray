@@ -25,26 +25,28 @@ export struct Colors {
     footer: color,
 }
 
+// Ajustes → Apariencia → Tema (theme.rs sets it from the "appearance" pref).
+export enum ThemeMode { system, light, dark }
+
 export global Theme {
-    // Ajustes → Apariencia → Tema: 0 the system's, 1 light, 2 dark (theme.rs sets it from the "appearance" pref)
-    in property <int> mode;
+    in property <ThemeMode> mode;
     in property <Colors> light-colors;
     in property <Colors> dark-colors;
     // winit tells the window when the system switches (macOS and Windows), so there is nothing to poll
     out property <bool> system-dark: Std.color-scheme == ColorScheme.dark;
-    out property <bool> dark: mode == 0 ? system-dark : mode == 2;
+    out property <bool> dark: mode == ThemeMode.system ? system-dark : mode == ThemeMode.dark;
     out property <Colors> c: dark ? dark-colors : light-colors;
     // "Menlo" / "Consolas": Detalles shows the tools' output in a fixed-width font
     in property <string> mono-family: "Menlo";
 }
 
-// The sizes of everything the app paints (Fonts.java).
+// The sizes of everything the app paints.
 export global Fonts {
     out property <length> base: 13px;
     out property <length> small: 12px;
 }
 
-// Glass.java: the surfaces and controls, light and dark.
+// The glass surfaces and controls, light and dark (ported from Glass.java).
 export global Glass {
     // theme.rs's palettes (their contrast is tested there)
     out property <color> accent: Theme.c.accent;
@@ -53,13 +55,15 @@ export global Glass {
     out property <color> chrome-top: Theme.dark ? #ffffff16 : #ffffff;
     out property <color> hairline: Theme.dark ? #00000096 : #00000018;
     // the band under the toolbar: the plain window colour
-    out property <color> band: Theme.dark ? #1A1A1C : #F2F2F7;
+    out property <color> band: Theme.c.window;
     out property <brush> footer: Theme.dark ? @linear-gradient(180deg, #262629 0%, #202023 100%) : @linear-gradient(180deg, #FAFAFC 0%, #F2F2F6 100%);
     out property <color> footer-light: Theme.dark ? #ffffff0e : #ffffffc8;
     // a selected row: rounded accent tint
     out property <color> selection: accent.with-alpha(Theme.dark ? 56 / 255 : 30 / 255);
     out property <color> selection-rim: accent.with-alpha(Theme.dark ? 110 / 255 : 70 / 255);
     out property <color> track: Theme.dark ? #ffffff1a : #00000012;
+    // the light on the top half of a progress bar's fill and of the indeterminate block
+    out property <brush> bar-sheen: @linear-gradient(180deg, #ffffff5a 0%, #ffffff00 50%);
     // the progress fill's end: the accent, lighter on dark (3:1 against the track)
     out property <color> bar: Theme.dark ? #3D9BFF : accent;
     out property <color> progress-start: Theme.dark ? #64D2FF : #5AC8FA;
@@ -70,10 +74,30 @@ export global Glass {
     out property <color> field: Theme.dark ? #ffffff12 : #ffffff;
     // a text field's edge and an off switch's: 3:1 against what is around them (WCAG 1.4.11; theme.rs tests it)
     out property <color> field-rim: Theme.dark ? #ffffff5c : #00000070;
+    // selected text in a field (the link and search boxes, Detalles)
+    out property <color> text-selection: accent.with-alpha(0.35);
+    // pill buttons and menus (PillBody): the soft shadow under the body (stronger under a primary one), the clear
+    // glass body and, light, its hairline edge; each a step stronger under the pointer
+    out property <color> pill-shadow: #000000.with-alpha((Theme.dark ? 70 : 22) / 255);
+    out property <color> pill-shadow-primary: #000000.with-alpha((Theme.dark ? 90 : 40) / 255);
+    out property <color> pill: Theme.dark ? #ffffff.with-alpha(24 / 255) : #ffffff;
+    out property <color> pill-hover: Theme.dark ? #ffffff.with-alpha(40 / 255) : #F6F6F9;
+    out property <color> pill-rim: #000000.with-alpha(28 / 255);
+    out property <color> pill-rim-hover: #000000.with-alpha(40 / 255);
+    // a switch's knob and the shadow under it
+    out property <color> knob: white;
+    out property <color> knob-shadow: #00000032;
+    // the hairline edge of a settings card
+    out property <color> card-rim: Theme.dark ? #ffffff14 : #00000016;
     // the keyboard focus ring, 3:1 against the window too (a lighter blue on dark)
     out property <color> focus: Theme.dark ? #3D9BFFE0 : #0071E3E0;
-    // the body of pop-up menus and tooltips
+    // the body of pop-up menus and tooltips, their edges and the menus' shadow
     out property <color> popup: Theme.dark ? #2C2C2E : #FFFFFF;
+    out property <color> tip-rim: Theme.dark ? #ffffff30 : #00000026;
+    out property <color> menu-rim: Theme.dark ? #ffffff24 : #0000001f;
+    out property <color> menu-shadow: #00000040;
+    // the yes/no sheet's card shadow
+    out property <color> sheet-shadow: #00000050;
     // pop-up menus and the confirm sheet
     out property <color> scrim: Theme.dark ? #00000070 : #00000038;
 }

@@ -31,6 +31,7 @@ pub use fetch::{FetchResult, Listener, Outcome, Request};
 pub use link::Link;
 pub use links::PageVideos;
 pub use probe::Probe;
+pub use processes::{is_executable, no_window};
 pub use progress::Progress;
 pub use quality::Quality;
 pub use site::Site;

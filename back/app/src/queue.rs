@@ -125,7 +125,7 @@ impl DownloadQueue {
         let Ok(text) = std::fs::read_to_string(&self.jobs_file) else { return };
         let mut jobs = self.jobs.lock().unwrap();
         for line in text.lines() {
-            let Some(j) = Job::from_line(line) else { continue };
+            let Some(j) = crate::jobline::from_line(line) else { continue };
             if j.status() == Status::DONE && !j.state().files.is_empty() {
                 check_file(&j);
             }
@@ -158,64 +158,63 @@ impl DownloadQueue {
                 let mut asked = HashSet::new();
                 std::thread::sleep(Duration::from_secs(20)); // after the startup work
                 loop {
-                    let idle =
-                        !me.downloading() && !me.tools_busy.load(Ordering::Relaxed) && me.queue_snapshot().is_empty();
-                    let next = if idle {
-                        me.jobs_snapshot().into_iter().find(|j| {
-                            let s = j.state();
-                            s.status == Status::DONE
-                                && (s.published.is_empty() || s.author.is_empty())
-                                && !asked.contains(&j.id)
-                        })
-                    } else {
-                        None
-                    };
-                    let Some(next) = next else {
+                    let Some(next) = me.next_without_details(&asked) else {
                         std::thread::sleep(Duration::from_secs(60));
                         continue;
                     };
                     asked.insert(next.id);
-                    let found = if next.link.site.engine() == Engine::GALLERY_DL {
-                        Some(fetch::Details { published: None, author: None })
-                    } else {
-                        let req = Request::new(
-                            next.link.clone(),
-                            me.prefs.videos_dir(),
-                            None,
-                            me.cookies.of_link(&next.link),
-                            Some(Duration::from_secs(45)),
-                            Quality::BEST,
-                            1,
-                        );
-                        fetch::details(&req, &me.locate(), &Cancel::new()).ok().flatten()
-                    };
-                    let Some(found) = found else {
-                        crate::log::write(format!("Details of {}: no answer", next.link.key));
-                        std::thread::sleep(Duration::from_secs(5));
-                        continue;
-                    };
-                    {
-                        let mut s = next.state();
-                        if s.published.is_empty() {
-                            s.published = found.published.unwrap_or_else(|| "-".into());
-                        }
-                        if s.author.is_empty() {
-                            s.author = found.author.unwrap_or_else(|| "-".into());
-                        }
-                        crate::log::write(format!("Details of {}: {} · {}", next.link.key, s.published, s.author));
-                    }
-                    me.save();
-                    std::thread::sleep(Duration::from_secs(3));
+                    let pause = if me.fill_details(&next) { 3 } else { 5 };
+                    std::thread::sleep(Duration::from_secs(pause));
                 }
             })
             .ok();
+    }
+
+    /// While idle (nothing downloading or waiting, no tools being installed): the first finished row without a
+    /// date or an author that wasn't asked about yet this session.
+    fn next_without_details(&self, asked: &HashSet<u64>) -> Option<JobRef> {
+        let idle = !self.downloading() && !self.tools_busy.load(Ordering::Relaxed) && self.queue_snapshot().is_empty();
+        if !idle {
+            return None;
+        }
+        self.jobs_snapshot().into_iter().find(|j| {
+            let s = j.state();
+            s.status == Status::DONE && (s.published.is_empty() || s.author.is_empty()) && !asked.contains(&j.id)
+        })
+    }
+
+    /// Asks the site for the job's date and author and saves them ("-" for what it answered without). False when
+    /// no answer came (left empty: asked again at the next start).
+    fn fill_details(&self, job: &JobRef) -> bool {
+        let found = if job.link.site.engine() == Engine::GALLERY_DL {
+            Some(fetch::Details { published: None, author: None })
+        } else {
+            let req = self.cookies.probe_request(&job.link, Duration::from_secs(45), Quality::BEST);
+            fetch::details(&req, &self.locate(), &Cancel::new()).ok().flatten()
+        };
+        let Some(found) = found else {
+            crate::log::write(format!("Details of {}: no answer", job.link.key));
+            return false;
+        };
+        {
+            let mut s = job.state();
+            if s.published.is_empty() {
+                s.published = found.published.unwrap_or_else(|| "-".into());
+            }
+            if s.author.is_empty() {
+                s.author = found.author.unwrap_or_else(|| "-".into());
+            }
+            crate::log::write(format!("Details of {}: {} · {}", job.link.key, s.published, s.author));
+        }
+        self.save();
+        true
     }
 
     fn save(&self) {
         let lines: Vec<String> = {
             let mut jobs = self.jobs.lock().unwrap();
             jobs.truncate(MAX_JOBS);
-            jobs.iter().map(|j| j.to_line()).collect()
+            jobs.iter().map(|j| crate::jobline::to_line(j)).collect()
         };
         let mut text = lines.join("\n");
         if !text.is_empty() {
@@ -422,12 +421,9 @@ impl DownloadQueue {
             }
         }
         if job.status() != Status::QUEUED {
-            self.queued.lock().unwrap().remove(&link.key);
+            self.unqueue(job); // a retry keeps its place
         }
         self.active_percent.store(-1, Ordering::Relaxed);
-        if self.queued.lock().unwrap().is_empty() {
-            *self.active_site.lock().unwrap() = None;
-        }
         self.ui.refresh();
         self.save();
     }
@@ -676,9 +672,8 @@ pub fn reason_text(reason: &str, link: &Link) -> String {
 
 /// Whether the job's first file is still there, and its size (-1 when gone).
 fn check_file(j: &JobRef) {
+    let Some(file) = j.first_file() else { return };
     let mut s = j.state();
-    let Some(first) = s.files.first() else { return };
-    let file = PathBuf::from(first);
     s.missing = !file.is_file();
     s.bytes = if s.missing { -1 } else { file_size(&file) };
 }
@@ -869,14 +864,6 @@ impl Source for DownloadQueue {
 
     fn current(&self) -> Option<JobRef> {
         self.pending.lock().unwrap().current.clone()
-    }
-
-    fn is_paused(&self) -> bool {
-        self.paused.load(Ordering::Relaxed)
-    }
-
-    fn tools_busy(&self) -> bool {
-        self.tools_busy.load(Ordering::Relaxed)
     }
 }
 

@@ -1,12 +1,13 @@
-//! What Ajustes says (the pure half of SettingsDialog.java): the menus' options and texts, the cookie rows' lines,
+//! What Ajustes says (the pure half of Ajustes, ported from SettingsDialog.java): the menus' options and texts, the cookie rows' lines,
 //! the login entry's help, the leftovers' question and the tools' line. Tested; settings.rs only shows them.
 
-use instatray::autostart::{State, Status};
-use instatray::hosts::{CookieRow, Residue};
-use instatray::lang::{self, t};
-use instatray::names;
-use instatray::prefs::Appearance;
+use crate::view::quality_text;
 use instatray_engine::Quality;
+use instatray_shared::lang::{self, t};
+use instatray_shared::names;
+use instatray_shared::prefs::Appearance;
+use instatray_shared::replies::{AutostartState as State, AutostartStatus as Status};
+use instatray_shared::replies::{CookieRow, Freed, Residue};
 
 /// "Si falla, reintentar": how many times.
 pub const RETRIES: [u32; 6] = [0, 1, 2, 3, 4, 5];
@@ -48,15 +49,6 @@ pub fn language_text(c: lang::Choice) -> String {
     }
 }
 
-/// "Máxima", "1080p", "2160p (4K)" (Form.qualityText).
-pub fn quality_text(q: Quality) -> String {
-    match q {
-        Quality::BEST => t("Máxima"),
-        Quality::P2160 => "2160p (4K)".into(),
-        _ => q.label(),
-    }
-}
-
 /// A site's menu in Calidad: None first ("Predeterminada (…)" naming the general cap), then every cap.
 pub fn site_picks() -> Vec<Option<Quality>> {
     std::iter::once(None).chain(Quality::values().iter().copied().map(Some)).collect()
@@ -66,6 +58,26 @@ pub fn site_pick_text(pick: Option<Quality>, general: Quality) -> String {
     match pick {
         None => lang::f("Predeterminada (%s)", &[&quality_text(general)]),
         Some(q) => quality_text(q),
+    }
+}
+
+/// What "Limpiar residuos" deleted.
+pub fn freed_text(f: Freed) -> String {
+    let size = names::bytes(f.bytes as f64);
+    if f.count == 1 {
+        lang::f("Se borró 1 archivo (%s).", &[&size])
+    } else {
+        lang::f("Se borraron %d archivos (%s).", &[&f.count, &size])
+    }
+}
+
+/// General → Cookies: "Cookies: Instagram, YouTube" (the sites with a file, picked or in Downloads).
+pub fn cookies_summary(rows: &[CookieRow]) -> String {
+    let with: Vec<String> = rows.iter().filter(|r| r.file.is_some()).map(|r| names::display(r.site)).collect();
+    if with.is_empty() {
+        t("Cookies: ninguna en Descargas")
+    } else {
+        lang::f("Cookies: %s", &[&with.join(", ")])
     }
 }
 
@@ -136,6 +148,15 @@ pub fn residue_question(r: &Residue) -> Option<crate::Question> {
     Some(crate::view::question(headline, "", detail))
 }
 
+/// Requisitos' grey line: what "Instalar o actualizar" does on this system.
+pub fn tools_help(windows: bool) -> String {
+    if windows {
+        t("Instala lo que falte con winget y actualiza yt-dlp, gallery-dl, ffmpeg y deno.")
+    } else {
+        t("Instala lo que falte con Homebrew y actualiza yt-dlp, gallery-dl, ffmpeg y deno.")
+    }
+}
+
 pub fn tools_text(missing: &[String]) -> String {
     if missing.is_empty() {
         t("Todo instalado ✓")
@@ -151,7 +172,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn row(file: Option<&str>, chosen: bool, on: bool) -> CookieRow {
-        CookieRow { site: Site::YOUTUBE, name: "YouTube".into(), file: file.map(PathBuf::from), chosen, on }
+        CookieRow { site: Site::YOUTUBE, file: file.map(PathBuf::from), chosen, on }
     }
 
     #[test]
@@ -160,9 +181,6 @@ mod tests {
         lang::force(false);
         assert_eq!(RETRIES.map(retries_text)[..3], ["0 veces", "1 vez", "2 veces"]);
         assert_eq!(DELAYS.map(delay_text), ["10 s", "30 s", "1 min", "5 min"]);
-        assert_eq!(quality_text(Quality::BEST), "Máxima");
-        assert_eq!(quality_text(Quality::P2160), "2160p (4K)");
-        assert_eq!(quality_text(Quality::P720), "720p");
         assert_eq!(site_picks().len(), Quality::values().len() + 1);
         assert_eq!(site_pick_text(None, Quality::P1080), "Predeterminada (1080p)");
         assert_eq!(site_pick_text(Some(Quality::P720), Quality::P1080), "720p");
@@ -170,6 +188,7 @@ mod tests {
         assert_eq!(LANGUAGES.map(language_text), ["Sistema", "Español", "English"]);
         assert_eq!(tools_text(&[]), "Todo instalado ✓");
         assert_eq!(tools_text(&["ffmpeg".into(), "deno".into()]), "Falta: ffmpeg, deno");
+        assert!(tools_help(true).contains("winget") && tools_help(false).contains("Homebrew"));
         lang::force(true);
         assert_eq!(retries_text(3), "3 times");
         assert_eq!(site_pick_text(None, Quality::BEST), "Default (Best)");

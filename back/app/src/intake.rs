@@ -13,7 +13,7 @@ use instatray_engine::links::{self, PageVideos};
 use instatray_engine::probe::Probe;
 use instatray_engine::{Cancel, Link};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
 pub struct LinkIntake {
     prefs: Arc<Prefs>,
@@ -91,6 +91,23 @@ impl LinkIntake {
             last.clone_from(&clip);
         }
         self.handle_with(&clip, &html, false);
+    }
+
+    /// Starts the watcher's thread: the helper's reader (macOS) and the message loop (Windows) only say that the
+    /// clipboard may have changed, through the returned sender; several notices waiting make one look.
+    pub fn watch(self: &Arc<Self>) -> mpsc::Sender<()> {
+        let (tx, rx) = mpsc::channel::<()>();
+        let me = self.clone();
+        std::thread::Builder::new()
+            .name("clipboard".into())
+            .spawn(move || {
+                while rx.recv().is_ok() {
+                    while rx.try_recv().is_ok() {}
+                    me.poll();
+                }
+            })
+            .expect("clipboard thread");
+        tx
     }
 
     /// The tray's "Descargar enlace copiado ahora": like the window field, with what is on the clipboard.

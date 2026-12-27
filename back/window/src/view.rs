@@ -1,30 +1,19 @@
 //! What the downloads window shows for a row: its buttons, its grey status line, its bar; the chips' and footer's
-//! labels; the notice card's lines (port of JobView.java). Pure functions over the front's rows, tested headless.
+//! labels; the notice card's lines; Detalles' text and the row's menu; the quality texts Ajustes and Acciones share
+//! (ported from JobView.java). Pure functions over the front's rows, tested headless.
 
 use crate::wire::Job;
-use instatray::job::{Filter, Notice, NoticeKind, Status, ALREADY_THERE};
-use instatray::lang::{self, key, t};
-use instatray::names;
-use instatray::query::Sort;
-use instatray::time;
-use instatray_engine::links;
+use crate::{Bar, GlyphKind, MenuEntry, Tone};
+use instatray_engine::{links, Quality};
+use instatray_shared::job::{Filter, Notice, NoticeKind, Status, ALREADY_THERE};
+use instatray_shared::lang::{self, key, t};
+use instatray_shared::names;
+use instatray_shared::query::Sort;
+use instatray_shared::time;
 use std::fmt::Write as _;
 
-/// The buttons' icons (Glyph.java; drawn by glyph.slint).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Glyph {
-    Cross,
-    Up,
-    Play,
-    Magnifier,
-    Globe,
-    Retry,
-    Trash,
-    More,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+#[expect(non_camel_case_types, reason = "named like the back's enums (Status::DONE…)")]
 pub enum Action {
     CANCEL,
     TOP,
@@ -59,16 +48,17 @@ impl Action {
         t(self.label())
     }
 
-    pub fn glyph(self) -> Glyph {
+    /// The button's icon (drawn by glyph.slint).
+    pub fn glyph(self) -> GlyphKind {
         match self {
-            Action::CANCEL | Action::REMOVE => Glyph::Cross,
-            Action::TOP => Glyph::Up,
-            Action::PLAY => Glyph::Play,
-            Action::REVEAL => Glyph::Magnifier,
-            Action::OPEN_PAGE => Glyph::Globe,
-            Action::RETRY => Glyph::Retry,
-            Action::DELETE | Action::DELETE_FILE => Glyph::Trash,
-            Action::ACTIONS => Glyph::More,
+            Action::CANCEL | Action::REMOVE => GlyphKind::Cross,
+            Action::TOP => GlyphKind::Up,
+            Action::PLAY => GlyphKind::Play,
+            Action::REVEAL => GlyphKind::Magnifier,
+            Action::OPEN_PAGE => GlyphKind::Globe,
+            Action::RETRY => GlyphKind::Retry,
+            Action::DELETE | Action::DELETE_FILE => GlyphKind::Trash,
+            Action::ACTIONS => GlyphKind::More,
         }
     }
 }
@@ -83,22 +73,7 @@ pub fn reveal_label(windows: bool) -> &'static str {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Normal,
-    Ok,
-    Bad,
-    Muted,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bar {
-    None,
-    Determinate,
-    Indeterminate,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+#[expect(non_camel_case_types, reason = "named like the back's enums (Status::DONE…)")]
 pub enum FooterAction {
     PAUSE,
     CANCEL_ALL,
@@ -175,8 +150,70 @@ pub fn can_delete_file(j: &Job) -> bool {
 }
 
 /// A menu entry (not a separator).
-pub fn entry(label: &str, checked: bool) -> crate::MenuEntry {
-    crate::MenuEntry { label: label.into(), checked, separator: false }
+pub fn entry(label: &str, checked: bool) -> MenuEntry {
+    MenuEntry { label: label.into(), checked, separator: false }
+}
+
+/// A menu's separator line.
+pub fn separator() -> MenuEntry {
+    MenuEntry { label: "".into(), checked: false, separator: true }
+}
+
+/// What the row's context menu's entries do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuCmd {
+    Act(Action),
+    CopyLink,
+    Details,
+    None,
+}
+
+/// The row's context menu: its buttons' actions, Acciones…, then copying the link and Detalles.
+pub fn row_menu(j: &Job) -> Vec<(MenuCmd, MenuEntry)> {
+    let mut menu: Vec<(MenuCmd, MenuEntry)> = [primary(j), Some(secondary(j)), Some(dismiss(j))]
+        .into_iter()
+        .flatten()
+        .map(|a| (MenuCmd::Act(a), entry(&a.text(), false)))
+        .collect();
+    menu.extend([
+        (MenuCmd::Act(Action::ACTIONS), entry(&t("Acciones…"), false)),
+        (MenuCmd::None, separator()),
+        (MenuCmd::CopyLink, entry(&t("Copiar enlace"), false)),
+        (MenuCmd::Details, entry(&t("Detalles"), false)),
+    ]);
+    menu
+}
+
+/// Detalles: the link, the status (and its reason), the files, then the tool's output (`out`, "" for none yet).
+pub fn details_text(j: &Job, now: i64, out: &str) -> String {
+    let mut text = format!("{}\n{}", j.link.url, j.status_text(now));
+    if !j.message.is_empty() {
+        _ = write!(text, " — {}", t(&j.message));
+    }
+    if !j.files.is_empty() {
+        _ = write!(text, "\n{}", lang::f("Archivo: %s", &[&j.files.join(", ")]));
+    }
+    let out = if out.is_empty() { t("(sin salida todavía, o de una sesión anterior)") } else { out.to_string() };
+    _ = write!(text, "\n\n{out}");
+    text
+}
+
+/// "Máxima", "1080p", "2160p (4K)": a quality cap as Ajustes and Acciones name it.
+pub fn quality_text(q: Quality) -> String {
+    match q {
+        Quality::BEST => t("Máxima"),
+        Quality::P2160 => "2160p (4K)".into(),
+        _ => q.label(),
+    }
+}
+
+/// A video's height ("1080p"), or that it could not be read.
+pub fn height_text(h: i32) -> String {
+    if h > 0 {
+        format!("{h}p")
+    } else {
+        t("No se pudo leer")
+    }
 }
 
 /// A sheet's texts: the bold question, what it is about (a file name, a title: "" for none), the grey line under.
@@ -189,7 +226,7 @@ pub fn file_name(j: &Job) -> String {
     j.files.first().map(|f| names::file_name(std::path::Path::new(f))).unwrap_or_default()
 }
 
-/// "Delete the file for good?" naming it (Dialogs.confirmDeleteFile); asked with No by default.
+/// "Delete the file for good?" naming it; asked with No by default.
 pub fn delete_file_question(j: &Job) -> crate::Question {
     question(
         t("¿Borrar el archivo para siempre?"),
@@ -226,11 +263,12 @@ pub fn title(j: &Job) -> String {
     }
 }
 
-/// The grey line. `queue_position`: 1-based place among waiting jobs (QUEUED only); `tools_busy`: the queue is on
-/// hold while the download tools are being installed or replaced.
-pub fn subtitle(j: &Job, queue_position: usize, now: i64, tools_busy: bool) -> String {
+/// The grey line, after its mark (✕ of failures, drawn: not in every system font). `queue_position`: 1-based place
+/// among waiting jobs (QUEUED only); `tools_busy`: the queue is on hold while the download tools are being
+/// installed or replaced.
+pub fn subtitle(j: &Job, queue_position: usize, now: i64, tools_busy: bool) -> (GlyphKind, String) {
     let site = names::label(&j.link);
-    match j.status {
+    let text = match j.status {
         Status::DOWNLOADING => {
             let mut s = site;
             s.push_str(" · ");
@@ -252,16 +290,21 @@ pub fn subtitle(j: &Job, queue_position: usize, now: i64, tools_busy: bool) -> S
         }
         Status::QUEUED if tools_busy => format!("{site} · {}", t("actualizando herramientas…")),
         Status::QUEUED => format!("{site} · {}", lang::f("en cola (%s)", &[&lang::ordinal(queue_position as i64)])),
-        Status::DONE if j.missing => format!("✕ {} · {}", t("El video ya no está en la carpeta"), ago(j.created, now)),
+        Status::DONE if j.missing => {
+            return (GlyphKind::Cross, format!("{} · {}", t("El video ya no está en la carpeta"), ago(j.created, now)));
+        }
         Status::DONE => {
             let done = if j.message == ALREADY_THERE { t(ALREADY_THERE) } else { t("Listo") };
             let size = if j.bytes >= 0 { format!(" · {}", names::bytes(j.bytes as f64)) } else { String::new() };
             format!("✓ {done} · {}{size}{}", ago(j.created, now), posted_by(j))
         }
         // the reason was saved in the language of the moment; t() converts it if it is a whole table entry
-        Status::FAILED => format!("✕ {}", if j.message.trim().is_empty() { t("Falló") } else { t(&j.message) }),
+        Status::FAILED => {
+            return (GlyphKind::Cross, if j.message.trim().is_empty() { t("Falló") } else { t(&j.message) });
+        }
         Status::CANCELLED => t("Cancelado"),
-    }
+    };
+    (GlyphKind::None, text)
 }
 
 /// " · publicado 20/12/2026 por horse dentist", " · por …", " · publicado …" or "".
@@ -330,15 +373,18 @@ pub fn footer(f: Filter) -> Vec<FooterAction> {
     }
 }
 
-pub fn footer_label(a: FooterAction, paused: bool, details_open: bool) -> String {
+/// A footer action's mark (drawn: ▶ ⏸ ✕ ↻ 🗑 aren't in every system font) and its label.
+pub fn footer_label(a: FooterAction, paused: bool, details_open: bool) -> (GlyphKind, String) {
     match a {
-        FooterAction::PAUSE if paused => format!("▶ {}", t("Reanudar")),
-        FooterAction::PAUSE => format!("⏸ {}", t("Pausar")),
-        FooterAction::CANCEL_ALL => format!("✕ {}", t("Cancelar todas")),
-        FooterAction::RETRY_ALL => format!("↻ {}", t("Reintentar todas")),
-        FooterAction::DELETE_ALL_FAILED => format!("🗑 {}", t("Borrar todas")),
-        FooterAction::REMOVE_ALL_DONE => format!("🗑 {}", t("Quitar todas de la lista")),
-        FooterAction::DETAILS => format!("{}{}", t("Detalles"), if details_open { " ▾" } else { " ▸" }),
+        FooterAction::PAUSE if paused => (GlyphKind::Play, t("Reanudar")),
+        FooterAction::PAUSE => (GlyphKind::Pause, t("Pausar")),
+        FooterAction::CANCEL_ALL => (GlyphKind::Cross, t("Cancelar todas")),
+        FooterAction::RETRY_ALL => (GlyphKind::Retry, t("Reintentar todas")),
+        FooterAction::DELETE_ALL_FAILED => (GlyphKind::Trash, t("Borrar todas")),
+        FooterAction::REMOVE_ALL_DONE => (GlyphKind::Trash, t("Quitar todas de la lista")),
+        FooterAction::DETAILS => {
+            (GlyphKind::None, format!("{}{}", t("Detalles"), if details_open { " ▾" } else { " ▸" }))
+        }
     }
 }
 
@@ -376,6 +422,14 @@ pub fn headline(n: &Notice) -> String {
         NoticeKind::ALREADY_DONE => t("Ya lo habías descargado"),
         NoticeKind::COPIED_BEFORE if many => lang::f("%d enlaces copiados antes de abrir InstaTray", &[&n.links.len()]),
         NoticeKind::COPIED_BEFORE => t("Copiado antes de abrir InstaTray"),
+    }
+}
+
+/// The card's button.
+pub fn notice_action(kind: NoticeKind) -> String {
+    match kind {
+        NoticeKind::ALREADY_DONE => t("Bajar de nuevo"),
+        NoticeKind::COPIED_BEFORE => t("Descargar"),
     }
 }
 
@@ -469,29 +523,29 @@ mod tests {
         dl.percent = 45;
         dl.speed = "2.1 MB/s".into();
         dl.eta = "0:12".into();
-        assert_eq!(subtitle(&dl, 0, NOW, false), "YouTube · 45 % · 2.1 MB/s · quedan 0:12");
-        assert_eq!(subtitle(&job(Status::DOWNLOADING), 0, NOW, false), "YouTube · preparando…");
+        assert_eq!(subtitle(&dl, 0, NOW, false).1, "YouTube · 45 % · 2.1 MB/s · quedan 0:12");
+        assert_eq!(subtitle(&job(Status::DOWNLOADING), 0, NOW, false).1, "YouTube · preparando…");
         let mut q = job(Status::QUEUED);
-        assert_eq!(subtitle(&q, 2, NOW, false), "YouTube · en cola (2.º)");
+        assert_eq!(subtitle(&q, 2, NOW, false).1, "YouTube · en cola (2.º)");
         q.not_before = NOW + 12_000;
-        assert_eq!(subtitle(&q, 2, NOW, false), "YouTube · reintento en 12 s");
-        assert_eq!(subtitle(&q, 2, NOW, true), "YouTube · reintento en 12 s", "the retry wins over tools busy");
-        assert_eq!(subtitle(&job(Status::QUEUED), 1, NOW, true), "YouTube · actualizando herramientas…");
-        assert_eq!(subtitle(&job(Status::DOWNLOADING), 0, NOW, true), "YouTube · preparando…");
+        assert_eq!(subtitle(&q, 2, NOW, false).1, "YouTube · reintento en 12 s");
+        assert_eq!(subtitle(&q, 2, NOW, true).1, "YouTube · reintento en 12 s", "the retry wins over tools busy");
+        assert_eq!(subtitle(&job(Status::QUEUED), 1, NOW, true).1, "YouTube · actualizando herramientas…");
+        assert_eq!(subtitle(&job(Status::DOWNLOADING), 0, NOW, true).1, "YouTube · preparando…");
 
         let mut d = job(Status::DONE);
         d.created = NOW - 5 * 60_000;
         d.bytes = 12_582_912;
-        assert_eq!(subtitle(&d, 0, NOW, false), "✓ Listo · hace 5 min · 12.0 MB");
+        assert_eq!(subtitle(&d, 0, NOW, false).1, "✓ Listo · hace 5 min · 12.0 MB");
         d.bytes = -1;
-        assert_eq!(subtitle(&d, 0, NOW, false), "✓ Listo · hace 5 min");
+        assert_eq!(subtitle(&d, 0, NOW, false).1, "✓ Listo · hace 5 min");
         d.message = ALREADY_THERE.into();
-        assert_eq!(subtitle(&d, 0, NOW, false), "✓ Ya estaba en la carpeta · hace 5 min");
+        assert_eq!(subtitle(&d, 0, NOW, false).1, "✓ Ya estaba en la carpeta · hace 5 min");
         d.message.clear();
         d.created = NOW - 20_000;
-        assert_eq!(subtitle(&d, 0, NOW, false), "✓ Listo · ahora");
+        assert_eq!(subtitle(&d, 0, NOW, false).1, "✓ Listo · ahora");
         d.created = NOW - 3 * 3_600_000;
-        assert_eq!(subtitle(&d, 0, NOW, false), "✓ Listo · hace 3 h");
+        assert_eq!(subtitle(&d, 0, NOW, false).1, "✓ Listo · hace 3 h");
         d.published = "20261220".into();
         d.author = "horse dentist".into();
         assert_eq!(posted_by(&d), " · publicado 20/12/2026 por horse dentist");
@@ -501,13 +555,14 @@ mod tests {
         assert_eq!(posted_by(&d), "");
 
         let mut f = job(Status::FAILED);
-        assert_eq!(subtitle(&f, 0, NOW, false), "✕ Falló");
+        assert_eq!(subtitle(&f, 0, NOW, false), (GlyphKind::Cross, "Falló".to_string()));
         f.message = "No deja bajar este video fuera de su página".into();
-        assert_eq!(subtitle(&f, 0, NOW, false), "✕ No deja bajar este video fuera de su página");
-        assert_eq!(subtitle(&job(Status::CANCELLED), 0, NOW, false), "Cancelado");
+        assert_eq!(subtitle(&f, 0, NOW, false).1, "No deja bajar este video fuera de su página");
+        assert_eq!(subtitle(&job(Status::CANCELLED), 0, NOW, false).1, "Cancelado");
         let mut gone = job(Status::DONE);
         gone.missing = true;
-        assert!(subtitle(&gone, 0, NOW, false).starts_with("✕ "));
+        assert_eq!(subtitle(&gone, 0, NOW, false).0, GlyphKind::Cross);
+        assert!(subtitle(&gone, 0, NOW, false).1.starts_with("El video ya no está"));
 
         let tones: Vec<Tone> = [Status::QUEUED, Status::DOWNLOADING, Status::DONE, Status::FAILED, Status::CANCELLED]
             .iter()
@@ -530,36 +585,34 @@ mod tests {
         let done2 = Notice { kind: NoticeKind::ALREADY_DONE, links: vec![la.clone(), lb.clone()] };
         let before1 = Notice { kind: NoticeKind::COPIED_BEFORE, links: vec![la.clone()] };
         let before2 = Notice { kind: NoticeKind::COPIED_BEFORE, links: vec![la.clone(), lb] };
-        assert_eq!(done1.text(), "Ya descargado: X 1");
-        assert_eq!(done2.text(), "2 enlaces ya descargados");
-        assert_eq!(done1.action(), "Bajar de nuevo");
-        assert_eq!(before1.text(), "Copiado antes de abrir InstaTray: X 1");
-        assert_eq!(before2.text(), "2 enlaces copiados antes de abrir InstaTray");
+        assert_eq!(notice_action(done1.kind), "Bajar de nuevo");
         assert_eq!(headline(&done1), "Ya lo habías descargado");
         assert_eq!(headline(&before1), "Copiado antes de abrir InstaTray");
         assert_eq!(headline(&done2), "2 enlaces ya descargados");
+        assert_eq!(headline(&before2), "2 enlaces copiados antes de abrir InstaTray");
         assert_eq!(detail(&done1, |_| Some("Mi video".into())), "X · Mi video");
         assert_eq!(detail(&done1, |_| None), "X · 1");
         assert_eq!(detail(&done2, |_| Some("t".into())), "X");
-        assert_eq!(before1.action(), "Descargar");
+        assert_eq!(notice_action(before1.kind), "Descargar");
 
         // English: labels, ordinal, relative time, dates
         lang::force(true);
         assert_eq!(Action::TOP.text(), "Move to top");
         assert_eq!(t(filter_label(Filter::FAILED)), "Failed");
-        assert!(subtitle(&job(Status::QUEUED), 2, NOW, false).ends_with("queued (2nd)"));
+        assert!(subtitle(&job(Status::QUEUED), 2, NOW, false).1.ends_with("queued (2nd)"));
         let mut d_en = job(Status::DONE);
         d_en.created = NOW - 5 * 60_000;
-        assert!(subtitle(&d_en, 0, NOW, false).contains("Done · 5 min ago"));
-        assert_eq!(subtitle(&job(Status::QUEUED), 1, NOW, true), "YouTube · updating tools…");
-        assert_eq!(done1.text(), "Already downloaded: X 1");
-        assert_eq!(done1.action(), "Download again");
-        assert_eq!(footer_label(DETAILS, false, false), "Details ▸");
+        assert!(subtitle(&d_en, 0, NOW, false).1.contains("Done · 5 min ago"));
+        assert_eq!(subtitle(&job(Status::QUEUED), 1, NOW, true).1, "YouTube · updating tools…");
+        assert_eq!(headline(&done1), "You already downloaded it");
+        assert_eq!(notice_action(done1.kind), "Download again");
+        assert_eq!(footer_label(DETAILS, false, false), (GlyphKind::None, "Details ▸".to_string()));
         assert_eq!(published_date("20261220"), "Dec 20, 2026");
         assert_eq!(t(sort_label(Sort::NEWEST)), "Newest");
         lang::force(false);
         assert_eq!(Action::TOP.text(), "Poner primero");
-        assert_eq!(footer_label(PAUSE, true, false), "▶ Reanudar");
+        assert_eq!(footer_label(PAUSE, true, false), (GlyphKind::Play, "Reanudar".to_string()));
+        assert_eq!(footer_label(PAUSE, false, false).0, GlyphKind::Pause);
         assert_eq!(published_date("x"), "x");
     }
 
@@ -595,6 +648,43 @@ mod tests {
         (a.id, b.id, c.id) = (1, 2, 3);
         let q = [&a, &b, &c];
         assert_eq!((queue_position(&q, 2), queue_position(&q, 3), queue_position(&q, 9)), (1, 2, 0));
+    }
+
+    #[test]
+    fn details_and_menu() {
+        use Action::{ACTIONS, DELETE, OPEN_PAGE, RETRY};
+        let _l = LANG.lock().unwrap();
+        lang::force(false);
+        let mut f = job(Status::FAILED);
+        f.message = "Falló".into();
+        f.files = vec!["/v/a.mp4".into(), "/v/b.mp4".into()];
+        let text = details_text(&f, NOW, "");
+        assert!(text.starts_with("https://youtu.be/FAILED\n"), "{text}");
+        assert!(text.contains(" — Falló\nArchivo: /v/a.mp4, /v/b.mp4\n\n(sin salida todavía"), "{text}");
+        assert!(details_text(&job(Status::DONE), NOW, "[download] 100%").ends_with("\n\n[download] 100%"));
+
+        let menu = row_menu(&f);
+        let cmds: Vec<MenuCmd> = menu.iter().map(|(c, _)| *c).collect();
+        assert_eq!(
+            cmds,
+            [
+                MenuCmd::Act(OPEN_PAGE),
+                MenuCmd::Act(RETRY),
+                MenuCmd::Act(DELETE),
+                MenuCmd::Act(ACTIONS),
+                MenuCmd::None,
+                MenuCmd::CopyLink,
+                MenuCmd::Details
+            ]
+        );
+        assert!(menu[4].1.separator && !menu[0].1.separator);
+        assert_eq!((menu[0].1.label.as_str(), menu[3].1.label.as_str()), ("Abrir página", "Acciones…"));
+        assert_eq!(row_menu(&job(Status::DOWNLOADING)).len(), 6, "no blue button while downloading");
+
+        assert_eq!(quality_text(Quality::BEST), "Máxima");
+        assert_eq!(quality_text(Quality::P2160), "2160p (4K)");
+        assert_eq!(quality_text(Quality::P720), "720p");
+        assert_eq!((height_text(1080), height_text(0)), ("1080p".to_string(), "No se pudo leer".to_string()));
     }
 
     #[test]

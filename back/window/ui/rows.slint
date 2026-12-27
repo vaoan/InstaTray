@@ -5,17 +5,24 @@ import { Theme, Glass, Fonts, Grid } from "theme.slint";
 import { Glyph, GlyphKind } from "glyph.slint";
 import { PillButton, IconButton, ProgressBar } from "widgets.slint";
 
+// The grey line's colour: green when done, red when it failed or the file is gone, grey otherwise.
+export enum Tone { normal, ok, bad, muted }
+
+// The row's progress bar: none, a known percentage, or the block that sweeps until the tool reports one.
+export enum Bar { none, determinate, indeterminate }
+
+// The row's buttons: the blue one, the plain one, the icon-only ✕ / 🗑, and ⋯ (Acciones).
+export enum RowButton { primary, secondary, dismiss, actions }
+
 export struct RowData {
     id: int,
     title: string,
     subtitle: string,
     // a mark drawn before the subtitle (✕ of failures: not in every system font)
     mark: GlyphKind,
-    // 0 normal, 1 ok (green), 2 bad (red), 3 muted
-    tone: int,
+    tone: Tone,
     tile: image,
-    // 0 none, 1 determinate, 2 indeterminate
-    bar: int,
+    bar: Bar,
     fraction: float,
     primary-label: string,
     primary-glyph: GlyphKind,
@@ -32,8 +39,7 @@ export component JobRow inherits Rectangle {
     in property <string> actions-tip;
     in property <int> index;
     in property <int> count;
-    // which: 0 primary, 1 secondary, 2 dismiss, 3 actions
-    callback button(int);
+    callback button(RowButton);
     // a click on the row itself: shift extends, toggle (⌘ / Ctrl) adds or takes it out
     callback pressed(bool /* shift */, bool /* toggle */);
     callback double-clicked();
@@ -59,7 +65,7 @@ export component JobRow inherits Rectangle {
     property <length> text-x: 14px + 28px + 12px;
     // text and progress bar end before the ⋯ button, the leftmost column
     property <length> text-w: actions-x - 12px - text-x;
-    property <bool> with-bar: data.bar != 0;
+    property <bool> with-bar: data.bar != Bar.none;
 
     if data.selected: Rectangle {
         x: 6.5px;
@@ -119,7 +125,7 @@ export component JobRow inherits Rectangle {
         width: 10px;
         height: 10px;
         kind: data.mark;
-        ink: data.tone == 2 ? Theme.c.bad : Theme.c.secondary;
+        ink: data.tone == Tone.bad ? Theme.c.bad : Theme.c.secondary;
     }
     Text {
         x: text-x + (data.mark != GlyphKind.none ? 13px : 0px);
@@ -127,7 +133,7 @@ export component JobRow inherits Rectangle {
         width: text-w - (data.mark != GlyphKind.none ? 13px : 0px);
         text: data.subtitle;
         font-size: Fonts.small;
-        color: data.tone == 1 ? Theme.c.ok : data.tone == 2 ? Theme.c.bad : Theme.c.secondary;
+        color: data.tone == Tone.ok ? Theme.c.ok : data.tone == Tone.bad ? Theme.c.bad : Theme.c.secondary;
         overflow: elide;
     }
 
@@ -136,7 +142,7 @@ export component JobRow inherits Rectangle {
         y: 42px;
         width: text-w;
         fraction: data.fraction;
-        indeterminate: data.bar == 2;
+        indeterminate: data.bar == Bar.indeterminate;
     }
 
     IconButton {
@@ -148,7 +154,7 @@ export component JobRow inherits Rectangle {
         hover-ink: Theme.c.text;
         tip: actions-tip;
         tab-stop: false;
-        clicked => { root.button(3); }
+        clicked => { root.button(RowButton.actions); }
     }
 
     IconButton {
@@ -160,7 +166,7 @@ export component JobRow inherits Rectangle {
         hover-ink: Theme.c.bad;
         tip: data.dismiss-tip;
         tab-stop: false;
-        clicked => { root.button(2); }
+        clicked => { root.button(RowButton.dismiss); }
     }
 
     if data.has-primary: PillButton {
@@ -172,7 +178,7 @@ export component JobRow inherits Rectangle {
         glyph: data.primary-glyph;
         primary: true;
         tab-stop: false;
-        clicked => { root.button(0); }
+        clicked => { root.button(RowButton.primary); }
     }
     PillButton {
         x: second-x;
@@ -182,6 +188,6 @@ export component JobRow inherits Rectangle {
         text: data.secondary-label;
         glyph: data.secondary-glyph;
         tab-stop: false;
-        clicked => { root.button(1); }
+        clicked => { root.button(RowButton.secondary); }
     }
 }

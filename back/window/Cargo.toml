@@ -15,7 +15,7 @@ name = "instatray-window"
 path = "src/main.rs"
 
 [dependencies]
-instatray = { path = "../app" }
+instatray-shared = { path = "../shared" }
 instatray-engine = { path = "../engine" }
 instatray-icon = { path = "../icon" }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -29,6 +29,8 @@ rfd = { version = "0.15", default-features = false }
 windows-sys = { version = "0.60", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+# the real back, only for tests/channel.rs (the window against the back's own channel code)
+instatray = { path = "../app" }
 regex = "1"
 # Slint's headless testing platform (same release as slint): the UI tests drive the real windows with no screen
 i-slint-backend-testing = "=1.19.1"

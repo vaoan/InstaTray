@@ -19,55 +19,50 @@ use crate::tools::Tools;
 
 /// See `fetch::planned_height`.
 pub(crate) fn planned_height(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result<u32, Cancelled> {
-    if r.link.site.engine() == Engine::GALLERY_DL || tools.yt_dlp().is_none() {
-        return Ok(0);
-    }
-    let Ok(cookies) = CookieCopy::of(r) else { return Ok(0) };
-    let cmd = commands::planned_height(r, tools, cookies.file());
-    let limit = r.limit.unwrap_or(Duration::from_secs(60));
-    match run_quietly(&cmd, &tools.environment(), limit, cancel) {
-        Ok(out) => Ok(last_number(&out)),
-        Err(Quiet::Cancelled) => Err(Cancelled),
-        Err(Quiet::Io) => Ok(0),
-    }
+    let out = ask(r, tools, cancel, commands::planned_height, Duration::from_secs(60))?;
+    Ok(out.map_or(0, |out| last_number(&out)))
 }
 
 /// See `fetch::details`.
 pub(crate) fn details(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result<Option<fetch::Details>, Cancelled> {
-    if r.link.site.engine() == Engine::GALLERY_DL || tools.yt_dlp().is_none() {
-        return Ok(None);
-    }
-    let Ok(cookies) = CookieCopy::of(r) else {
-        return Ok(None);
-    };
-    let cmd = commands::details(r, tools, cookies.file());
-    let limit = r.limit.unwrap_or(Duration::from_secs(45));
-    match run_quietly(&cmd, &tools.environment(), limit, cancel) {
-        Ok(out) => Ok(jre::split_r(&out).into_iter().rev().find_map(|line| {
+    let out = ask(r, tools, cancel, commands::details, Duration::from_secs(45))?;
+    Ok(out.and_then(|out| {
+        jre::split_r(&out).into_iter().rev().find_map(|line| {
             let (date, author) = line.split_once('\t')?;
             let date = jre::strip(date);
             // the answer line: a date or yt-dlp's "NA" before the tab (anything else is noise)
             let published = fetch::upload_date(Some(date));
             (published.is_some() || date == "NA")
                 .then(|| fetch::Details { published, author: fetch::author(Some(author)) })
-        })),
-        Err(Quiet::Cancelled) => Err(Cancelled),
-        Err(Quiet::Io) => Ok(None),
-    }
+        })
+    }))
 }
 
 /// See `fetch::published_date`.
 pub(crate) fn published_date(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result<Option<String>, Cancelled> {
+    let out = ask(r, tools, cancel, commands::published_date, Duration::from_secs(45))?;
+    Ok(out.and_then(|out| jre::split_r(&out).into_iter().rev().find_map(|l| fetch::upload_date(Some(l)))))
+}
+
+/// A command line of `commands` asking yt-dlp something without downloading.
+type Question = fn(&Request, &dyn Tools, Option<&Path>) -> Vec<String>;
+
+/// yt-dlp's output to a question (with the request's cookies, within its limit or `default_limit`), or None when it
+/// can't be asked or the run failed: gallery-dl sites, no yt-dlp, no cookie copy, the tool not starting.
+fn ask(
+    r: &Request,
+    tools: &dyn Tools,
+    cancel: &Cancel,
+    question: Question,
+    default_limit: Duration,
+) -> Result<Option<String>, Cancelled> {
     if r.link.site.engine() == Engine::GALLERY_DL || tools.yt_dlp().is_none() {
         return Ok(None);
     }
-    let Ok(cookies) = CookieCopy::of(r) else {
-        return Ok(None);
-    };
-    let cmd = commands::published_date(r, tools, cookies.file());
-    let limit = r.limit.unwrap_or(Duration::from_secs(45));
-    match run_quietly(&cmd, &tools.environment(), limit, cancel) {
-        Ok(out) => Ok(jre::split_r(&out).into_iter().rev().find_map(|l| fetch::upload_date(Some(l)))),
+    let Ok(cookies) = CookieCopy::of(r) else { return Ok(None) };
+    let cmd = question(r, tools, cookies.file());
+    match run_quietly(&cmd, &tools.environment(), r.limit.unwrap_or(default_limit), cancel) {
+        Ok(out) => Ok(Some(out)),
         Err(Quiet::Cancelled) => Err(Cancelled),
         Err(Quiet::Io) => Ok(None),
     }

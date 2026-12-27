@@ -1,11 +1,16 @@
 // Everything the Rust side uses, in one compiled unit (build.rs). A new window goes in its own file and is
 // exported here.
 
-export { Theme, Fonts, Glass, Anim, Colors } from "theme.slint";
+export { Theme, ThemeMode, Fonts, Glass, Anim, Colors } from "theme.slint";
 export { GlyphKind } from "glyph.slint";
 export { MenuEntry } from "widgets.slint";
-export { RowData } from "rows.slint";
+export { RowData, Tone, Bar, RowButton } from "rows.slint";
 export { Question } from "confirm.slint";
 export { DownloadsWindow, ChipData, FooterItem } from "downloads.slint";
-export { SettingsWindow, PickRow, CookieLine } from "settings.slint";
+export {
+    SettingsWindow,
+    PickRow,
+    CookieLine,
+    PrefSwitch,
+} from "settings.slint";
 export { ActionsWindow } from "actions.slint";

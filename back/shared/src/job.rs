@@ -1,12 +1,14 @@
-//! One download request: what was asked, what happened, and the tool's output for "Detalles". (Port of Job.java
-//! plus the parts of JobView.java the back uses: Filter, Notice, ordered, `ALREADY_THERE`.)
+//! One download request: what was asked, what happened, and the tool's output for "Detalles"; plus what the
+//! window's list is made of: Filter (the chips), Notice (links the watcher skipped), ordered, `ALREADY_THERE`.
+//! (Port of Job.java and JobView.java.) jobs.tsv, the saved list, is the back's (app/src/jobline.rs).
 //!
 //! A Job is shared (Arc) between the queue's worker, the channel and the tray; its changing part sits behind one
 //! mutex (`state()`), taken briefly.
 
 use crate::lang::{self, t};
-use instatray_engine::{links, Link, Site};
+use instatray_engine::Link;
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -92,8 +94,6 @@ impl Filter {
 
 /// Job.message of a download that finished without new data: its files were already in the folder.
 pub const ALREADY_THERE: &str = lang::key("Ya estaba en la carpeta");
-/// Job.message of a job put back in the queue at start.
-pub const RESUMED: &str = "Retomado al abrir InstaTray";
 
 const MAX_OUTPUT_LINES: usize = 400;
 static IDS: AtomicU64 = AtomicU64::new(0);
@@ -203,6 +203,11 @@ impl Job {
         self.state().is_finished()
     }
 
+    /// The download's first file (the video, for single-video posts), if it saved any.
+    pub fn first_file(&self) -> Option<PathBuf> {
+        self.state().files.first().map(PathBuf::from)
+    }
+
     pub fn add_output(&self, line: &str) {
         let mut out = self.output.lock().unwrap();
         if out.len() >= MAX_OUTPUT_LINES {
@@ -223,57 +228,6 @@ impl Job {
         let s = self.state();
         status_text(&s, crate::time::now_ms())
     }
-
-    // ------------------------------------------------------------ persistence (one TSV line per job)
-
-    pub fn to_line(&self) -> String {
-        let s = self.state();
-        [
-            self.created_at.to_string(),
-            self.link.key.clone(),
-            self.link.url.clone(),
-            self.link.site.name().to_string(),
-            s.status.name().to_string(),
-            clean(&s.message),
-            clean(&s.files.join("|")),
-            clean(&s.page),
-            clean(&s.title),
-            clean(&s.published),
-            clean(&s.author),
-        ]
-        .join("\t")
-    }
-
-    /// Jobs still queued or downloading when the app quit come back as QUEUED and are resumed.
-    pub fn from_line(line: &str) -> Option<JobRef> {
-        let f: Vec<&str> = line.split('\t').collect();
-        if f.len() < 7 {
-            return None;
-        }
-        let site = Site::from_name(f[3])?;
-        let created: i64 = f[0].parse().ok()?;
-        let st = Status::parse(f[4])?;
-        let job = Job::new(Link::new(site, f[1].to_string(), f[2].to_string()), created);
-        {
-            let mut s = job.state();
-            s.status = if st == Status::DOWNLOADING { Status::QUEUED } else { st };
-            s.message = if s.is_finished() { f[5].to_string() } else { RESUMED.to_string() };
-            s.files = if f[6].is_empty() { Vec::new() } else { f[6].split('|').map(String::from).collect() };
-            if f.len() > 7 {
-                s.page = f[7].to_string();
-            }
-            if f.len() > 8 {
-                s.title = f[8].to_string();
-            }
-            if f.len() > 9 {
-                s.published = f[9].to_string();
-            }
-            if f.len() > 10 {
-                s.author = f[10].to_string();
-            }
-        }
-        Some(job)
-    }
 }
 
 pub fn status_text(s: &JobState, now: i64) -> String {
@@ -284,10 +238,6 @@ pub fn status_text(s: &JobState, now: i64) -> String {
         return lang::f("Reintento en %d s", &[&((s.not_before - now) / 1000).max(1)]);
     }
     t(s.status.label())
-}
-
-fn clean(s: &str) -> String {
-    s.replace(['\t', '\n', '\r'], " ")
 }
 
 /// What is downloading and waiting (in queue order), then finished jobs, newest first.
@@ -331,68 +281,14 @@ pub struct Notice {
     pub links: Vec<Link>,
 }
 
-impl Notice {
-    /// One line (the control channel's "notice").
-    pub fn text(&self) -> String {
-        let l = &self.links[0];
-        let id = links::short_key(&l.key);
-        let n = self.links.len();
-        match self.kind {
-            NoticeKind::ALREADY_DONE if n > 1 => lang::f("%d enlaces ya descargados", &[&n]),
-            NoticeKind::ALREADY_DONE => lang::f("Ya descargado: %s %s", &[&crate::names::label(l), &id]),
-            NoticeKind::COPIED_BEFORE if n > 1 => lang::f("%d enlaces copiados antes de abrir InstaTray", &[&n]),
-            NoticeKind::COPIED_BEFORE => {
-                lang::f("Copiado antes de abrir InstaTray: %s %s", &[&crate::names::label(l), &id])
-            }
-        }
-    }
-
-    pub fn action(&self) -> String {
-        match self.kind {
-            NoticeKind::ALREADY_DONE => t("Bajar de nuevo"),
-            NoticeKind::COPIED_BEFORE => t("Descargar"),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use instatray_engine::Site;
 
     #[test]
-    fn tsv_round_trip_and_old_lines() {
-        let line = "1700000000000\tyt:abc\thttps://youtu.be/abc\tYOUTUBE\tDONE\tok\t/a.mp4|/b.mp4\t\tPan casero\t20261220\thorse dentist";
-        let j = Job::from_line(line).unwrap();
-        assert_eq!(j.to_line(), line);
-        let s = j.snapshot();
-        assert_eq!(s.files, vec!["/a.mp4", "/b.mp4"]);
-        assert!(s.has_published());
-        assert!(s.has_author() && s.author == "horse dentist");
-        // 10 columns (before the author): not known yet
-        let ten = Job::from_line(&line[..line.rfind('\t').unwrap()]).unwrap().snapshot();
-        assert!(ten.author.is_empty() && !ten.has_author() && ten.has_published());
-        let old = Job::from_line("1\tyt:abc\thttps://youtu.be/abc\tYOUTUBE\tDOWNLOADING\tx\t").unwrap();
-        let s = old.snapshot();
-        assert_eq!(s.status, Status::QUEUED);
-        assert_eq!(s.message, RESUMED);
-        assert!(s.files.is_empty() && s.title.is_empty() && s.published.is_empty());
-        assert!(Job::from_line("1\ta\tb\tNOPE\tDONE\t\t").is_none());
-        assert!(Job::from_line("short").is_none());
-        // 8 columns (before the title): the pasted page
-        let eight =
-            Job::from_line("1\tyt:abc\thttps://youtu.be/abc\tYOUTUBE\tDONE\t\t/v/a.mp4\thttps://page.example/x")
-                .unwrap();
-        assert_eq!(eight.snapshot().page, "https://page.example/x");
-        assert_eq!(eight.snapshot().title, "");
-        let j2 = Job::from_line(line).unwrap();
-        assert_ne!(j.id, j2.id);
-    }
-
-    #[test]
-    fn clean_and_output() {
+    fn output_keeps_the_last_lines() {
         let j = Job::new(Link::new(Site::YOUTUBE, "yt:a".into(), "https://youtu.be/a".into()), 5);
-        j.state().title = "a\tb\nc".into();
-        assert!(j.to_line().ends_with("\ta b c\t\t"));
         for i in 0..410 {
             j.add_output(&i.to_string());
         }

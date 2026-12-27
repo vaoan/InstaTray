@@ -1,8 +1,8 @@
-//! The interface language, applied to both halves: the texts Rust builds (`instatray::lang`, the back's tables) and
+//! The interface language, applied to both halves: the texts Rust builds (`instatray_shared::lang`, the back's tables) and
 //! the fixed texts of the .slint files (@tr, the same tables bundled by build.rs). Ajustes → Idioma ("language":
 //! system/es/en; "system" = Spanish only if the system's first preferred language is Spanish, like the back).
 
-use instatray::lang;
+use instatray_shared::lang;
 use std::cell::Cell;
 
 thread_local! {

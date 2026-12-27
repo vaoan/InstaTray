@@ -7,11 +7,12 @@
 //! - downloads.rs: the window's behaviour; ui/*.slint: its look (theme.slint = Liquid Glass, widgets.slint).
 //! - settings.rs / `settings_view.rs`: Ajustes (behaviour / what it says, tested); actions.rs / `actions_view.rs`: the
 //!   Acciones of a row; form.slint: their cards and rows; placement.rs: where they open, how tall.
-//! - front.rs: the process (connect, show/hide, quit); look.rs: the language; theme.rs: the palettes.
+//! - front.rs: the process (connect, show/hide, quit); look.rs: the language; theme.rs: the palettes; frame.rs: what
+//!   every window shares (its look, the choices followed after each state, the yes/no sheet).
 //! - preview.rs: `--preview DIR`, pictures drawn headless.
 
 // the code Slint generates from ui/*.slint (its paths are fully qualified on purpose)
-#[allow(unused_qualifications)]
+#[expect(unused_qualifications, reason = "Slint's generated code names its paths in full")]
 mod generated {
     slint::include_modules!();
 }
@@ -62,12 +63,36 @@ macro_rules! window_slot {
         pub fn is_open() -> bool {
             CURRENT.with(|c| c.borrow().is_some())
         }
+
+        /// Hides the window and lets it go once the current event is over (never from inside its own callback).
+        pub fn close() {
+            with(|w| {
+                let _ = w.ui.hide();
+            });
+            slint::Timer::single_shot(std::time::Duration::ZERO, forget);
+        }
     };
+}
+
+/// Closing the window (its own close-window callback: ⌘W, Esc where it has them; or the system's close button)
+/// runs the owner's `on_close`; the system's request is answered with `response`.
+macro_rules! close_with {
+    ($owner:expr, $response:expr) => {{
+        on!($owner, on_close_window, |o| (o.on_close.borrow().clone())());
+        let w = std::rc::Rc::downgrade($owner);
+        $owner.ui.window().on_close_requested(move || {
+            if let Some(o) = w.upgrade() {
+                (o.on_close.borrow().clone())();
+            }
+            $response
+        });
+    }};
 }
 
 pub mod actions;
 pub mod actions_view;
 pub mod downloads;
+pub mod frame;
 pub mod front;
 pub mod glass;
 pub mod look;

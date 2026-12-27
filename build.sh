@@ -13,7 +13,7 @@ export PATH="$(dirname "$CARGO"):$PATH" # rustup's cargo finds rustc next to it
 (cd back && "$CARGO" build -q --release -p instatray -p instatray-window -p instatray-icon)
 REL=back/target/release
 
-# Icon: render PNGs (instatray-icon, the port of AeroIcon's), pack with iconutil
+# Icon: render PNGs (instatray-icon), pack with iconutil
 "$REL/instatray-icon" iconset build/InstaTray.iconset
 iconutil -c icns build/InstaTray.iconset -o build/InstaTray.icns
 cp build/InstaTray.iconset/icon_512x512@2x.png icon.png
@@ -34,6 +34,7 @@ cp build/InstaTray.icns "$APP/Resources/"
 # Launcher checks/installs the requirements (Homebrew, yt-dlp, gallery-dl, ffmpeg, deno) and starts the back detached
 cp src/launcher.sh "$APP/MacOS/InstaTray"
 cp src/setup.command "$APP/Resources/setup.command"
+cp src/common.sh "$APP/Resources/common.sh" # sourced by both
 chmod +x "$APP/MacOS/InstaTray" "$APP/Resources/setup.command"
 
 cat > "$APP/Info.plist" <<EOF
@@ -60,11 +61,12 @@ echo "Built $(pwd)/InstaTray.app"
 
 # Windows package, zipped. At the top only "Install InstaTray.cmd" (user asked: obvious what to click, and no
 # .ps1 files, which nobody knows how to open); the two programs, the .ico and the uninstaller go in files/. Names in English (user asked).
-# Each .cmd = windows/header.cmd + its PowerShell script, with CRLF line ends (cmd needs them).
+# Each .cmd = windows/header.cmd + windows/common.ps1 (shared by both) + its PowerShell script, with CRLF line ends
+# (cmd needs them).
 WIN=dist/InstaTray-Windows
 rm -rf dist
 mkdir -p "$WIN/files"
-windows_cmd() { cat windows/header.cmd "$1" | awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' > "$2"; }
+windows_cmd() { cat windows/header.cmd windows/common.ps1 "$1" | awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' > "$2"; }
 windows_cmd windows/install.ps1 "$WIN/Install InstaTray.cmd"
 windows_cmd windows/uninstall.ps1 "$WIN/files/Uninstall InstaTray.cmd"
 # the back and the window for Windows, cross-built (mingw-w64 from Homebrew links them); names as install.ps1 expects

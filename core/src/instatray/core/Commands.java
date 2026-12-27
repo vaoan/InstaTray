@@ -90,6 +90,16 @@ final class Commands {
         return cmd;
     }
 
+    /**
+     * The end of the questions asked without downloading (height, details, date): a catch-all's first item only, the
+     * cookies, the URL.
+     */
+    private static List<String> questionTail(List<String> cmd, Fetch.Request r, Path cookiesCopy) {
+        if (catchAll(r.link().site())) cmd.addAll(List.of("--playlist-items", "1"));
+        if (cookiesCopy != null) cmd.addAll(List.of("--cookies", cookiesCopy.toString()));
+        return endingWithUrl(cmd, r);
+    }
+
     /** The same sort in the download and in the question about its height, or the answer would be another format. */
     private static final String CODEC_ORDER = "vcodec:h264,res,acodec:aac";
 
@@ -98,27 +108,21 @@ final class Commands {
         List<String> cmd = new ArrayList<>(List.of(tools.ytDlp(), "--no-warnings", "--no-playlist",
                 "-f", r.quality().ytDlpFormat(), "-S", CODEC_ORDER,
                 "--print", "%(height)s"));
-        if (catchAll(r.link().site())) cmd.addAll(List.of("--playlist-items", "1"));
-        if (cookiesCopy != null) cmd.addAll(List.of("--cookies", cookiesCopy.toString()));
-        return endingWithUrl(cmd, r);
+        return questionTail(cmd, r, cookiesCopy);
     }
 
     /** The command line of {@link Fetch#publishedDate}: only the upload date, nothing downloaded. */
     static List<String> publishedDate(Fetch.Request r, Tools tools, Path cookiesCopy) {
         List<String> cmd = new ArrayList<>(List.of(tools.ytDlp(), "--no-warnings", "--no-playlist",
                 "--skip-download", "--print", "%(upload_date)s"));
-        if (catchAll(r.link().site())) cmd.addAll(List.of("--playlist-items", "1"));
-        if (cookiesCopy != null) cmd.addAll(List.of("--cookies", cookiesCopy.toString()));
-        return endingWithUrl(cmd, r);
+        return questionTail(cmd, r, cookiesCopy);
     }
 
     /** The command line of {@link Fetch#details}: "date TAB author" on one line, nothing downloaded. */
     static List<String> details(Fetch.Request r, Tools tools, Path cookiesCopy) {
         List<String> cmd = new ArrayList<>(List.of(tools.ytDlp(), "--no-warnings", "--no-playlist",
                 "--skip-download", "--print", "%(upload_date)s\t" + Fetch.AUTHOR_FIELDS));
-        if (catchAll(r.link().site())) cmd.addAll(List.of("--playlist-items", "1"));
-        if (cookiesCopy != null) cmd.addAll(List.of("--cookies", cookiesCopy.toString()));
-        return endingWithUrl(cmd, r);
+        return questionTail(cmd, r, cookiesCopy);
     }
 
     /** "name.%(ext)s" → "name [tag].%(ext)s". */

@@ -31,7 +31,7 @@ pub fn fit_shown<C: ComponentHandle + 'static>(ui: &C, content: f32, min_width: 
     });
 }
 
-/// `pack()` capped at the screen: the window's height becomes min(content, screen); its width stays at least
+/// Sized to its content, capped at the screen: the window's height becomes min(content, screen); its width stays at least
 /// `min_width` (winit may first show it at its minimum); after growing it is moved up if its bottom would leave the
 /// screen.
 pub fn fit(w: &slint::Window, content: f32, min_width: f32, set_cap: impl Fn(f32)) {
@@ -53,7 +53,7 @@ pub fn fit(w: &slint::Window, content: f32, min_width: f32, set_cap: impl Fn(f32
     }
 }
 
-/// Centred over the owner (setLocationRelativeTo), its top kept on screen.
+/// Centred over the owner, its top kept on screen.
 pub fn center_over(w: &slint::Window, owner: &slint::Window) {
     let scale = owner.scale_factor();
     let (op, os) = (owner.position().to_logical(scale), owner.size().to_logical(scale));

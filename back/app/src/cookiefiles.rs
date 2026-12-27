@@ -3,12 +3,12 @@
 //! the macOS privacy prompt: never from a thread that answers the window right away.
 
 use crate::hosts::CookieRow;
-use crate::lang::{self, t};
-use crate::names;
 use crate::prefs::Prefs;
-use instatray_engine::{cookies, Link, Site};
+use instatray_engine::fetch::Request;
+use instatray_engine::{cookies, Link, Quality, Site};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub struct CookieFiles {
     prefs: Arc<Prefs>,
@@ -18,10 +18,6 @@ pub struct CookieFiles {
 impl CookieFiles {
     pub fn new(prefs: Arc<Prefs>, downloads: PathBuf) -> CookieFiles {
         CookieFiles { prefs, downloads }
-    }
-
-    pub fn downloads(&self) -> &PathBuf {
-        &self.downloads
     }
 
     /// The file picked for the site in Ajustes, while it still exists.
@@ -40,28 +36,22 @@ impl CookieFiles {
         chosen.or_else(|| cookies::for_link(&self.downloads, link))
     }
 
+    /// A question to the site about the link that downloads nothing (its details, the height a download would
+    /// get): with the link's cookies, or private videos answer nothing.
+    pub fn probe_request(&self, link: &Link, timeout: Duration, quality: Quality) -> Request {
+        Request::new(link.clone(), self.prefs.videos_dir(), None, self.of_link(link), Some(timeout), quality, 1)
+    }
+
     /// One row per named site for Ajustes → Cookies.
     pub fn rows(&self) -> Vec<CookieRow> {
         Site::named()
             .iter()
             .map(|&site| CookieRow {
                 site,
-                name: names::display(site),
                 file: self.of(site),
                 chosen: self.chosen(site).is_some(),
                 on: self.prefs.site_on(site),
             })
             .collect()
-    }
-
-    /// "Cookies: Instagram, YouTube"
-    pub fn summary(&self) -> String {
-        let with: Vec<String> =
-            Site::named().iter().filter(|&&s| self.of(s).is_some()).map(|&s| names::display(s)).collect();
-        if with.is_empty() {
-            t("Cookies: ninguna en Descargas")
-        } else {
-            lang::f("Cookies: %s", &[&with.join(", ")])
-        }
     }
 }

@@ -1,5 +1,5 @@
-//! The window's search, run by the back (PROTOCOL.md, "Filters"). (Port of JobQuery.java.) One box of plain
-//! words, understood as
+//! The window's search, run by the back (PROTOCOL.md, "Filters"); the window words its summary line with
+//! `summary_line`. (Port of JobQuery.java.) One box of plain words, understood as
 //! - a site name ("youtube", "tiktok", "x"…): only those sites (several = any of them);
 //! - a time word: hoy/today, ayer/yesterday, semana/week (7 days), mes/month (30 days), año/year (365 days);
 //! - borrados/borrado/missing: finished downloads whose file is gone;
@@ -95,13 +95,12 @@ pub struct Menus {
 /// Most authors a menu lists (the most frequent; the chosen one always): the search box reaches the rest (@name).
 pub const MAX_AUTHORS: usize = 50;
 
-/// shown: the rows to list, in order; counts: per chip, with the search and menus applied; summary: "" when no
-/// search and no menu; sites / authors: what each menu offers, with how many rows each would show (the search,
-/// the other menu applied; the chip not), most first.
+/// shown: the rows to list, in order; counts: per chip, with the search and menus applied; sites / authors: what
+/// each menu offers, with how many rows each would show (the search, the other menu applied; the chip not), most
+/// first.
 pub struct QueryResult {
     pub shown: Vec<JobRef>,
     pub counts: HashMap<Filter, usize>,
-    pub summary: String,
     pub sites: Vec<(Site, usize)>,
     pub authors: Vec<(String, usize)>,
 }
@@ -162,13 +161,7 @@ pub fn run_in(
             shown.push(row);
         }
     }
-    let n = shown.len();
     let shown = sorted(shown, sort);
-    let summary = if p.is_empty() && menus.site.is_none() && menus.author.is_empty() {
-        String::new()
-    } else {
-        summary(&p, n, ordered.len())
-    };
     sites.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.label().cmp(b.0.label())));
     authors.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| fold(&a.0).cmp(&fold(&b.0))));
     let chosen = authors.iter().position(|(a, _)| *a == menus.author);
@@ -178,7 +171,7 @@ pub fn run_in(
         authors.push(keep);
     }
     authors.truncate(MAX_AUTHORS);
-    QueryResult { shown, counts, summary, sites, authors }
+    QueryResult { shown, counts, sites, authors }
 }
 
 /// The unfinished rows first as they came (queue order), then the finished ones in the chosen order.
@@ -357,8 +350,19 @@ fn compact(s: &str) -> String {
     fold(s).chars().filter(|c| !c.is_whitespace() && *c != '.').collect()
 }
 
+/// The line the window shows over the list while searching or with a menu chosen ("" otherwise): what the search
+/// asks for and how many rows of the total it shows (shown: the rows the chip lists).
+pub fn summary_line(text: &str, menus: &Menus, shown: usize, total: usize) -> String {
+    let p = parse(text);
+    if p.is_empty() && menus.site.is_none() && menus.author.is_empty() {
+        String::new()
+    } else {
+        summary(&p, shown, total)
+    }
+}
+
 /// "YouTube o TikTok · hoy · borrados · «pan» · sin «gato» — 3 de 120", in the current language.
-pub fn summary(p: &Parsed, shown: usize, total: usize) -> String {
+fn summary(p: &Parsed, shown: usize, total: usize) -> String {
     let mut parts: Vec<String> = Vec::new();
     if !p.sites.is_empty() {
         let names: Vec<String> = p.sites.iter().map(|s| t(names::folder_name(*s))).collect();
@@ -476,7 +480,7 @@ mod tests {
     fn search() {
         let all = all();
         assert_eq!(q("", Filter::ALL, &all), keys(&all));
-        assert_eq!(run_in(Filter::ALL, " ", Sort::NEWEST, &Menus::default(), &all, now(), &zone()).summary, "");
+        assert_eq!(summary_line(" ", &Menus::default(), 6, 6), "");
         assert_eq!(q("PAN", Filter::ALL, &all), ["yt:pan", "ig:2"]);
         assert_eq!(q("cómo", Filter::ALL, &all), ["yt:pan"]);
         assert_eq!(q("gato pan", Filter::ALL, &all), ["ig:2"]);
@@ -500,9 +504,9 @@ mod tests {
         assert_eq!(r.counts[&Filter::ALL], 2);
         assert_eq!(r.counts[&Filter::FAILED], 1);
         assert_eq!(r.counts[&Filter::DONE], 1);
-        assert!(r.summary.contains("«pan»") && r.summary.ends_with("1 de 6"), "{}", r.summary);
-        let s2 = run_in(Filter::ALL, "youtube tiktok hoy -gato", Sort::NEWEST, &Menus::default(), &all, now(), &zone())
-            .summary;
+        let s1 = summary_line("pan", &Menus::default(), r.shown.len(), all.len());
+        assert!(s1.contains("«pan»") && s1.ends_with("1 de 6"), "{s1}");
+        let s2 = summary_line("youtube tiktok hoy -gato", &Menus::default(), 2, all.len());
         assert!(s2.starts_with("YouTube o TikTok · hoy · sin «gato»"), "{s2}");
     }
 
@@ -538,7 +542,7 @@ mod tests {
         assert_eq!(ids(&go("@horse", &Menus::default())), ["x:1", "yt:3"]);
         assert_eq!(ids(&go("@senor", &Menus::default())), ["x:2"]);
         assert_eq!(ids(&go("@\"horse dentist\" @gato", &Menus::default())), ["x:1", "x:2", "yt:3"]);
-        assert!(go("@horse youtube", &Menus::default()).summary.starts_with("YouTube · @horse"));
+        assert!(summary_line("@horse youtube", &Menus::default(), 1, 5).starts_with("YouTube · @horse"));
         // "-" and unknown authors never match an author, but plain words find authors too
         assert_eq!(ids(&go("@-", &Menus::default())), Vec::<String>::new());
         assert_eq!(ids(&go("dentist", &Menus::default())), ["x:1", "yt:3"]);
@@ -546,14 +550,15 @@ mod tests {
         let r = go("", &Menus::default());
         assert_eq!(r.sites, [(Site::X, 2), (Site::YOUTUBE, 2), (Site::TIKTOK, 1)]);
         assert_eq!(r.authors, [("horse dentist".to_string(), 2), ("Señor Gato".to_string(), 1)]);
-        assert_eq!(r.summary, "");
+        assert_eq!(summary_line("", &Menus::default(), r.shown.len(), all.len()), "");
         // each menu counts with the other one applied; the chip doesn't change them
         let x = Menus { site: Some(Site::X), author: String::new() };
         let r = go("", &x);
         assert_eq!(ids(&r), ["x:1", "x:2"]);
         assert_eq!(r.authors, [("horse dentist".to_string(), 1), ("Señor Gato".to_string(), 1)]);
         assert_eq!(r.sites.len(), 3);
-        assert!(r.summary.ends_with("2 de 5") && !r.summary.contains('—'), "{}", r.summary);
+        let line = summary_line("", &x, r.shown.len(), all.len());
+        assert!(line.ends_with("2 de 5") && !line.contains('—'), "{line}");
         let horse = Menus { site: None, author: "horse dentist".into() };
         let r = go("", &horse);
         assert_eq!(ids(&r), ["x:1", "yt:3"]);

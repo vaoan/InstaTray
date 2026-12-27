@@ -1,13 +1,25 @@
-//! settings.properties in the app's state folder: read whole, saved one key at a time. (Port of Settings.java.)
-//! Same file format as Java's Properties (the Java back wrote it; launcher.sh and the Windows scripts read
-//! "language=" from it), so a user's settings carry over.
+//! settings.properties in the app's state folder: read whole, saved one key at a time; the `Store` the back's
+//! `Prefs` keep their choices in. Same file format as Java's Properties (the old Java back wrote it; launcher.sh
+//! and the Windows scripts read "language=" from it), so a user's settings carry over.
 
-use std::collections::BTreeMap;
+pub use instatray_shared::prefs::Props;
+use instatray_shared::prefs::Store;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-pub type Props = BTreeMap<String, String>;
+/// The back's store: settings.properties.
+pub struct Disk;
+
+impl Store for Disk {
+    fn load(&self) -> Props {
+        load()
+    }
+
+    fn save(&self, key: &str, value: Option<&str>) {
+        save(key, value);
+    }
+}
 
 static LOCK: Mutex<()> = Mutex::new(());
 

@@ -1,12 +1,13 @@
 //! InstaTray's menu-bar icons: Liquid Glass tiles (macOS 26 look: continuous-corner squircle, soft light, specular
-//! rim), ported from `src/AeroIcon.java` to draw the same pixels (within antialiasing differences).
+//! rim). First ported from the Java app's `AeroIcon.java` (deleted 2026-12-26) to draw the same pixels; this crate is now
+//! the only source of the icons.
 //!
 //! Idle: aqua tile with a white download arrow (the project's own icon), or only the arrow as a template image.
 //! Busy: the tile takes the color of the site being downloaded, fills bottom→top with its saturated color over a
 //! washed-out version, and shows the percent ("45%", small superscript "%") or the pending count ("3", "9+").
 //!
 //! Every function returns PNG bytes (RGBA, not premultiplied). The badge font is read from the system on each call
-//! (never kept in memory): Helvetica Neue Bold on macOS (as the Java code asks for), Segoe UI Bold / Arial Bold on
+//! (never kept in memory): Helvetica Neue Bold on macOS, Segoe UI Bold / Arial Bold on
 //! Windows. Without a font the badge is left out.
 
 use tiny_skia::{
@@ -178,12 +179,12 @@ impl Palette {
     }
 }
 
-/// The project icon (idle state): `AeroIcon.render(size)`.
+/// The project icon (idle state).
 pub fn render_idle(size: u32) -> Vec<u8> {
     render(size, Palette::IDLE, None, -1.0)
 }
 
-/// `AeroIcon.render(size, palette, badge, progress)`.
+/// One tile of `size` pixels in `palette`'s colors.
 /// `badge`: text drawn in the center ("45%" = percent with a superscript "%", else a count), None = the arrow.
 /// `progress`: 0..1 fills the tile with saturated color from the bottom up over a washed-out version of the same
 /// palette; negative = no progress (fully saturated).
@@ -484,7 +485,7 @@ mod font {
     /// Bold sans faces to try, in order (path, preferred face in a collection).
     #[cfg(target_os = "macos")]
     const CANDIDATES: &[&str] = &[
-        // what AeroIcon asks for: new Font("Helvetica Neue", Font.BOLD, …)
+        // the badge's face since the Java days (Helvetica Neue Bold)
         "/System/Library/Fonts/HelveticaNeue.ttc",
         "/System/Library/Fonts/Helvetica.ttc",
         "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
@@ -667,7 +668,7 @@ mod tests {
 
     #[test]
     fn tray_arrow_is_a_bare_centered_glyph() {
-        // ported from AeroIconTest: macOS tints it as a template, so only its shape may be there
+        // macOS tints it as a template, so only its shape may be there
         let s = TRAY_PX;
         let (w, h, rgba) = decode_rgba(&render_tray_arrow(s)).unwrap();
         assert_eq!((w, h), (s, s));
@@ -757,6 +758,14 @@ mod tests {
             if p != Palette::IDLE {
                 assert_eq!(Palette::for_site(p.name()), p);
             }
+        }
+    }
+
+    #[test]
+    fn every_named_site_has_its_palette() {
+        // for_site matches by name: a site added to the engine without a Palette of the same name would draw bronze
+        for site in instatray_engine::Site::named() {
+            assert_eq!(Palette::for_site(site.name()).name(), site.name(), "no Palette for {site:?}");
         }
     }
 

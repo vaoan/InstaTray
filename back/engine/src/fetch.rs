@@ -144,10 +144,6 @@ impl Outcome {
     pub const ALL: &'static [Outcome] =
         &[Outcome::DONE, Outcome::FAILED, Outcome::FAILED_PERMANENT, Outcome::CANCELLED];
 
-    pub fn values() -> &'static [Outcome] {
-        Self::ALL
-    }
-
     pub fn name(&self) -> &'static str {
         match self {
             Outcome::DONE => "DONE",
@@ -155,10 +151,6 @@ impl Outcome {
             Outcome::FAILED_PERMANENT => "FAILED_PERMANENT",
             Outcome::CANCELLED => "CANCELLED",
         }
-    }
-
-    pub fn from_name(name: &str) -> Option<Outcome> {
-        Self::ALL.iter().copied().find(|o| o.name() == name)
     }
 }
 

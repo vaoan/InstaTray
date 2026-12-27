@@ -11,6 +11,7 @@ import {
     Choice,
     MenuEntry,
 } from "widgets.slint";
+import { ConfirmSheet, Question } from "confirm.slint";
 
 // Form.PAD: the rows' side padding. Form.CONTROL_W: what menus and plain buttons share, so controls form a column.
 export global Form {
@@ -65,7 +66,7 @@ export component Card inherits Rectangle {
     border-radius: 8px;
     background: Theme.c.row;
     border-width: 1px;
-    border-color: Theme.dark ? #ffffff14 : #00000016;
+    border-color: Glass.card-rim;
 
     VerticalLayout {
         @children
@@ -233,5 +234,41 @@ export component FormPage inherits Rectangle {
             padding-bottom: 20px;
             @children
         }
+    }
+}
+
+// The frame of Ajustes and Acciones, filling the window: the window's keys (Esc and ⌘W close it, then its own
+// `more-keys`, rejected by default), the content (the children) inside them, and the yes/no sheet over everything.
+export component FormFrame inherits Rectangle {
+    in property <bool> sheet-open;
+    in property <Question> question;
+    in property <bool> yes-default;
+    in property <image> icon;
+    callback answered(bool);
+    callback close();
+    callback more-keys(KeyEvent) -> EventResult;
+    public function focus-keys() { keys.focus(); }
+
+    keys := FocusScope {
+        // focused when the window shows (so Esc / ⌘W work at once), never a Tab stop of its own
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        key-pressed(e) => {
+            // Esc and ⌘W (Ctrl+W on Windows) close it
+            if e.text == Key.Escape || (e.modifiers.control && (e.text == "w" || e.text == "W")) {
+                root.close();
+                return accept;
+            }
+            root.more-keys(e)
+        }
+
+        @children
+    }
+
+    if sheet-open: ConfirmSheet {
+        question: root.question;
+        yes-default: root.yes-default;
+        icon: root.icon;
+        answered(yes) => { root.answered(yes); }
     }
 }
