@@ -2138,6 +2138,7 @@ dependencies = [
  "instatray-engine",
  "instatray-icon",
  "instatray-shared",
+ "jiff",
  "regex",
  "serde_json",
  "windows-sys 0.60.2",

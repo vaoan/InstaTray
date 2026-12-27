@@ -7,7 +7,7 @@ use crate::leftovers;
 use crate::media;
 use crate::progress;
 use crate::test_support::TempDir;
-use crate::{Cancel, Link, Quality, Site, ToolPaths, Tools};
+use crate::{Cancel, Link, Quality, Site, Tools};
 
 type OnLine = Box<dyn FnMut(&str) + Send>;
 
@@ -70,13 +70,39 @@ fn req(link: Link, dir: &Path) -> Request {
     Request::new(link, dir.to_path_buf(), None, None, None, Quality::BEST, 1)
 }
 
+/// Tools given as plain values, with their own environment (Java's tests: an anonymous `Tools`).
+struct ToolPaths {
+    yt_dlp: Option<String>,
+    gallery_dl: Option<String>,
+    ffmpeg: Option<String>,
+    environment: Vec<(String, String)>,
+}
+
+impl Tools for ToolPaths {
+    fn yt_dlp(&self) -> Option<String> {
+        self.yt_dlp.clone()
+    }
+
+    fn gallery_dl(&self) -> Option<String> {
+        self.gallery_dl.clone()
+    }
+
+    fn ffmpeg(&self) -> Option<String> {
+        self.ffmpeg.clone()
+    }
+
+    fn environment(&self) -> Vec<(String, String)> {
+        self.environment.clone()
+    }
+}
+
 fn tools(yt_dlp: Option<&str>, gallery_dl: Option<&str>, ffmpeg: Option<&str>, env: &[(&str, &str)]) -> ToolPaths {
-    ToolPaths::new(
-        yt_dlp.map(String::from),
-        gallery_dl.map(String::from),
-        ffmpeg.map(String::from),
-        env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
-    )
+    ToolPaths {
+        yt_dlp: yt_dlp.map(String::from),
+        gallery_dl: gallery_dl.map(String::from),
+        ffmpeg: ffmpeg.map(String::from),
+        environment: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+    }
 }
 
 fn after<'a>(cmd: &'a [String], option: &str) -> Option<&'a str> {
@@ -150,13 +176,13 @@ fn commands() {
 #[test]
 fn low_space() {
     let gb: i64 = 1024 * 1024 * 1024;
-    assert!(fetch::low_on_space(100 * 1024 * 1024, 0), "lowSpaceTiny");
-    assert!(fetch::low_on_space(2 * gb, 4 * gb), "a 4 GB file needs 4 GB to be fixed");
-    assert!(!fetch::low_on_space(10 * gb, 4 * gb), "enoughSpace");
-    assert!(!fetch::low_on_space(-1, 4 * gb), "unknownSpace");
+    assert!(leftovers::low_on_space(100 * 1024 * 1024, 0), "lowSpaceTiny");
+    assert!(leftovers::low_on_space(2 * gb, 4 * gb), "a 4 GB file needs 4 GB to be fixed");
+    assert!(!leftovers::low_on_space(10 * gb, 4 * gb), "enoughSpace");
+    assert!(!leftovers::low_on_space(-1, 4 * gb), "unknownSpace");
     let tmp = TempDir::new("instatray-space");
-    assert!(fetch::usable_space(tmp.path()).is_some_and(|s| s > 0));
-    assert_eq!(fetch::usable_space(&tmp.path().join("nope")), None);
+    assert!(leftovers::usable_space(tmp.path()).is_some_and(|s| s > 0));
+    assert_eq!(leftovers::usable_space(&tmp.path().join("nope")), None);
 }
 
 /// What "Limpiar residuos" may delete: only what the tools leave while working.

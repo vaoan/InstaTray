@@ -11,6 +11,7 @@ use crate::{pickers, placement};
 use crate::{CookieLine, MenuEntry, PickRow, PrefSwitch, SettingsWindow};
 use instatray_engine::{Quality, Site};
 use instatray_shared::lang::{self, t};
+use instatray_shared::message::Message;
 use instatray_shared::names;
 use instatray_shared::prefs::Prefs;
 use instatray_shared::replies::AutostartStatus as Status;
@@ -29,7 +30,8 @@ struct State {
     /// The texts the Calidad menus show: rebuilt only when they change.
     picks_shown: Vec<String>,
     installing: bool,
-    english: bool,
+    /// The install's last progress line while it is shown (worded again when the language changes).
+    tools_line: Option<Message>,
 }
 
 pub struct Settings {
@@ -37,6 +39,7 @@ pub struct Settings {
     remote: Arc<Remote>,
     st: RefCell<State>,
     sheet: Sheet<Settings>,
+    language: frame::Language,
     /// What closing does (the owner lets it go).
     pub on_close: RefCell<Rc<dyn Fn()>>,
 }
@@ -57,9 +60,10 @@ impl Settings {
                 cookie_rows: Vec::new(),
                 picks_shown: Vec::new(),
                 installing: false,
-                english: lang::is_english(),
+                tools_line: None,
             }),
             sheet: Sheet::default(),
+            language: frame::Language::default(),
             on_close: RefCell::new(Rc::new(|| {})),
         });
         s.wire();
@@ -100,8 +104,10 @@ impl Settings {
             }
         });
         on!(self, on_cookie_choose, |s, i| {
-            if let Some(site) = s.cookie_site(i) {
-                pickers::choose_cookie_file(s.remote.prefs(), site);
+            let row = s.st.borrow().cookie_rows.get(i as usize).cloned();
+            if let Some(row) = row {
+                // the system's picker, starting by the file the site uses now (the back said which)
+                pickers::choose_cookie_file(s.remote.prefs(), row.site, row.file.as_deref());
                 s.refresh_cookies();
             }
         });
@@ -122,8 +128,7 @@ impl Settings {
         self.load();
         self.ask_machine();
         self.ask_autostart();
-        if let Err(e) = self.ui.show() {
-            eprintln!("InstaTray front: can't show Ajustes: {e}");
+        if !frame::show(&self.ui, "Ajustes") {
             return;
         }
         self.ui.invoke_focus_keys();
@@ -137,6 +142,7 @@ impl Settings {
         self.remote.missing_tools(|missing| {
             with(|s| {
                 if !s.st.borrow().installing {
+                    s.st.borrow_mut().tools_line = None;
                     s.ui.set_tools_text(sv::tools_text(&missing).into()); // an install keeps its progress line
                     s.fit();
                 }
@@ -150,11 +156,12 @@ impl Settings {
 
     /// After each state: the choices, the theme and the language (texts the back wrote are asked again).
     pub fn reload(&self) {
-        let english = lang::is_english();
-        let switched = std::mem::replace(&mut self.st.borrow_mut().english, english) != english;
         self.load();
-        if switched {
+        if self.language.switched() {
             self.ui.set_clean_help(sv::clean_help().into());
+            if let Some(line) = &self.st.borrow().tools_line {
+                self.ui.set_tools_text(line.text().into());
+            }
             let status = self.st.borrow().autostart.clone();
             if let Some(status) = status {
                 self.show_autostart(status);
@@ -180,7 +187,7 @@ impl Settings {
         ui.set_retries_options(menu(RETRIES.iter().map(|n| (sv::retries_text(*n), *n == retries))));
         ui.set_delay_text(sv::delay_text(delay).into());
         ui.set_delay_options(menu(DELAYS.iter().map(|n| (sv::delay_text(*n), *n == delay))));
-        ui.set_folder_text(p.videos_folder_label().into());
+        ui.set_folder_text(sv::videos_folder_label(p).into());
         ui.set_subfolders(p.subfolders());
         ui.set_watching(p.is_watching());
         ui.set_embeds(p.embeds());
@@ -338,7 +345,8 @@ impl Settings {
         self.remote.install_tools(
             |line| {
                 with(|s| {
-                    s.ui.set_tools_text(line.into());
+                    s.ui.set_tools_text(line.text().into());
+                    s.st.borrow_mut().tools_line = Some(line);
                     s.fit();
                 });
             },

@@ -19,8 +19,9 @@ use instatray::hosts::{
     SetupHost,
 };
 use instatray::job::{Job, JobRef, Notice, Status};
-use instatray::prefs::Prefs;
-use instatray::{autostart, frontlink, time};
+use instatray::ops::Event;
+use instatray::prefs::{key, Prefs};
+use instatray::{autostart, time, wire};
 use instatray_engine::{Link, Quality, Site};
 use std::io::BufReader;
 use std::net::TcpStream;
@@ -156,7 +157,7 @@ impl SetupHost for Fake {
     fn missing_tools(&self) -> Vec<String> {
         vec![]
     }
-    fn install_tools(&self, _: Many<String>, done: Once<()>) {
+    fn install_tools(&self, _: Many<instatray::message::Message>, done: Once<()>) {
         done(());
     }
 }
@@ -171,7 +172,7 @@ struct Handle(Arc<Front>);
 
 impl Handoff for Handle {
     fn take(&self, socket: TcpStream, input: BufReader<TcpStream>, hello: &str) -> bool {
-        if frontlink::parse_hello(hello).is_none() {
+        if wire::read_hello(hello, wire::FRONT).is_none() {
             return false;
         }
         let Ok(link) = BackLink::new(&socket, self.0.back.clone()) else { return false };
@@ -212,8 +213,8 @@ fn main() {
     *fake.finished.lock().unwrap() = vec![done, f1, f2];
 
     let mut start = instatray::settings::Props::new();
-    start.insert("quality".into(), Quality::P1080.name().into());
-    start.insert(format!("quality.{}", Site::YOUTUBE.name()), Quality::P720.name().into());
+    start.insert(key::QUALITY.into(), Quality::P1080.name().into());
+    start.insert(key::of(key::QUALITY, Site::YOUTUBE), Quality::P720.name().into());
     let prefs = Arc::new(Prefs::memory(start));
     let f = fake.clone();
     prefs.on_change(move |key| f.call(format!("pref {key}")));
@@ -258,7 +259,8 @@ fn main() {
             "event" | "close" => {
                 let Some(link) = f.link.lock().unwrap().clone() else { return "no front".into() };
                 if cmd == "event" {
-                    link.event(a);
+                    let Some(e) = Event::parse(a) else { return "unknown event".into() };
+                    link.event(e);
                 } else {
                     link.close();
                 }

@@ -10,17 +10,15 @@ pub trait Tools {
 
     fn ffmpeg(&self) -> Option<String>;
 
-    /// Variables put into the tools' environment (on top of the inherited one). Empty by default; Java's default
-    /// (the tools' folders before PATH, Python printing UTF-8) is `default_environment`.
+    /// Variables put into the tools' environment (on top of the inherited one). yt-dlp finds ffmpeg and deno
+    /// (YouTube needs it) through PATH, so the default puts the tools' own folders before the inherited PATH; Python
+    /// prints UTF-8 (gallery-dl's "✔", non-Latin titles) even on a Windows console.
     fn environment(&self) -> Vec<(String, String)> {
-        Vec::new()
+        default_environment(self)
     }
 }
 
-/// What Java's `Tools.environment()` gives by default: yt-dlp finds ffmpeg and deno (YouTube needs it) through PATH,
-/// so the tools' own folders go before the inherited PATH; Python prints UTF-8 (gallery-dl's "✔", non-Latin titles)
-/// even on a Windows console.
-pub fn default_environment(tools: &dyn Tools) -> Vec<(String, String)> {
+fn default_environment<T: Tools + ?Sized>(tools: &T) -> Vec<(String, String)> {
     let mut dirs: Vec<String> = Vec::new();
     for tool in [tools.yt_dlp(), tools.gallery_dl(), tools.ffmpeg()].into_iter().flatten() {
         if let Some(parent) = Path::new(&tool).parent() {
@@ -42,40 +40,35 @@ pub fn default_environment(tools: &dyn Tools) -> Vec<(String, String)> {
     ]
 }
 
-/// Tools given as plain values (Java: "a record with the three accessors implements it").
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ToolPaths {
-    pub yt_dlp: Option<String>,
-    pub gallery_dl: Option<String>,
-    pub ffmpeg: Option<String>,
-    pub environment: Vec<(String, String)>,
-}
+#[cfg(test)]
+mod tests {
+    use super::Tools;
 
-impl ToolPaths {
-    pub fn new(
-        yt_dlp: Option<String>,
-        gallery_dl: Option<String>,
-        ffmpeg: Option<String>,
-        environment: Vec<(String, String)>,
-    ) -> ToolPaths {
-        ToolPaths { yt_dlp, gallery_dl, ffmpeg, environment }
-    }
-}
+    struct Only(Option<String>);
 
-impl Tools for ToolPaths {
-    fn yt_dlp(&self) -> Option<String> {
-        self.yt_dlp.clone()
+    impl Tools for Only {
+        fn yt_dlp(&self) -> Option<String> {
+            self.0.clone()
+        }
+
+        fn gallery_dl(&self) -> Option<String> {
+            self.0.clone()
+        }
+
+        fn ffmpeg(&self) -> Option<String> {
+            None
+        }
     }
 
-    fn gallery_dl(&self) -> Option<String> {
-        self.gallery_dl.clone()
-    }
-
-    fn ffmpeg(&self) -> Option<String> {
-        self.ffmpeg.clone()
-    }
-
-    fn environment(&self) -> Vec<(String, String)> {
-        self.environment.clone()
+    #[test]
+    fn default_environment_puts_the_tools_folder_first() {
+        let dir = std::env::temp_dir().join("tools");
+        let env = Only(Some(dir.join("yt-dlp").to_string_lossy().to_string())).environment();
+        let path = &env.iter().find(|(k, _)| k == "PATH").unwrap().1;
+        assert!(path.starts_with(&*dir.to_string_lossy()), "{path}");
+        assert_eq!(path.matches(&*dir.to_string_lossy()).count(), 1, "one entry per folder: {path}");
+        assert!(env.contains(&("PYTHONUTF8".to_string(), "1".to_string())));
+        assert!(env.contains(&("PYTHONIOENCODING".to_string(), "utf-8".to_string())));
+        assert!(Only(None).environment().iter().any(|(k, v)| k == "PATH" && !v.starts_with(&*dir.to_string_lossy())));
     }
 }

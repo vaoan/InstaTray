@@ -19,8 +19,7 @@ component Sheen inherits Rectangle {
 }
 
 // A tooltip's body: the popup colour, a hairline border, small text that wraps at 300 px
-// instead of running off the window. Used as `if tip != "": Tooltip { Tip { text: tip; } }` (an empty tip shows
-// nothing). Slint wraps custom content in its own ToolTipImpl box and sizes the popup from the content's layout
+// instead of running off the window. Used through HoverTip, never alone. Slint wraps custom content in its own ToolTipImpl box and sizes the popup from the content's layout
 // info: hence the fixed preferred/min/max sizes, and the body covers that box completely (same 4 px corners).
 export component Tip inherits Rectangle {
     in property <string> text;
@@ -60,14 +59,69 @@ export component Tip inherits Rectangle {
     }
 }
 
-// The keyboard focus ring (macOS's): the accent, translucent, 3 px around its parent's shape. Shown only while a
+// Hovering the element it is put in shows tip in a Tip (an empty tip shows nothing). Slint's Tooltip covers its
+// own parent, and this (a Rectangle without a size or a colour) fills the element it is put in, so the hover area
+// is that element's.
+export component HoverTip inherits Rectangle {
+    in property <string> tip;
+    if root.tip != "": Tooltip {
+        Tip {
+            text: root.tip;
+        }
+    }
+}
+
+// The keyboard focus ring (macOS's): the accent, translucent, around its parent's shape. Shown only while a
 // control has the keyboard focus, which only Tab gives (clicks don't focus buttons): it never animates.
-// The user sets x / y / width / height: 3 px outside the shape it rings.
+// It fills the element it is put in (or what x / y / width / height say) and reaches `grow` out of each side
+// (`left` / `top` / `right` / `bottom` for one side; negative = inside).
 export component Ring inherits Rectangle {
-    in property <length> radius: self.height / 2;
-    border-radius: radius;
-    border-width: 3px;
-    border-color: Glass.focus;
+    in property <length> grow: 2px;
+    in property <length> left: grow;
+    in property <length> top: grow;
+    in property <length> right: grow;
+    in property <length> bottom: grow;
+    in property <length> thickness: 3px;
+    in property <length> radius: frame.height / 2;
+
+    frame := Rectangle {
+        x: -root.left;
+        y: -root.top;
+        width: root.width + root.left + root.right;
+        height: root.height + root.top + root.bottom;
+        border-radius: root.radius;
+        border-width: root.thickness;
+        border-color: Glass.focus;
+    }
+}
+
+// ⌘ + a letter on macOS, Ctrl + it on Windows (either case: Shift or Caps Lock).
+export global Shortcut {
+    public pure function command(e: KeyEvent, letter: string) -> bool {
+        e.modifiers.control && e.text.to-lowercase() == letter
+    }
+    // The digit of ⌘1…⌘9 / Ctrl-1…9; 0 for any other key.
+    public pure function number(e: KeyEvent) -> int {
+        e.modifiers.control && e.text.character-count == 1 && e.text.is-float() && e.text.to-float() >= 1 ? e.text.to-float() : 0
+    }
+}
+
+// A window's own keys, under everything it shows: focused when the window shows (so its shortcuts work at once),
+// never a Tab stop of its own. ⌘W / Ctrl-W close the window (Esc too with escape-closes), then the window's other
+// shortcuts (`more-keys`, rejected by default).
+export component WindowKeys inherits FocusScope {
+    in property <bool> escape-closes;
+    callback close();
+    callback more-keys(KeyEvent) -> EventResult;
+    focus-on-tab-navigation: false;
+    focus-on-click: false;
+    key-pressed(e) => {
+        if (root.escape-closes && e.text == Key.Escape) || Shortcut.command(e, "w") {
+            root.close();
+            return accept;
+        }
+        root.more-keys(e)
+    }
 }
 
 // The keys of a control that presses like a button, laid over it: Tab reaches it (unless tab-stop is false),
@@ -240,15 +294,10 @@ export component PillButton inherits Rectangle {
     }
 
     if keys.has-focus || root.ring: Ring {
-        x: -2px;
-        y: -2px;
-        width: root.width + 4px;
-        height: root.height + 3px;
+        bottom: 1px;
     }
-    if root.tip != "": Tooltip {
-        Tip {
-            text: root.tip;
-        }
+    HoverTip {
+        tip: root.tip;
     }
 }
 
@@ -287,16 +336,9 @@ export component IconButton inherits Rectangle {
         pressed => { root.clicked(); }
     }
 
-    if keys.has-focus: Ring {
-        x: -2px;
-        y: -2px;
-        width: root.width + 4px;
-        height: root.height + 4px;
-    }
-    if root.tip != "": Tooltip {
-        Tip {
-            text: root.tip;
-        }
+    if keys.has-focus: Ring { }
+    HoverTip {
+        tip: root.tip;
     }
 }
 
@@ -362,15 +404,14 @@ export component Switch inherits Rectangle {
     }
 
     if keys.has-focus: Ring {
-        x: track.x - 3px;
-        y: track.y - 3px;
-        width: track.width + 6px;
-        height: track.height + 6px;
+        x: track.x;
+        y: track.y;
+        width: track.width;
+        height: track.height;
+        grow: 3px;
     }
-    if root.tip != "": Tooltip {
-        Tip {
-            text: root.tip;
-        }
+    HoverTip {
+        tip: root.tip;
     }
 }
 
@@ -434,12 +475,7 @@ export component Chip inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    if ring: Ring {
-        x: -2px;
-        y: -2px;
-        width: root.width + 4px;
-        height: root.height + 4px;
-    }
+    if ring: Ring { }
 }
 
 export struct MenuEntry {
@@ -625,15 +661,10 @@ export component Choice inherits Rectangle {
     }
 
     if keys.has-focus: Ring {
-        x: -2px;
-        y: -2px;
-        width: root.width + 4px;
-        height: root.height + 3px;
+        bottom: 1px;
     }
-    if root.tip != "": Tooltip {
-        Tip {
-            text: root.tip;
-        }
+    HoverTip {
+        tip: root.tip;
     }
     // under the pill, its left edge on the pill's (the popup takes the menu's size: never narrower than the pill)
     popup := PopupWindow {
@@ -686,14 +717,9 @@ export component Field inherits Rectangle {
         border-color: Glass.field-rim;
     }
 
-    if input.has-focus: Rectangle {
-        x: 0px;
-        y: 0px;
-        width: parent.width;
-        height: parent.height;
-        border-radius: self.height / 2;
-        border-width: 2px;
-        border-color: Glass.focus;
+    if input.has-focus: Ring {
+        grow: 0;
+        thickness: 2px;
     }
     Text {
         x: inset;
@@ -723,10 +749,8 @@ export component Field inherits Rectangle {
         edited => { root.edited(); }
     }
 
-    if root.tip != "": Tooltip {
-        Tip {
-            text: root.tip;
-        }
+    HoverTip {
+        tip: root.tip;
     }
 }
 

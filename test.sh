@@ -4,9 +4,8 @@
 #   for macOS and for Windows, then the tests, measured by cargo-llvm-cov against a floor of covered lines.
 #   Java: the engine library (core/, published for Unichat) with its plain-main tests (no JUnit: the build has no
 #   dependencies), the parity table the Rust engine is checked against (back/engine/tests/java_parity.tsv,
-#   regenerated from the Java library and compared), and LangTest (the English tables in lang/en against every
-#   Spanish literal of the Rust sources and .slint files; it reads them with src/Lang.java, the only Java left of
-#   the app).
+#   regenerated from the Java library and compared), and test/LangTest.java (the English tables in lang/en against
+#   every Spanish literal of the Rust sources and .slint files).
 #   Dependencies: cargo-machete (declared but unused) and cargo-deny (licences, RustSec advisories, sources).
 # A missing tool prints SKIP and the rest still runs (cargo, slint-lsp, cargo-llvm-cov, the Windows target,
 # cargo-machete, cargo-deny).
@@ -19,9 +18,8 @@ COVERAGE_FLOOR=80
 COVERAGE_IGNORE='(examples/|/bin/|src/main\.rs|src/preview\.rs|ui_tests\.rs|fetch_test\.rs|lang_check\.rs|/tests/)'
 
 JDK="${JAVA_HOME:-/opt/homebrew/opt/openjdk}"
-OUT=build/test-classes # LangTest
 CORE_OUT=build/core-test-classes
-rm -rf "$OUT" "$CORE_OUT"
+rm -rf "$CORE_OUT"
 
 failed=0
 # step NAME COMMAND...: runs it, says FAIL (and remembers it) when it fails
@@ -116,8 +114,9 @@ else
     echo "SKIP Rust: no cargo"
 fi
 
-# the engine library: on its own, it depends on nothing else here
-step "javac core" "$JDK/bin/javac" --release 21 -d "$CORE_OUT" core/src/instatray/core/*.java core/test/instatray/core/*.java
+# the engine library: on its own, it depends on nothing else here (compiled once with its tests and JavaParity)
+step "javac core" "$JDK/bin/javac" --release 21 -d "$CORE_OUT" core/src/instatray/core/*.java \
+    core/test/instatray/core/*.java back/engine/tests/JavaParity.java
 for f in core/test/instatray/core/*Test.java; do
     step "$(basename "$f" .java)" "$JDK/bin/java" -cp "$CORE_OUT" "instatray.core.$(basename "$f" .java)"
 done
@@ -125,24 +124,15 @@ done
 # the Rust engine's parity table (java_parity.rs checks Rust against it): regenerated from the Java library, it must
 # equal the committed one, else the two engines drifted (or the table wasn't regenerated after a Java change)
 PARITY=back/engine/tests/java_parity.tsv
-PARITY_OUT=build/parity-classes
-rm -rf "$PARITY_OUT"
 parity_same() {
-    "$JDK/bin/javac" --release 21 -d "$PARITY_OUT" core/src/instatray/core/*.java back/engine/tests/JavaParity.java \
-        && "$JDK/bin/java" -cp "$PARITY_OUT" instatray.core.JavaParity "$PARITY" | cmp -s - "$PARITY" \
+    "$JDK/bin/java" -cp "$CORE_OUT" instatray.core.JavaParity "$PARITY" | cmp -s - "$PARITY" \
         || { echo "java_parity.tsv differs from what the Java library answers (see JavaParity.java to regenerate it)"
              return 1; }
 }
 step "java parity" parity_same
 
-# LangTest (src/Lang.java + test/T.java)
-APP_SOURCES=(src/Lang.java test/T.java test/LangTest.java)
-APP_TESTS=(test/LangTest.java)
-step "javac LangTest" "$JDK/bin/javac" --release 21 -d "$OUT" "${APP_SOURCES[@]}"
-cat lang/en/*.tsv > "$OUT/en.tsv"
-for f in "${APP_TESTS[@]}"; do
-    step "$(basename "$f" .java)" "$JDK/bin/java" -Djava.awt.headless=true -cp "$OUT" "$(basename "$f" .java)"
-done
+# every Spanish literal has its English line (one source file, run without a separate javac)
+step LangTest "$JDK/bin/java" test/LangTest.java
 
 [ $failed -eq 0 ] && echo "ALL OK" || echo "SOMETHING FAILED"
 exit $failed

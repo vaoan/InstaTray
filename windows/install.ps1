@@ -1,16 +1,14 @@
 # InstaTray for Windows: installs what the app needs and creates the Start menu shortcut.
-# build.sh puts this script inside "Install InstaTray.cmd" (double-click), after common.ps1 (Msg, Stop-InstaTray),
-# which runs it: it is never opened as a .ps1. It can be opened again: it updates what is already there.
+# build.sh puts this script inside "Install InstaTray.cmd" (double-click), after common.ps1 (Msg, Say, $app,
+# Stop-InstaTray…), which runs it: it is never opened as a .ps1. It can be opened again: it updates what is already there.
 #   Python 3, ffmpeg and deno with winget; yt-dlp and gallery-dl in the app's own Python
 #   environment (%LOCALAPPDATA%\InstaTray\tools), which is where the app looks for them.
 $ErrorActionPreference = 'Stop'
 # INSTATRAY_CMD: the .cmd that was opened (set by its first lines); the app and the icon are in "files", next to it
 $here = Join-Path (Split-Path -Parent $env:INSTATRAY_CMD) 'files'
-$app = Join-Path $env:LOCALAPPDATA 'InstaTray'
 $venv = Join-Path $app 'tools'
 
-function Say($text) { Write-Host "InstaTray: $text" }
-function Quit($code) { Read-Host (Msg 'Pulsa Enter para cerrar' 'Press Enter to close') | Out-Null; exit $code }
+function Quit($code) { Wait-Enter; exit $code }
 
 function Winget-Install($id) {
     winget install --id $id -e --silent --disable-interactivity --accept-source-agreements --accept-package-agreements | Out-Host
@@ -33,6 +31,7 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     Start-Process 'ms-windows-store://pdp/?productid=9NBLGGH4NNS1'
     Quit 1
 }
+New-Item -ItemType Directory -Force -Path $app | Out-Null
 
 # ---- Python (only to create the environment of yt-dlp and gallery-dl; never the Microsoft Store alias)
 function Find-Python {
@@ -62,7 +61,6 @@ if (-not (Test-Path $venvPython)) {
         Quit 1
     }
     Say (Msg 'Preparando yt-dlp y gallery-dl…' 'Setting up yt-dlp and gallery-dl…')
-    New-Item -ItemType Directory -Force -Path $app | Out-Null
     & $python -m venv $venv
 }
 Say (Msg 'Instalando o actualizando yt-dlp y gallery-dl…' 'Installing or updating yt-dlp and gallery-dl…')
@@ -79,7 +77,6 @@ foreach ($tool in @(@{ name = 'ffmpeg'; id = 'Gyan.FFmpeg' }, @{ name = 'deno'; 
 
 # ---- the app and its shortcut
 Say (Msg 'Copiando InstaTray…' 'Copying InstaTray…')
-New-Item -ItemType Directory -Force -Path $app | Out-Null
 Stop-InstaTray
 # the back starts the window next to itself (InstaTrayWindow.exe)
 foreach ($file in @('InstaTray.exe', 'InstaTrayWindow.exe', 'InstaTray.ico')) {
@@ -101,11 +98,9 @@ function Make-Shortcut($path) {
     $s.Description = Msg 'InstaTray: descarga los videos que copias' 'InstaTray: downloads the videos you copy'
     $s.Save()
 }
-$programs = [Environment]::GetFolderPath('Programs')
-Make-Shortcut (Join-Path $programs 'InstaTray.lnk')
-$startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'InstaTray.lnk'
+Make-Shortcut $menuShortcut
 $answer = Read-Host (Msg '¿Abrir InstaTray al iniciar Windows? (s/n)' 'Open InstaTray when Windows starts? (y/n)')
-if ($answer -match '^[sSyY]') { Make-Shortcut $startup } elseif (Test-Path $startup) { Remove-Item $startup }
+if ($answer -match '^[sSyY]') { Make-Shortcut $startupShortcut } elseif (Test-Path $startupShortcut) { Remove-Item $startupShortcut }
 
 Say (Msg 'Listo. InstaTray queda en el área de notificación (junto al reloj; si no lo ves, mira en la flecha ^).' `
     'Done. InstaTray is in the notification area (next to the clock; if you do not see it, look under the ^ arrow).')

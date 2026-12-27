@@ -31,7 +31,7 @@ else
 fi
 cp build/InstaTray.icns "$APP/Resources/"
 
-# Launcher checks/installs the requirements (Homebrew, yt-dlp, gallery-dl, ffmpeg, deno) and starts the back detached
+# Launcher checks/installs the requirements (Homebrew, then common.sh's TOOLS) and starts the back detached
 cp src/launcher.sh "$APP/MacOS/InstaTray"
 cp src/setup.command "$APP/Resources/setup.command"
 cp src/common.sh "$APP/Resources/common.sh" # sourced by both

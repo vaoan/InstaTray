@@ -2,19 +2,21 @@
 //! from the back's last "state", everything they do is a request. Nothing here blocks the UI: replies arrive on
 //! the reader thread and their callbacks run on the UI thread through `Dispatch`.
 //!
-//! The rows are kept by id in `Mirror` (only changed rows travel); the window's chip, search and menus (`Query`)
-//! go with every state and the back answers which rows to list. The choices are `Prefs`, whose changes are "set".
+//! The rows are kept by id in `Mirror` (mirror.rs); the window's chip, search, menus and order (a query
+//! `Request`) go with every state and the back answers which rows to list. The choices are `Prefs`, whose changes
+//! are "set".
 
-use crate::wire::{self, Filtered, Job, Obj};
-use instatray_engine::Site;
+use crate::mirror::Mirror;
 use instatray_shared::channel;
-use instatray_shared::job::{Filter, Notice};
-use instatray_shared::prefs::Prefs;
-use instatray_shared::prefs::Props;
-use instatray_shared::query::Sort;
+use instatray_shared::job::Row;
+use instatray_shared::message::Message;
+use instatray_shared::ops::{Event, Op};
+use instatray_shared::prefs::{self, key, Prefs, Props};
+use instatray_shared::query::Request;
 use instatray_shared::replies::{AudioResult, AutostartStatus, CookieRow, Freed, Inspection, Residue};
+use instatray_shared::wire::{self, Obj};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -29,107 +31,12 @@ pub type Dispatch = Arc<dyn Fn(Task) + Send + Sync>;
 
 const TIMEOUT: Duration = Duration::from_secs(3);
 
-/// What the window chose: the chip, the search box, the order and the two menus. Sent with every state.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Query {
-    pub status: Filter,
-    pub text: String,
-    pub sort: Sort,
-    pub site: Option<Site>,
-    pub author: String,
-}
-
-impl Default for Query {
-    fn default() -> Query {
-        Query { status: Filter::ALL, text: String::new(), sort: Sort::NEWEST, site: None, author: String::new() }
-    }
-}
-
-impl Query {
-    fn to_json(&self) -> Value {
-        json!({"status": self.status.name(), "text": self.text, "sort": self.sort.name(),
-               "site": self.site.map_or("", |s| s.name()), "author": self.author})
-    }
-}
-
-/// The front's copy of the back's state.
-#[derive(Default)]
-pub struct Mirror {
-    pub jobs: HashMap<u64, Job>,
-    /// Downloading first, then waiting, in order.
-    pub queue: Vec<u64>,
-    /// Newest first.
-    pub finished: Vec<u64>,
-    pub paused: bool,
-    pub tools_busy: bool,
-    pub notice: Option<Notice>,
-    pub filtered: Option<Filtered>,
-    /// Request id of the last change made here (pause, notice, a choice): an older state doesn't undo it.
-    changed_at: i64,
-}
-
-impl Mirror {
-    /// A state reply (its request id); the choices it carries, unless a later change made here wins.
-    pub fn apply(&mut self, id: i64, m: &Obj) -> Option<Props> {
-        for o in wire::objects(m.get("jobs")) {
-            let jid = wire::num(&o, "id", 0) as u64;
-            match self.jobs.get_mut(&jid) {
-                Some(j) => j.update(&o),
-                None => {
-                    if let Some(j) = Job::read(&o) {
-                        self.jobs.insert(jid, j);
-                    }
-                }
-            }
-        }
-        self.queue = wire::ids(m.get("queue"));
-        self.finished = wire::ids(m.get("finished"));
-        let present: HashSet<u64> = self.queue.iter().chain(&self.finished).copied().collect();
-        self.jobs.retain(|id, _| present.contains(id));
-        self.queue.retain(|id| self.jobs.contains_key(id));
-        self.finished.retain(|id| self.jobs.contains_key(id));
-        self.tools_busy = wire::boolean(m, "toolsBusy", false);
-        if let Some(f) = m.get("filtered").and_then(Value::as_object) {
-            self.filtered = Some(Filtered::read(f));
-        }
-        if id < self.changed_at {
-            return None;
-        }
-        self.paused = wire::boolean(m, "paused", false);
-        self.notice = wire::notice(m.get("notice"));
-        let props = wire::obj(m.get("prefs"));
-        Some(props.into_iter().filter_map(|(k, v)| Some((k, instatray_shared::wire::setting_text(&v)?))).collect())
-    }
-
-    pub fn job(&self, id: u64) -> Option<&Job> {
-        self.jobs.get(&id)
-    }
-
-    /// The row of a link (tests and checks name rows by key; the window by id).
-    pub fn by_key(&self, key: &str) -> Option<&Job> {
-        self.jobs.values().find(|j| j.link.key == key)
-    }
-
-    pub fn queue_jobs(&self) -> Vec<&Job> {
-        self.queue.iter().filter_map(|id| self.jobs.get(id)).collect()
-    }
-
-    pub fn finished_jobs(&self) -> Vec<&Job> {
-        self.finished.iter().filter_map(|id| self.jobs.get(id)).collect()
-    }
-
-    /// The rows the back's filter keeps, in its order (nothing until it answered one).
-    pub fn shown(&self) -> Vec<&Job> {
-        self.filtered.as_ref().map(|f| f.shown.iter().filter_map(|id| self.jobs.get(id)).collect()).unwrap_or_default()
-    }
-}
-
 type Reply = Box<dyn FnMut(Obj) -> bool + Send>;
 
 type Listener = Arc<dyn Fn() + Send + Sync>;
 
 /// Answers in place of a back (the previews): op and request → the reply, or None for no reply.
-pub type Offline = Box<dyn Fn(&str, &Obj) -> Option<Obj> + Send + Sync>;
+pub type Offline = Box<dyn Fn(Op, &Obj) -> Option<Obj> + Send + Sync>;
 
 pub struct Remote {
     out: Option<Mutex<TcpStream>>,
@@ -139,7 +46,7 @@ pub struct Remote {
     /// Request id → what to do with each reply; true when it was the last one.
     waiting: Mutex<HashMap<i64, Reply>>,
     mirror: Mutex<Mirror>,
-    query: Mutex<Query>,
+    query: Mutex<Request>,
     prefs: Prefs,
     dispatch: Dispatch,
     /// Each window's refresh, after each state (on the UI thread), by window.
@@ -157,10 +64,18 @@ fn sent_prefs(remote: Weak<Remote>) -> Prefs {
             // None: back to the default. The mirror has nothing to change: Prefs shows it; the back's labels (the
             // folder) follow
             let value = r.prefs.snapshot().get(key).cloned();
-            r.local_change("set", json!({"key": key, "value": value}), |_| {});
+            r.local_change(Op::Set, json!({"key": key, "value": value}), |_| {});
         }
     });
     prefs
+}
+
+/// The back's choices from a state's "prefs": every value at once, not sent back. "watching" is never in the back's
+/// file (every start watches), but every state says it.
+fn reload(prefs: &Prefs, p: &Props) {
+    let mut v = prefs::read(p);
+    v.watching = prefs::value::flag(p.get(key::WATCHING).map(String::as_str)).unwrap_or(true);
+    prefs.replace(v);
 }
 
 impl Remote {
@@ -179,7 +94,7 @@ impl Remote {
                 ids: AtomicI64::new(0),
                 waiting: Mutex::new(HashMap::new()),
                 mirror: Mutex::new(Mirror::default()),
-                query: Mutex::new(Query::default()),
+                query: Mutex::new(Request::default()),
                 prefs: sent_prefs(me),
                 dispatch,
                 on_state: Mutex::new(Vec::new()),
@@ -194,33 +109,30 @@ impl Remote {
         let s = TcpStream::connect_timeout(&channel::loopback(port), TIMEOUT).ok()?;
         s.set_nodelay(true).ok()?;
         let mut reader = BufReader::new(s.try_clone().ok()?);
-        let hello = instatray_shared::wire::line(&json!({"hello": "front", "v": wire::VERSION}));
+        let hello = wire::line(&wire::hello(wire::FRONT, None));
         (&s).write_all(hello.as_bytes()).ok()?;
         s.set_read_timeout(Some(TIMEOUT)).ok()?;
         let mut line = String::new();
         reader.read_line(&mut line).ok()?;
         s.set_read_timeout(None).ok()?;
-        let m = serde_json::from_str::<Value>(&line).ok().map(instatray_shared::wire::obj)?;
-        if wire::str_of(&m, "hello") != Some("back") {
-            return None;
-        }
+        wire::read_hello(&line, wire::BACK)?;
         Some(Remote::build(Some(s), None, Some(reader), dispatch))
     }
 
     /// No back at all (the --preview renders): shows a given state; `answer` replies in place of the back, on the
     /// calling thread; everything else is dropped.
-    pub fn offline(state: &Obj, query: Query, answer: Offline) -> Arc<Remote> {
+    pub fn offline(state: &Obj, query: Request, answer: Offline) -> Arc<Remote> {
         let r = Remote::build(None, Some(answer), None, Arc::new(|t: Task| t()));
         *r.query.lock().unwrap() = query;
         r.apply_state(1, state);
         r
     }
 
-    /// Starts reading: events ("show", "quit") go to `on_event` on the UI thread; `on_closed` runs (on the reader
-    /// thread) when the back goes away.
+    /// Starts reading: events (show, quit) go to `on_event` on the UI thread (unknown ones are dropped);
+    /// `on_closed` runs (on the reader thread) when the back goes away.
     pub fn start(
         self: &Arc<Self>,
-        on_event: impl Fn(&str) + Send + Sync + 'static,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
         on_closed: impl FnOnce() + Send + 'static,
     ) {
         let Some(reader) = self.reader.lock().unwrap().take() else { return };
@@ -232,9 +144,11 @@ impl Remote {
                 for line in reader.lines() {
                     let Ok(line) = line else { break };
                     let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&line) else { continue };
-                    if let Some(ev) = wire::str_of(&m, "ev") {
-                        let (ev, on_event) = (ev.to_string(), on_event.clone());
-                        (me.dispatch)(Box::new(move || on_event(&ev)));
+                    if let Some(ev) = wire::read_event(&m) {
+                        if let Some(ev) = ev {
+                            let on_event = on_event.clone();
+                            (me.dispatch)(Box::new(move || on_event(ev)));
+                        }
                         continue;
                     }
                     let id = wire::num(&m, "id", 0);
@@ -257,7 +171,7 @@ impl Remote {
     }
 
     /// A copy of a row, None when the back no longer lists it.
-    pub fn job(&self, id: u64) -> Option<Job> {
+    pub fn job(&self, id: u64) -> Option<Row> {
         self.with_mirror(|m| m.job(id).cloned())
     }
 
@@ -285,7 +199,7 @@ impl Remote {
         let Some(out) = &self.out else {
             return self.answer_offline(m);
         };
-        let line = instatray_shared::wire::line(m);
+        let line = wire::line(m);
         let mut s = out.lock().unwrap();
         s.write_all(line.as_bytes()).and_then(|()| s.flush()).is_ok()
     }
@@ -294,7 +208,8 @@ impl Remote {
     fn answer_offline(&self, m: &Value) -> bool {
         let (Some(answer), Value::Object(req)) = (&self.offline, m) else { return false };
         let id = wire::num(req, "id", 0);
-        let Some(reply) = answer(wire::str_or(req, "op", ""), req) else { return true };
+        let Some(op) = Op::parse(wire::str_or(req, "op", "")) else { return true };
+        let Some(reply) = answer(op, req) else { return true };
         let waiting = self.waiting.lock().unwrap().remove(&id);
         if let Some(mut w) = waiting {
             w(reply);
@@ -302,9 +217,9 @@ impl Remote {
         true
     }
 
-    fn request(&self, op: &str, fields: Value) -> (i64, Value) {
+    fn request(&self, op: Op, fields: Value) -> (i64, Value) {
         let id = self.ids.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut m = instatray_shared::wire::obj(json!({"id": id, "op": op}));
+        let mut m = wire::obj(json!({"id": id, "op": op.name()}));
         if let Value::Object(f) = fields {
             m.extend(f);
         }
@@ -312,14 +227,14 @@ impl Remote {
     }
 
     /// Fire and forget (the back still answers; nobody waits for it). The request's id.
-    fn send(&self, op: &str, fields: Value) -> i64 {
+    fn send(&self, op: Op, fields: Value) -> i64 {
         let (id, m) = self.request(op, fields);
         self.write(&m);
         id
     }
 
     /// Each reply to `on_reply` on the UI thread; a multi request ends with the reply that says "end".
-    fn ask(&self, op: &str, fields: Value, multi: bool, on_reply: impl FnMut(Obj) + Send + 'static) {
+    fn ask(&self, op: Op, fields: Value, multi: bool, on_reply: impl FnMut(Obj) + Send + 'static) {
         let (id, m) = self.request(op, fields);
         let dispatch = self.dispatch.clone();
         let on_reply = Arc::new(Mutex::new(on_reply));
@@ -340,7 +255,7 @@ impl Remote {
     /// One reply, read with `read`, to `answer` on the UI thread.
     fn ask_once<T: 'static>(
         &self,
-        op: &str,
+        op: Op,
         fields: Value,
         read: fn(&Obj) -> T,
         answer: impl FnOnce(T) + Send + 'static,
@@ -355,7 +270,7 @@ impl Remote {
 
     /// A change the window shows at once: sent, the mirror changed to match (a state that left before it is not
     /// applied over it), and a state asked for behind it.
-    fn local_change(self: &Arc<Self>, op: &str, fields: Value, change: impl FnOnce(&mut Mirror)) {
+    fn local_change(self: &Arc<Self>, op: Op, fields: Value, change: impl FnOnce(&mut Mirror)) {
         let id = self.send(op, fields);
         {
             let mut m = self.mirror.lock().unwrap();
@@ -369,14 +284,14 @@ impl Remote {
 
     /// A state request with the window's filter: (its id, the line).
     fn state_request(&self) -> (i64, Value) {
-        let filter = self.query.lock().unwrap().to_json();
-        self.request("state", json!({"filter": filter}))
+        let filter = wire::filter(&self.query.lock().unwrap());
+        self.request(Op::State, json!({"filter": filter}))
     }
 
     pub(crate) fn apply_state(&self, id: i64, m: &Obj) {
         let props = self.mirror.lock().unwrap().apply(id, m);
         if let Some(p) = props {
-            self.prefs.reload(&p);
+            reload(&self.prefs, &p);
         }
     }
 
@@ -434,12 +349,12 @@ impl Remote {
         }
     }
 
-    pub fn query(&self) -> Query {
+    pub fn query(&self) -> Request {
         self.query.lock().unwrap().clone()
     }
 
     /// The window's chip / search / menus / order changed: the back answers the new list at once.
-    pub fn set_query(self: &Arc<Self>, q: Query) {
+    pub fn set_query(self: &Arc<Self>, q: Request) {
         let changed = {
             let mut cur = self.query.lock().unwrap();
             let changed = *cur != q;
@@ -452,7 +367,7 @@ impl Remote {
     }
 
     /// An action whose effect the window shows: sent, then a state right behind it (the back answers in order).
-    fn act(self: &Arc<Self>, op: &str, fields: Value) {
+    fn act(self: &Arc<Self>, op: Op, fields: Value) {
         self.send(op, fields);
         self.refresh();
     }
@@ -462,153 +377,153 @@ impl Remote {
     /// delta: -1 up, 1 down, None = to the top.
     pub fn move_job(self: &Arc<Self>, job: u64, delta: Option<i32>) {
         let delta = delta.map_or_else(|| "top".into(), Value::from);
-        self.act("move", json!({"job": job, "delta": delta}));
+        self.act(Op::Move, json!({"job": job, "delta": delta}));
     }
 
     pub fn cancel(self: &Arc<Self>, job: u64) {
-        self.act("cancel", json!({"job": job}));
+        self.act(Op::Cancel, json!({"job": job}));
     }
 
     /// Cancels the download in progress and takes the waiting ones out of the list.
     pub fn cancel_all(self: &Arc<Self>) {
-        self.act("cancelAll", json!({}));
+        self.act(Op::CancelAll, json!({}));
     }
 
     pub fn retry(self: &Arc<Self>, job: u64) {
-        self.act("retry", json!({"job": job}));
+        self.act(Op::Retry, json!({"job": job}));
     }
 
     /// Takes a waiting or finished row out of the list (never its files).
     pub fn remove(self: &Arc<Self>, job: u64) {
-        self.act("remove", json!({"job": job}));
+        self.act(Op::Remove, json!({"job": job}));
     }
 
     pub fn remove_finished(self: &Arc<Self>, jobs: &[u64]) {
-        self.act("removeFinished", json!({"jobs": jobs}));
+        self.act(Op::RemoveFinished, json!({"jobs": jobs}));
     }
 
     pub fn set_paused(self: &Arc<Self>, on: bool) {
-        self.local_change("set", json!({"key": "paused", "value": on.to_string()}), |m| m.paused = on);
+        self.local_change(Op::Set, json!({"key": key::PAUSED, "value": on.to_string()}), |m| m.paused = on);
     }
 
     /// Re-checks finished rows' files (missing, bytes in later states).
     pub fn check_files(&self) {
-        self.send("checkFiles", json!({}));
+        self.send(Op::CheckFiles, json!({}));
     }
 
     /// Deletes the download's files for good (not to the Trash); the row stays, shown as gone.
     pub fn delete_files(self: &Arc<Self>, job: u64) {
-        self.act("deleteFiles", json!({"job": job}));
+        self.act(Op::DeleteFiles, json!({"job": job}));
     }
 
     /// Deletes the download's files and downloads the link again with the current settings.
     pub fn redownload(self: &Arc<Self>, job: u64) {
-        self.act("redownload", json!({"job": job}));
+        self.act(Op::Redownload, json!({"job": job}));
     }
 
     /// "Ver" / "Abrir página": a file or a web address, opened by the back.
     pub fn open(&self, target: &str) {
-        self.send("open", json!({"url": target}));
+        self.send(Op::Open, json!({"url": target}));
     }
 
     /// "Mostrar en Finder / carpeta", by the back.
     pub fn reveal(&self, file: &Path) {
-        self.send("reveal", json!({"path": file.to_string_lossy()}));
+        self.send(Op::Reveal, json!({"path": file.to_string_lossy()}));
     }
 
     /// The back's videos folder, where it is.
     pub fn open_folder(&self) {
-        self.send("openFolder", json!({}));
+        self.send(Op::OpenFolder, json!({}));
     }
 
     /// The tool output of a row, for Detalles (asked only while Detalles shows it).
     pub fn output(&self, job: u64, answer: impl FnOnce(String) + Send + 'static) {
-        self.ask_once("output", json!({"job": job}), |m| wire::str_or(m, "text", "").to_string(), answer);
+        self.ask_once(Op::Output, json!({"job": job}), |m| wire::str_or(m, "text", "").to_string(), answer);
     }
 
     // ---------------------------------------------------------------- links coming in (IntakeHost)
 
     /// Downloads every link in text (re-downloads allowed); the back answers only when it found none.
     pub fn submit(self: &Arc<Self>, text: &str, on_nothing_found: impl FnOnce() + Send + 'static) {
-        self.ask_once("submit", json!({"text": text}), |_| (), |()| on_nothing_found());
+        self.ask_once(Op::Submit, json!({"text": text}), |_| (), |()| on_nothing_found());
         self.refresh();
     }
 
-    fn clear_notice(self: &Arc<Self>, op: &str) {
+    fn clear_notice(self: &Arc<Self>, op: Op) {
         self.local_change(op, json!({}), |m| m.notice = None);
     }
 
     /// Downloads the notice's links and clears it.
     pub fn accept_notice(self: &Arc<Self>) {
-        self.clear_notice("acceptNotice");
+        self.clear_notice(Op::AcceptNotice);
     }
 
     pub fn dismiss_notice(self: &Arc<Self>) {
-        self.clear_notice("dismissNotice");
+        self.clear_notice(Op::DismissNotice);
     }
 
     /// Puts text on the clipboard without the back's watcher downloading it (the back sets it).
     pub fn copy(&self, text: &str) {
-        self.send("copy", json!({"text": text}));
+        self.send(Op::Copy, json!({"text": text}));
     }
 
     // ---------------------------------------------------------------- Acciones (ActionsHost)
 
     /// Twice: first with `planned_height` -1 (the file is known), then with the site's answer.
     pub fn inspect(&self, job: u64, mut answer: impl FnMut(Inspection) + Send + 'static) {
-        self.ask("inspect", json!({"job": job}), true, move |m| {
+        self.ask(Op::Inspect, json!({"job": job}), true, move |m| {
             if m.contains_key("exists") {
-                answer(wire::inspection(&m));
+                answer(wire::read_inspection(&m));
             }
         });
     }
 
     pub fn extract_audio(&self, job: u64, answer: impl FnOnce(AudioResult) + Send + 'static) {
-        self.ask_once("extractAudio", json!({"job": job}), wire::audio, answer);
+        self.ask_once(Op::ExtractAudio, json!({"job": job}), wire::read_audio, answer);
     }
 
     // ---------------------------------------------------------------- Ajustes (SetupHost)
 
     pub fn cookie_rows(&self, answer: impl FnOnce(Vec<CookieRow>) + Send + 'static) {
-        self.ask_once("cookieRows", json!({}), wire::cookie_rows, answer);
+        self.ask_once(Op::CookieRows, json!({}), wire::read_cookie_rows, answer);
     }
 
     pub fn find_residue(&self, answer: impl FnOnce(Residue) + Send + 'static) {
-        self.ask_once("findResidue", json!({}), wire::residue, answer);
+        self.ask_once(Op::FindResidue, json!({}), wire::read_residue, answer);
     }
 
     /// What was freed, as text (the back re-checks every path).
     pub fn delete_residue(&self, residue: &Residue, answer: impl FnOnce(Freed) + Send + 'static) {
         let files: Vec<String> = residue.files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-        self.ask_once("deleteResidue", json!({"files": files}), wire::freed, answer);
+        self.ask_once(Op::DeleteResidue, json!({"files": files}), wire::read_freed, answer);
     }
 
     pub fn autostart(&self, answer: impl FnOnce(AutostartStatus) + Send + 'static) {
-        self.ask_once("autostart", json!({}), wire::autostart, answer);
+        self.ask_once(Op::Autostart, json!({}), wire::read_autostart, answer);
     }
 
     pub fn set_autostart(&self, on: bool, answer: impl FnOnce(AutostartStatus) + Send + 'static) {
-        self.ask_once("setAutostart", json!({"on": on}), wire::autostart, answer);
+        self.ask_once(Op::SetAutostart, json!({"on": on}), wire::read_autostart, answer);
     }
 
     pub fn missing_tools(&self, answer: impl FnOnce(Vec<String>) + Send + 'static) {
-        self.ask_once("missingTools", json!({}), |m| wire::strings(m, "tools"), answer);
+        self.ask_once(Op::MissingTools, json!({}), |m| wire::strings(m, "tools"), answer);
     }
 
-    /// Installs or upgrades the tools: progress lines, then done.
+    /// Installs or upgrades the tools: progress lines (worded where they are shown), then done.
     pub fn install_tools(
         &self,
-        mut progress: impl FnMut(String) + Send + 'static,
+        mut progress: impl FnMut(Message) + Send + 'static,
         done: impl FnOnce() + Send + 'static,
     ) {
         let mut done = Some(done);
-        self.ask("installTools", json!({}), true, move |m| {
+        self.ask(Op::InstallTools, json!({}), true, move |m| {
             if wire::boolean(&m, "end", false) {
                 if let Some(d) = done.take() {
                     d();
                 }
             } else {
-                progress(wire::str_or(&m, "progress", "").into());
+                progress(wire::read_message(m.get("progress")));
             }
         });
     }
@@ -617,6 +532,8 @@ impl Remote {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use instatray_engine::Site;
+    use instatray_shared::job::Filter;
     use std::io::BufRead;
     use std::net::TcpListener;
     use std::sync::mpsc;
@@ -656,7 +573,7 @@ pub mod tests {
                 };
                 for line in BufReader::new(s).lines() {
                     let Ok(line) = line else { break };
-                    let m = instatray_shared::wire::obj(serde_json::from_str(&line).unwrap());
+                    let m = wire::obj(serde_json::from_str(&line).unwrap());
                     if m.contains_key("hello") {
                         say(json!({"hello": "back", "v": 1, "pid": 1}));
                         continue;
@@ -722,13 +639,13 @@ pub mod tests {
     #[test]
     fn talks_to_a_back() {
         let back =
-            FakeBack::start(crate::preview::fixture_state(&Query::default(), &crate::preview::Fixture::default()));
+            FakeBack::start(crate::preview::fixture_state(&Request::default(), &crate::preview::Fixture::default()));
         let (dispatch, ui) = queue_dispatch();
         let r = Remote::connect(back.port, dispatch).expect("hello");
         let events = Arc::new(Mutex::new(Vec::new()));
         let (ev, closed) = (events.clone(), Arc::new(AtomicBool::new(false)));
         let c = closed.clone();
-        r.start(move |e| ev.lock().unwrap().push(e.to_string()), move || c.store(true, Ordering::SeqCst));
+        r.start(move |e| ev.lock().unwrap().push(e.name().to_string()), move || c.store(true, Ordering::SeqCst));
         assert!(r.first_state());
         {
             let m = r.mirror.lock().unwrap();
@@ -738,19 +655,19 @@ pub mod tests {
             assert_eq!(m.filtered.as_ref().unwrap().count(Filter::FAILED), 2);
         }
         assert_eq!(r.prefs().quality(), instatray_engine::Quality::P1080);
-        assert!(r.prefs().videos_folder_label().ends_with("Videos"));
+        assert!(crate::settings_view::videos_folder_label(r.prefs()).ends_with("Videos"));
 
         // the query travels with the state; a change asks at once
         let refreshed = Arc::new(AtomicBool::new(false));
         let rf = refreshed.clone();
         r.on_state("test", move || rf.store(true, Ordering::SeqCst));
-        r.set_query(Query { status: Filter::FAILED, text: "insta".into(), ..Query::default() });
+        r.set_query(Request { status: Filter::FAILED, text: "insta".into(), ..Request::default() });
         wait_for(&ui);
         assert!(refreshed.load(Ordering::SeqCst));
         let last_state =
             back.requests.lock().unwrap().iter().rev().find(|m| wire::str_or(m, "op", "") == "state").cloned().unwrap();
-        let f = wire::obj(last_state.get("filter"));
-        assert_eq!((wire::str_or(&f, "status", ""), wire::str_or(&f, "text", "")), ("FAILED", "insta"));
+        let f = wire::read_filter(&wire::object(last_state.get("filter")));
+        assert_eq!((f.status, f.text.as_str()), (Filter::FAILED, "insta"));
 
         // actions, each with its fields
         let first = r.mirror.lock().unwrap().queue[0];
@@ -787,7 +704,7 @@ pub mod tests {
         let g = got.clone();
         r.inspect(first, move |i| g.lock().unwrap().push(format!("planned {}", i.planned_height)));
         let (g, g2) = (got.clone(), got.clone());
-        r.install_tools(move |p| g.lock().unwrap().push(p), move || g2.lock().unwrap().push("done".into()));
+        r.install_tools(move |p| g.lock().unwrap().push(p.text()), move || g2.lock().unwrap().push("done".into()));
         wait_until("answers", || {
             while let Ok(t) = ui.try_recv() {
                 t();
@@ -818,23 +735,6 @@ pub mod tests {
     }
 
     #[test]
-    fn mirror_keeps_rows_and_local_changes() {
-        let state = crate::preview::fixture_state(&Query::default(), &crate::preview::Fixture::default());
-        let mut m = Mirror::default();
-        assert!(m.apply(1, &state).is_some());
-        assert_eq!(m.jobs.len(), 5);
-        // only changed rows travel; rows in neither list go
-        let mut next = state.clone();
-        next.insert("jobs".into(), json!([]));
-        let keep: Vec<u64> = m.queue.clone();
-        next.insert("finished".into(), json!([]));
-        m.changed_at = 5;
-        assert!(m.apply(3, &next).is_none(), "older than a local change");
-        assert_eq!(m.jobs.len(), keep.len());
-        assert!(m.apply(6, &next).is_some());
-    }
-
-    #[test]
     fn choices_read_from_states_and_sent_as_set() {
         use instatray_engine::Quality;
         use instatray_shared::prefs::Appearance;
@@ -845,9 +745,9 @@ pub mod tests {
         state.insert("prefs".into(), json!({"quality": "P1080", "site.KICK": "off"}));
         let r = Remote::offline(
             &state,
-            Query::default(),
+            Request::default(),
             Box::new(move |op, m| {
-                if op == "set" {
+                if op == Op::Set {
                     let v = m.get("value").and_then(Value::as_str).unwrap_or("null");
                     s.lock().unwrap().push(format!("{}={v}", wire::str_or(m, "key", "")));
                 }
@@ -868,7 +768,7 @@ pub mod tests {
         // a newer state is the back's word
         let mut newer = Props::new();
         newer.insert("details".into(), "true".into());
-        p.reload(&newer);
+        reload(p, &newer);
         assert!(p.details_open() && p.is_watching() && p.site_on(Site::KICK));
         sent.lock().unwrap().clear();
         p.set_site_on(Site::KICK, false);

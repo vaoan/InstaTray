@@ -300,7 +300,6 @@ mod tests {
 
     /// yt:done0000001 was downloaded before; the clipboard starts with `copied`.
     fn world(name: &str, copied: &str) -> World {
-        crate::log::to(None);
         let dir = std::env::temp_dir().join(format!("instatray-intake-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

@@ -8,12 +8,16 @@ InstaTray runs as two processes:
   everything it does is a request to the back. Closing it stops nothing.
 
 This document is the contract between them. Both are Rust crates that never depend on each other: the back is
-`back/app` (`backlink.rs` answers the ops, `channel.rs` the port and the text commands' listener, `main.rs` the text
-commands), the front is `back/window`, `instatray-window`, Rust + Slint (`remote.rs` sends the ops and keeps the
-mirror of the state, `wire.rs` reads the shapes, `front.rs` the events). What both read is the `back/shared` crate:
-`wire.rs` (the shapes, written by the back), `channel.rs` (the port), `replies.rs` (the answers' data), `job.rs`,
-`query.rs` and `prefs.rs` (the model), `lang.rs` (the texts). The back sends data, never texts for the window: the
-window words everything itself. The window's tests (`remote.rs`, against a fake listener) check the front's half,
+`back/app` (`backlink.rs` answers the ops, `frontlink.rs` takes the front's hello and sends the events, `channel.rs`
+the port and the text commands' listener, `main.rs` the text commands), the front is `back/window`,
+`instatray-window`, Rust + Slint (`remote.rs` sends the ops, `mirror.rs` keeps the copy of the state, `front.rs` acts
+on the events). What both read is the `back/shared` crate: `ops.rs` (`Op` and `Event`: every op and event name, never
+spelled as a free string; a test checks `Op` against the table below), `wire.rs` (every shape, its writer `x` next
+to its reader `read_x`, each with a round-trip test; also the hello lines and the filter), `channel.rs` (the port),
+`replies.rs` (the answers' data), `message.rs` (`Message`: a text as data, see Messages), `job.rs` (`Row`: a row
+as it crosses), `query.rs` (`Request`: the filter, and the
+search), `prefs.rs` (the choices, their keys: `prefs::key`), `lang.rs` (the texts). The back sends data, never texts
+for the window: the window words everything itself. The window's tests (`remote.rs`, against a fake listener) check the front's half,
 `back/window/tests/channel.rs` runs it against the real back;
 `back/app/examples/fake_back.rs` (real channel code, fake hosts; `fake_back 0` prints its port) serves a live
 window (`instatray-window --port N --show`) for checks by hand. Keep all of them in step with this file.
@@ -67,7 +71,25 @@ only needs the front to connect.
 - `author`: who posted the video (yt-dlp's uploader, else channel, creator, uploader id); `""` not known yet (the back
   may still look it up), `"-"` the site doesn't say or it can't be asked (gallery-dl sites).
 - `notBefore`: epoch ms before which a waiting retry won't start (same clock: same machine).
-- `message`: Spanish text, translated by the front through the shared tables (`lang/en/*.tsv`).
+- `message`: why the row ended as it did, or waits for a retry: a message (see Messages), `""` none.
+
+## Messages
+
+What the back has to say about a row (`message`) or an install (`installTools`' `progress`) crosses as data, never
+as a finished sentence: the front words it in its own language, at the moment it shows it (so changing the language
+re-words it). A message is either
+
+- a string: a Spanish text with no arguments, translated through the shared tables (`lang/en/*.tsv`) if it is a
+  whole entry, else shown as it is (a tool's own words); or
+- `{"t":"Falló (%s). Reintento %d/%d en %s","a":[{"t":"No existe, se borró o es privado"},"1","2","30 s"]}`: `t`,
+  the Spanish template (the key of its English line, `%s`/`%d` filled in order, `%%` = `%`), and `a`, its
+  arguments, each one
+  - a string: plain text (a number, a file name, a tool's words), never translated;
+  - `{"p":"/Users/me/Documents/Videos/x.mp4"}`: a path, shown as the front shows paths ("Documentos/Videos/x.mp4");
+  - `{"t":…,"a":[…]}` (`a` only when there are any): a message, worded in the same language.
+
+An argument the front can't read counts as an empty text (the others keep their places). `shared/src/message.rs`
+words them (`Message::text`); `wire::message` / `read_message` write and read them.
 
 ## Ops
 
@@ -95,7 +117,7 @@ only needs the front to connect.
 | `autostart` | — | *async*: `{"state":"OFF|ON|OTHER|UNAVAILABLE","other"}` |
 | `setAutostart` | `on` | *async*: same as `autostart` |
 | `missingTools` | — | `{"tools":["ffmpeg",…]}` |
-| `installTools` | — | *async multi*: `{"progress":"text"}`…, then `{"end":true}` |
+| `installTools` | — | *async multi*: `{"progress":message}`… (see Messages), then `{"end":true}` |
 
 Any reply may instead be `{"id":N,"error":"text"}`.
 
@@ -144,7 +166,8 @@ The window's list is decided by the back. The front sends what the user chose wi
   queue order.
 
 `filtered.shown` are the row ids to list, in order. `counts` are per chip with the text and menus applied (what
-each chip would show) (the line over the list saying what was understood is the window's own: `query::summary_line`).
+each chip would show) (the line over the list saying what was understood is the window's own:
+`query_view::summary_line`, from the shared `query::parse`).
 `sites` (`[{"site":"X","count":2},…]`) and
 `authors` (`[{"name":"horse dentist","count":2},…]`) are what the two menus offer, most rows first, each counted
 with the text and the *other* menu applied (not the chip); `authors` holds at most 50, always including the chosen

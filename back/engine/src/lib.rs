@@ -35,7 +35,7 @@ pub use processes::{is_executable, no_window};
 pub use progress::Progress;
 pub use quality::Quality;
 pub use site::Site;
-pub use tools::{ToolPaths, Tools};
+pub use tools::Tools;
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")

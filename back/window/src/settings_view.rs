@@ -1,11 +1,11 @@
 //! What Ajustes says (the pure half of Ajustes, ported from SettingsDialog.java): the menus' options and texts, the cookie rows' lines,
 //! the login entry's help, the leftovers' question and the tools' line. Tested; settings.rs only shows them.
 
-use crate::view::quality_text;
-use instatray_engine::Quality;
+use crate::view::{keep_end, quality_text};
+use instatray_engine::{Engine, Quality, Site};
 use instatray_shared::lang::{self, t};
 use instatray_shared::names;
-use instatray_shared::prefs::Appearance;
+use instatray_shared::prefs::{Appearance, Prefs};
 use instatray_shared::replies::{AutostartState as State, AutostartStatus as Status};
 use instatray_shared::replies::{CookieRow, Freed, Residue};
 
@@ -15,6 +15,17 @@ pub const RETRIES: [u32; 6] = [0, 1, 2, 3, 4, 5];
 pub const DELAYS: [u32; 4] = [10, 30, 60, 300];
 pub const APPEARANCES: [Appearance; 3] = [Appearance::System, Appearance::Light, Appearance::Dark];
 pub const LANGUAGES: [lang::Choice; 3] = [lang::Choice::System, lang::Choice::Es, lang::Choice::En];
+
+/// The sites Calidad has a menu for: yt-dlp's (gallery-dl takes the original file).
+pub fn quality_sites() -> Vec<Site> {
+    Site::values().iter().copied().filter(|s| s.engine() == Engine::YT_DLP).collect()
+}
+
+/// "Documentos/Videos" (+ "/<red social>" with subfolders): the Carpeta line and the downloads window's footer.
+pub fn videos_folder_label(prefs: &Prefs) -> String {
+    let sub = if prefs.subfolders() { format!("/{}", t("<red social>")) } else { String::new() };
+    names::path(&prefs.videos_dir()) + &sub
+}
 
 pub fn retries_text(n: u32) -> String {
     if n == 1 {
@@ -99,7 +110,7 @@ pub fn cookie_file_text(row: &CookieRow) -> String {
 /// system opens InstaTray at login, also another copy: the help then names that copy, and a click makes it this one.
 pub fn autostart_view(s: &Status) -> (bool, String, String) {
     let on = matches!(s.state, State::ON | State::OTHER);
-    let other = names::keep_end(&s.other, 52);
+    let other = keep_end(&s.other, 52);
     let help = match s.state {
         State::OTHER => lang::f("Ahora abre otra copia: %s. Pulsa para que abra esta.", &[&other]),
         State::UNAVAILABLE => t("Solo con la app instalada."),
@@ -168,8 +179,21 @@ pub fn tools_text(missing: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use instatray_engine::Site;
-    use std::path::PathBuf;
+    use instatray_shared::prefs::Props;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn folder_label_and_quality_sites() {
+        let _l = crate::LANG.lock().unwrap();
+        crate::look::set_english(false);
+        let p = Prefs::memory(Props::new());
+        p.set_videos_dir(Path::new("/Volumes/X/Videos"));
+        assert_eq!(videos_folder_label(&p), "/Volumes/X/Videos");
+        p.set_subfolders(true);
+        assert_eq!(videos_folder_label(&p), "/Volumes/X/Videos/<red social>");
+        let sites = quality_sites();
+        assert!(sites.contains(&Site::YOUTUBE) && !sites.contains(&Site::PIXIV));
+    }
 
     fn row(file: Option<&str>, chosen: bool, on: bool) -> CookieRow {
         CookieRow { site: Site::YOUTUBE, file: file.map(PathBuf::from), chosen, on }

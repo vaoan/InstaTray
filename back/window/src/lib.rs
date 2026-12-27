@@ -1,9 +1,10 @@
 //! InstaTray's interface ("front"), in Rust + Slint: the downloads window, Ajustes and Acciones, talking
 //! to the back over the loopback channel (PROTOCOL.md). The binary (main.rs) only reads its arguments.
 //!
-//! - remote.rs: the channel (requests, replies by id, the mirror of the back's state, the back's choices: its own
-//!   Prefs, read from each state, changed with "set"); wire.rs: the JSON shapes.
-//! - view.rs: what a row / chip / footer says and offers (pure, tested); selection.rs: which rows are selected.
+//! - remote.rs: the channel (requests, replies by id, the back's choices: its own Prefs, read from each state,
+//!   changed with "set"); mirror.rs: the copy of the back's state. The JSON shapes are the shared crate's wire.rs.
+//! - view.rs: what a row / chip / footer says and offers (pure, tested); `query_view.rs`: the search's summary
+//!   line; selection.rs: which rows are selected.
 //! - downloads.rs: the window's behaviour; ui/*.slint: its look (theme.slint = Liquid Glass, widgets.slint).
 //! - settings.rs / `settings_view.rs`: Ajustes (behaviour / what it says, tested); actions.rs / `actions_view.rs`: the
 //!   Acciones of a row; form.slint: their cards and rows; placement.rs: where they open, how tall.
@@ -96,9 +97,11 @@ pub mod frame;
 pub mod front;
 pub mod glass;
 pub mod look;
+pub mod mirror;
 pub mod pickers;
 pub mod placement;
 pub mod preview;
+pub mod query_view;
 pub mod remote;
 pub mod selection;
 pub mod settings;
@@ -106,7 +109,6 @@ pub mod settings_view;
 pub mod theme;
 pub mod tiles;
 pub mod view;
-pub mod wire;
 
 #[cfg(test)]
 mod lang_check;

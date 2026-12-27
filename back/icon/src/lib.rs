@@ -18,8 +18,8 @@ use tiny_skia::{
 /// Menu-bar icon: 22pt at 2x for Retina.
 pub const TRAY_PX: u32 = 44;
 
-/// Base colors of the tile, painted as a diagonal gradient (bottom-left → top-right). Same names as the Java enum.
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+/// Base colors of the tile, painted as a diagonal gradient (bottom-left → top-right). Same names as the engine's
+/// `Site` (kept out of it: the engine knows no colors).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Palette {
     IDLE,
@@ -92,7 +92,7 @@ impl Palette {
         Palette::OTHER,
     ];
 
-    /// The Java enum name ("INSTAGRAM", …).
+    /// The variant's name ("INSTAGRAM", …), the same as `Site::name` for its site.
     pub fn name(self) -> &'static str {
         match self {
             Palette::IDLE => "IDLE",
@@ -130,7 +130,7 @@ impl Palette {
         }
     }
 
-    /// Each site has a palette of the same name (`site_name` = the Java `Site` enum name); the catch-alls
+    /// Each site has a palette of the same name (`site_name` = `Site::name`); the catch-alls
     /// (OTHER, `OTHER_GALLERY`, EMBED) and any unknown name share OTHER.
     pub fn for_site(site_name: &str) -> Palette {
         Palette::ALL.iter().copied().find(|p| *p != Palette::IDLE && p.name() == site_name).unwrap_or(Palette::OTHER)

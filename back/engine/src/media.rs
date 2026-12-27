@@ -1,7 +1,8 @@
 //! Questions about a video that need a tool but download nothing, and the conversion to mp4.
 
+use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -80,37 +81,27 @@ pub(crate) fn video_height(file: &Path, ffmpeg: Option<&str>) -> u32 {
     if !processes::is_executable(&ffprobe) {
         return 0;
     }
-    let cmd: Vec<String> = [
-        ffprobe.to_string_lossy().as_ref(),
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "stream=height",
-        "-of",
-        "csv=p=0",
-        file.to_string_lossy().as_ref(),
-    ]
-    .iter()
-    .map(ToString::to_string)
-    .collect();
+    let (ffprobe, file) = (ffprobe.to_string_lossy(), file.to_string_lossy());
+    let cmd =
+        [&*ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height", "-of", "csv=p=0", &file];
     run_quietly(&cmd, &[], Duration::from_secs(20), &Cancel::new()).map_or(0, |out| last_number(&out))
 }
 
-pub(crate) enum Quiet {
+/// Why `run_quietly` has no output: cancelled, or the command could not start.
+enum Quiet {
     Cancelled,
     Io,
 }
 
 /// The output (stdout and stderr) of a short command, or "" when it ran past the limit (it is killed).
-fn run_quietly(argv: &[String], env: &[(String, String)], limit: Duration, cancel: &Cancel) -> Result<String, Quiet> {
+fn run_quietly<S: AsRef<OsStr>>(
+    argv: &[S],
+    env: &[(String, String)],
+    limit: Duration,
+    cancel: &Cancel,
+) -> Result<String, Quiet> {
     let (child, pipe) = processes::spawn_merged(processes::command(argv, env)).map_err(|_| Quiet::Io)?;
-    let w = processes::watch(child, pipe, Some(limit), cancel, |out| {
-        let mut bytes = Vec::new();
-        let _ = out.read_to_end(&mut bytes);
-        bytes
-    });
+    let w = processes::watch(child, pipe, Some(limit), cancel, processes::read_all);
     match w.stop {
         Some(Stop::Cancelled) => Err(Quiet::Cancelled),
         Some(Stop::TimedOut) => Ok(String::new()),
@@ -154,8 +145,8 @@ pub(crate) fn to_playable_mp4(file: &Path, ffmpeg: Option<&str>, cancel: &Cancel
         Some(i) if i + 1 < name.len() && name[i + 1..].bytes().all(|b| b.is_ascii_alphanumeric()) => &name[..i],
         _ => name.as_str(),
     };
-    let out = PathBuf::from(format!("{stem}.mp4"));
-    let cmd: Vec<String> = [
+    let out_name = format!("{stem}.mp4");
+    let cmd = [
         ffmpeg,
         "-y",
         "-loglevel",
@@ -172,17 +163,11 @@ pub(crate) fn to_playable_mp4(file: &Path, ffmpeg: Option<&str>, cancel: &Cancel
         "aac",
         "-movflags",
         "+faststart",
-        out.to_string_lossy().as_ref(),
-    ]
-    .iter()
-    .map(ToString::to_string)
-    .collect();
+        &out_name,
+    ];
+    let out = PathBuf::from(&out_name);
     let (child, pipe) = processes::spawn_merged(processes::command(&cmd, &[]))?;
-    let w = processes::watch(child, pipe, None, cancel, |o| {
-        let mut bytes = Vec::new();
-        let _ = o.read_to_end(&mut bytes);
-        bytes
-    });
+    let w = processes::watch(child, pipe, None, cancel, processes::read_all);
     if w.stop.is_some() {
         let _ = fs::remove_file(&out); // half-written by the stopped ffmpeg
         return Err(io::Error::new(io::ErrorKind::Interrupted, fetch::CANCELLED));

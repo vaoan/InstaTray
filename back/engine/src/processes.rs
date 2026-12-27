@@ -2,6 +2,7 @@
 //! children it started (yt-dlp → ffmpeg); on Windows `taskkill /T` walks the tree. No console window flashes up on
 //! Windows.
 
+use std::ffi::OsStr;
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 use crate::cancel::{Cancel, Stop};
 
 /// A command for a tool: no stdin, its own process group, no console window.
-pub(crate) fn command(argv: &[String], env: &[(String, String)]) -> Command {
+pub(crate) fn command<S: AsRef<OsStr>>(argv: &[S], env: &[(String, String)]) -> Command {
     let mut c = Command::new(&argv[0]);
     c.args(&argv[1..]);
     c.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
@@ -56,6 +57,13 @@ pub(crate) fn spawn_quiet(mut cmd: Command) -> io::Result<(Child, std::process::
     let mut child = cmd.spawn()?;
     let out = child.stdout.take().ok_or_else(|| io::Error::other("no stdout"))?;
     Ok((child, out))
+}
+
+/// Everything the tool prints (a `read` for `watch`); a read error ends it early, as the tool's end does.
+pub(crate) fn read_all(out: &mut impl Read) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let _ = out.read_to_end(&mut bytes);
+    bytes
 }
 
 /// How a watched run ended.
@@ -186,8 +194,8 @@ fn wait_group_gone(group: libc::pid_t, limit: Duration) -> bool {
 
 #[cfg(windows)]
 fn kill_and_wait(pid: u32, reaped: &AtomicBool) {
-    let argv = ["taskkill".to_string(), "/T".into(), "/F".into(), "/PID".into(), pid.to_string()];
-    let mut c = command(&argv, &[]);
+    let pid = pid.to_string();
+    let mut c = command(&["taskkill", "/T", "/F", "/PID", &pid], &[]);
     c.stdout(Stdio::null()).stderr(Stdio::null());
     let _ = c.status();
     wait_for(reaped, Duration::from_secs(3));

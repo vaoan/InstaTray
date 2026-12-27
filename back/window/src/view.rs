@@ -2,10 +2,9 @@
 //! labels; the notice card's lines; Detalles' text and the row's menu; the quality texts Ajustes and Acciones share
 //! (ported from JobView.java). Pure functions over the front's rows, tested headless.
 
-use crate::wire::Job;
 use crate::{Bar, GlyphKind, MenuEntry, Tone};
 use instatray_engine::{links, Quality};
-use instatray_shared::job::{Filter, Notice, NoticeKind, Status, ALREADY_THERE};
+use instatray_shared::job::{Filter, Notice, NoticeKind, Row, Status, ALREADY_THERE};
 use instatray_shared::lang::{self, key, t};
 use instatray_shared::names;
 use instatray_shared::query::Sort;
@@ -64,7 +63,7 @@ impl Action {
 }
 
 /// "Mostrar en Finder" / "Mostrar en carpeta" ("Mostrar en el Explorador" was cut off in the button column).
-pub fn reveal_label(windows: bool) -> &'static str {
+fn reveal_label(windows: bool) -> &'static str {
     if windows {
         key("Mostrar en carpeta")
     } else {
@@ -107,7 +106,7 @@ pub fn sort_label(s: Sort) -> &'static str {
 }
 
 /// The blue button, or None for an empty slot.
-pub fn primary(j: &Job) -> Option<Action> {
+pub fn primary(j: &Row) -> Option<Action> {
     match j.status {
         Status::DOWNLOADING => None,
         Status::QUEUED => Some(Action::TOP),
@@ -118,7 +117,7 @@ pub fn primary(j: &Job) -> Option<Action> {
 }
 
 /// The plain button; every row has one, so the columns read as a complete grid.
-pub fn secondary(j: &Job) -> Action {
+pub fn secondary(j: &Row) -> Action {
     match j.status {
         Status::DOWNLOADING | Status::QUEUED => Action::OPEN_PAGE,
         Status::DONE if gone(j) => Action::RETRY, // like a failure
@@ -130,7 +129,7 @@ pub fn secondary(j: &Job) -> Action {
 /// The icon-only column, on every row: ✕ takes a job out of the queue; 🗑 on a finished one deletes its file first
 /// (the row stays, as "gone"), and once there is no file takes it off the list (one button, two steps, each
 /// confirmed).
-pub fn dismiss(j: &Job) -> Action {
+pub fn dismiss(j: &Row) -> Action {
     match j.status {
         Status::DOWNLOADING => Action::CANCEL,
         Status::QUEUED => Action::REMOVE,
@@ -140,12 +139,12 @@ pub fn dismiss(j: &Job) -> Action {
 }
 
 /// A download that ended without a file, or whose file is no longer where it was saved.
-fn gone(j: &Job) -> bool {
+fn gone(j: &Row) -> bool {
     j.files.is_empty() || j.missing
 }
 
 /// "Borrar archivo" (Acciones, context menu): a finished download whose file is still there.
-pub fn can_delete_file(j: &Job) -> bool {
+pub fn can_delete_file(j: &Row) -> bool {
     j.status == Status::DONE && !gone(j)
 }
 
@@ -169,7 +168,7 @@ pub enum MenuCmd {
 }
 
 /// The row's context menu: its buttons' actions, Acciones…, then copying the link and Detalles.
-pub fn row_menu(j: &Job) -> Vec<(MenuCmd, MenuEntry)> {
+pub fn row_menu(j: &Row) -> Vec<(MenuCmd, MenuEntry)> {
     let mut menu: Vec<(MenuCmd, MenuEntry)> = [primary(j), Some(secondary(j)), Some(dismiss(j))]
         .into_iter()
         .flatten()
@@ -185,10 +184,10 @@ pub fn row_menu(j: &Job) -> Vec<(MenuCmd, MenuEntry)> {
 }
 
 /// Detalles: the link, the status (and its reason), the files, then the tool's output (`out`, "" for none yet).
-pub fn details_text(j: &Job, now: i64, out: &str) -> String {
+pub fn details_text(j: &Row, now: i64, out: &str) -> String {
     let mut text = format!("{}\n{}", j.link.url, j.status_text(now));
     if !j.message.is_empty() {
-        _ = write!(text, " — {}", t(&j.message));
+        _ = write!(text, " — {}", j.message.text());
     }
     if !j.files.is_empty() {
         _ = write!(text, "\n{}", lang::f("Archivo: %s", &[&j.files.join(", ")]));
@@ -222,12 +221,12 @@ pub fn question(headline: String, subject: &str, detail: String) -> crate::Quest
 }
 
 /// The name of a job's (first) file, "" without one.
-pub fn file_name(j: &Job) -> String {
+pub fn file_name(j: &Row) -> String {
     j.files.first().map(|f| names::file_name(std::path::Path::new(f))).unwrap_or_default()
 }
 
 /// "Delete the file for good?" naming it; asked with No by default.
-pub fn delete_file_question(j: &Job) -> crate::Question {
+pub fn delete_file_question(j: &Row) -> crate::Question {
     question(
         t("¿Borrar el archivo para siempre?"),
         &file_name(j),
@@ -236,7 +235,7 @@ pub fn delete_file_question(j: &Job) -> crate::Question {
 }
 
 /// "Take it off the list?" naming the download (or how many); the files stay.
-pub fn remove_question(jobs: &[&Job]) -> crate::Question {
+pub fn remove_question(jobs: &[&Row]) -> crate::Question {
     if jobs.len() == 1 {
         question(t("¿Quitar de la lista de descargas?"), &title(jobs[0]), String::new())
     } else {
@@ -251,11 +250,21 @@ pub fn chip_step(now: Filter, delta: i32) -> Filter {
 }
 
 /// Rows the Delete key may take out of the list: everything but the download in progress.
-pub fn removable_by_key(j: &Job) -> bool {
+pub fn removable_by_key(j: &Row) -> bool {
     j.status != Status::DOWNLOADING
 }
 
-pub fn title(j: &Job) -> String {
+/// Keeps the end of s (a path's file name) within max characters ("…" + its last max-1).
+pub fn keep_end(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max {
+        s.to_string()
+    } else {
+        format!("…{}", chars[chars.len() - (max - 1)..].iter().collect::<String>())
+    }
+}
+
+pub fn title(j: &Row) -> String {
     if j.title.trim().is_empty() {
         j.link.url.clone()
     } else {
@@ -266,25 +275,10 @@ pub fn title(j: &Job) -> String {
 /// The grey line, after its mark (✕ of failures, drawn: not in every system font). `queue_position`: 1-based place
 /// among waiting jobs (QUEUED only); `tools_busy`: the queue is on hold while the download tools are being
 /// installed or replaced.
-pub fn subtitle(j: &Job, queue_position: usize, now: i64, tools_busy: bool) -> (GlyphKind, String) {
+pub fn subtitle(j: &Row, queue_position: usize, now: i64, tools_busy: bool) -> (GlyphKind, String) {
     let site = names::label(&j.link);
     let text = match j.status {
-        Status::DOWNLOADING => {
-            let mut s = site;
-            s.push_str(" · ");
-            if j.percent >= 0 {
-                _ = write!(s, "{}{}", j.percent, if lang::is_english() { "%" } else { " %" });
-            } else {
-                s.push_str(&t("preparando…"));
-            }
-            if !j.speed.trim().is_empty() {
-                _ = write!(s, " · {}", j.speed);
-            }
-            if !j.eta.trim().is_empty() {
-                _ = write!(s, " · {}", lang::f("quedan %s", &[&j.eta]));
-            }
-            s
-        }
+        Status::DOWNLOADING => format!("{site} · {}", j.progress_line(!lang::is_english())),
         Status::QUEUED if j.not_before > now => {
             format!("{site} · {}", lang::f("reintento en %d s", &[&((j.not_before - now) / 1000).max(1)]))
         }
@@ -294,13 +288,16 @@ pub fn subtitle(j: &Job, queue_position: usize, now: i64, tools_busy: bool) -> (
             return (GlyphKind::Cross, format!("{} · {}", t("El video ya no está en la carpeta"), ago(j.created, now)));
         }
         Status::DONE => {
-            let done = if j.message == ALREADY_THERE { t(ALREADY_THERE) } else { t("Listo") };
+            let done = if j.message.is(ALREADY_THERE) { t(ALREADY_THERE) } else { t("Listo") };
             let size = if j.bytes >= 0 { format!(" · {}", names::bytes(j.bytes as f64)) } else { String::new() };
             format!("✓ {done} · {}{size}{}", ago(j.created, now), posted_by(j))
         }
-        // the reason was saved in the language of the moment; t() converts it if it is a whole table entry
+        // worded now, in the current language (a reason saved as words by an older version: if a whole entry)
         Status::FAILED => {
-            return (GlyphKind::Cross, if j.message.trim().is_empty() { t("Falló") } else { t(&j.message) });
+            return (
+                GlyphKind::Cross,
+                if j.message.template.trim().is_empty() { t("Falló") } else { j.message.text() },
+            );
         }
         Status::CANCELLED => t("Cancelado"),
     };
@@ -308,7 +305,7 @@ pub fn subtitle(j: &Job, queue_position: usize, now: i64, tools_busy: bool) -> (
 }
 
 /// " · publicado 20/12/2026 por horse dentist", " · por …", " · publicado …" or "".
-pub fn posted_by(j: &Job) -> String {
+pub fn posted_by(j: &Row) -> String {
     match (j.has_published(), j.has_author()) {
         (true, true) => format!(" · {}", lang::f("publicado %s por %s", &[&published_date(&j.published), &j.author])),
         (true, false) => format!(" · {}", lang::f("publicado %s", &[&published_date(&j.published)])),
@@ -345,7 +342,7 @@ fn ago(then: i64, now: i64) -> String {
 }
 
 /// Downloading rows always show a bar; before the tool reports a percentage it sweeps back and forth.
-pub fn bar_mode(j: &Job) -> Bar {
+pub fn bar_mode(j: &Row) -> Bar {
     match (j.status, j.percent >= 0) {
         (Status::DOWNLOADING, true) => Bar::Determinate,
         (Status::DOWNLOADING, false) => Bar::Indeterminate,
@@ -353,7 +350,7 @@ pub fn bar_mode(j: &Job) -> Bar {
     }
 }
 
-pub fn tone(j: &Job) -> Tone {
+pub fn tone(j: &Row) -> Tone {
     match j.status {
         Status::DONE if j.missing => Tone::Bad,
         Status::DONE => Tone::Ok,
@@ -399,7 +396,7 @@ pub fn empty_text(f: Filter) -> String {
 }
 
 /// 1-based place of a row among the jobs waiting in the queue (0 when it isn't waiting).
-pub fn queue_position(queue: &[&Job], id: u64) -> usize {
+pub fn queue_position(queue: &[&Row], id: u64) -> usize {
     let mut n = 0;
     for q in queue {
         if q.status == Status::QUEUED {
@@ -455,22 +452,24 @@ pub fn detail(n: &Notice, title_of: impl Fn(&str) -> Option<String>) -> String {
 mod tests {
     use super::*;
     use crate::LANG;
-    use instatray_engine::{Link, Site}; // lang is process-wide: every test that switches it takes this one lock
+    use instatray_engine::{Link, Site};
+    use instatray_shared::job::JobState; // lang is process-wide: every test that switches it takes this one lock
+    use instatray_shared::message::Message;
     const NOW: i64 = 1_800_000_000_000;
 
-    fn job(status: Status) -> Job {
+    fn job(status: Status) -> Row {
         let link =
             Link::new(Site::YOUTUBE, format!("yt:{}", status.name()), format!("https://youtu.be/{}", status.name()));
-        let mut m = crate::wire::Obj::new();
-        m.insert("site".into(), "YOUTUBE".into());
-        let mut j = Job::read(&m).unwrap();
-        j.link = link;
-        j.created = NOW;
-        j.status = status;
-        j
+        Row { id: 0, link, created: NOW, state: JobState { status, ..JobState::default() } }
     }
 
-    fn acts(j: &Job) -> String {
+    #[test]
+    fn keeps_the_end() {
+        assert_eq!(keep_end("/a/b/video.mp4", 8), "…deo.mp4");
+        assert_eq!(keep_end("video.mp4", 9), "video.mp4");
+    }
+
+    fn acts(j: &Row) -> String {
         format!("{:?}/{:?}/{:?}", primary(j), secondary(j), dismiss(j))
     }
 
@@ -541,7 +540,7 @@ mod tests {
         assert_eq!(subtitle(&d, 0, NOW, false).1, "✓ Listo · hace 5 min");
         d.message = ALREADY_THERE.into();
         assert_eq!(subtitle(&d, 0, NOW, false).1, "✓ Ya estaba en la carpeta · hace 5 min");
-        d.message.clear();
+        d.message = Message::default();
         d.created = NOW - 20_000;
         assert_eq!(subtitle(&d, 0, NOW, false).1, "✓ Listo · ahora");
         d.created = NOW - 3 * 3_600_000;
@@ -558,6 +557,13 @@ mod tests {
         assert_eq!(subtitle(&f, 0, NOW, false), (GlyphKind::Cross, "Falló".to_string()));
         f.message = "No deja bajar este video fuera de su página".into();
         assert_eq!(subtitle(&f, 0, NOW, false).1, "No deja bajar este video fuera de su página");
+        // a message with arguments is worded at display time, in the language of the moment
+        f.message =
+            Message::new("%s (tras %d reintentos)").nested(Message::new("No existe, se borró o es privado")).arg(2);
+        assert_eq!(subtitle(&f, 0, NOW, false).1, "No existe, se borró o es privado (tras 2 reintentos)");
+        lang::force(true);
+        assert_eq!(subtitle(&f, 0, NOW, false).1, "It doesn't exist, was deleted or is private (after 2 retries)");
+        lang::force(false);
         assert_eq!(subtitle(&job(Status::CANCELLED), 0, NOW, false).1, "Cancelado");
         let mut gone = job(Status::DONE);
         gone.missing = true;

@@ -3,7 +3,7 @@
 
 import { Theme, Fonts } from "theme.slint";
 import { GlyphKind } from "glyph.slint";
-import { PillButton, IconButton, Tip } from "widgets.slint";
+import { PillButton, IconButton, HoverTip } from "widgets.slint";
 
 export component NoticeCard inherits Rectangle {
     in property <image> tile;
@@ -38,7 +38,7 @@ export component NoticeCard inherits Rectangle {
         y: parent.height / 2 - 16px;
         width: button.x - 12px - text-x;
         text: headline;
-        font-size: 12.5px;
+        font-size: Fonts.headline;
         font-weight: 700;
         color: Theme.c.text;
         overflow: elide;
@@ -74,9 +74,7 @@ export component NoticeCard inherits Rectangle {
         clicked => { root.accept(); }
     }
 
-    if root.detail != "": Tooltip {
-        Tip {
-            text: root.detail;
-        }
+    HoverTip {
+        tip: root.detail;
     }
 }

@@ -14,15 +14,21 @@ use std::time::UNIX_EPOCH;
 /// A leftover this recent may belong to a download that is starting: it stays while one runs.
 pub const RECENT_MS: i64 = 10 * 60_000;
 
+/// The download in progress as cleaning up needs it: whether one runs, since when, and the files it writes.
+#[derive(Default)]
+pub struct Running {
+    pub active: bool,
+    pub started_at: i64,
+    pub destinations: Vec<String>,
+}
+
 pub struct Context {
     pub videos_dir: PathBuf,
     pub home: PathBuf,
     pub site_folders: HashSet<String>,
     pub tmp_dir: PathBuf,
     pub play_dir: PathBuf,
-    pub running: bool,
-    pub running_since: i64,
-    pub busy: Vec<String>,
+    pub running: Running,
     pub now: i64,
 }
 
@@ -43,16 +49,13 @@ pub fn normalize(p: &Path) -> PathBuf {
 }
 
 impl Context {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         videos_dir: &Path,
         home: &Path,
         site_folders: HashSet<String>,
         tmp_dir: &Path,
         play_dir: &Path,
-        running: bool,
-        running_since: i64,
-        busy: Vec<String>,
+        running: Running,
         now: i64,
     ) -> Context {
         Context {
@@ -62,8 +65,6 @@ impl Context {
             tmp_dir: normalize(tmp_dir),
             play_dir: normalize(play_dir),
             running,
-            running_since,
-            busy,
             now,
         }
     }
@@ -136,7 +137,7 @@ pub fn is_residue(path: &Path, c: &Context) -> bool {
         return true; // "Ver" links: the hidden folder is the app's own
     }
     if parent == c.tmp_dir {
-        return fetch::is_cookie_copy(&name) && (!c.running || modified(&p) < c.running_since);
+        return fetch::is_cookie_copy(&name) && (!c.running.active || modified(&p) < c.running.started_at);
     }
     if !c.videos_dir_searchable() || !fetch::is_leftover(&name) {
         return false;
@@ -147,11 +148,11 @@ pub fn is_residue(path: &Path, c: &Context) -> bool {
     if !in_videos {
         return false;
     }
-    if !c.running {
+    if !c.running.active {
         return true;
     }
     let s = p.to_string_lossy();
-    if c.busy.iter().any(|d| s.starts_with(d.as_str())) {
+    if c.running.destinations.iter().any(|d| s.starts_with(d.as_str())) {
         return false;
     }
     c.now - modified(&p) > RECENT_MS
@@ -179,11 +180,8 @@ pub fn delete(files: &[PathBuf], c: &Context, log: &dyn Fn(&str)) -> (u64, u64) 
     (n, freed)
 }
 
-/// Whether files say how many names they have: macOS and Linux. Windows doesn't; there every file counts its
-/// size (the app makes no "Ver" links on Windows anyway).
-pub const HAS_LINK_COUNT: bool = cfg!(unix);
-
-/// Space deleting the file frees: its size, nothing for a hard link whose video is still elsewhere.
+/// Space deleting the file frees: its size, nothing for a hard link whose video is still elsewhere. Only macOS and
+/// Linux say how many names a file has; on Windows every file counts its size (no "Ver" links are made there).
 pub fn freed_by(p: &Path) -> u64 {
     let Ok(m) = std::fs::symlink_metadata(p) else { return 0 };
     #[cfg(unix)]
@@ -236,9 +234,7 @@ mod tests {
             ["YouTube".to_string()].into_iter().collect(),
             &root.join("tmp"),
             &home.join("Movies/.InstaTray-play"),
-            running,
-            0,
-            busy,
+            Running { active: running, started_at: 0, destinations: busy },
             now,
         )
     }
@@ -273,7 +269,7 @@ mod tests {
         let t = tree("general");
         let home = t.0.join("home");
         for v in [home.clone(), home.join("Downloads"), home.join("Documents"), PathBuf::from("/")] {
-            let c = Context::new(&v, &home, HashSet::new(), &t.0.join("tmp"), &t.0.join("play"), false, 0, vec![], 0);
+            let c = Context::new(&v, &home, HashSet::new(), &t.0.join("tmp"), &t.0.join("play"), Running::default(), 0);
             assert!(!c.videos_dir_searchable(), "{}", v.display());
         }
         let c = ctx(&t.0, false, vec![], 0);

@@ -6,7 +6,6 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -32,12 +31,7 @@ public final class Cookies {
         for (Path p : files) {
             if (site.matchesCookieFile(lowerName(p))) return p;
         }
-        for (Path p : files) {
-            String name = lowerName(p);
-            boolean otherSite = Arrays.stream(Site.values()).anyMatch(s -> s.matchesCookieFile(name));
-            if (!otherSite && hasDomainCookies(p, site.domainArray())) return p;
-        }
-        return null;
+        return generalExport(files, List.of(Site.values()), site.domainArray());
     }
 
     /**
@@ -52,10 +46,18 @@ public final class Cookies {
         for (Path p : files) {
             if (lowerName(p).contains(key) && hasDomainCookies(p, domain)) return p;
         }
+        return generalExport(files, Site.named(), domain);
+    }
+
+    /**
+     * The newest file not named after one of {@code sites} (a general export, e.g. cookies.txt) that holds cookies
+     * of these domains; null when none.
+     */
+    private static Path generalExport(List<Path> files, List<Site> sites, String... domains) {
         for (Path p : files) {
             String name = lowerName(p);
-            boolean namedSite = Site.named().stream().anyMatch(s -> s.matchesCookieFile(name));
-            if (!namedSite && hasDomainCookies(p, domain)) return p;
+            boolean namedAfterSite = sites.stream().anyMatch(s -> s.matchesCookieFile(name));
+            if (!namedAfterSite && hasDomainCookies(p, domains)) return p;
         }
         return null;
     }

@@ -98,8 +98,13 @@ pub const fn key(es: &'static str) -> &'static str {
 /// The text in the current language. Also takes text saved earlier in the other language (a failure reason in
 /// jobs.tsv), as long as it is a whole entry of the table.
 pub fn t(es: &str) -> String {
+    t_in(es, is_english())
+}
+
+/// `t()` in a given language (a `Message` worded for the search in Spanish too).
+pub fn t_in(es: &str, english: bool) -> String {
     let t = tables();
-    let map = if is_english() { &t.en } else { &t.es };
+    let map = if english { &t.en } else { &t.es };
     map.get(es).cloned().unwrap_or_else(|| es.to_string())
 }
 
@@ -136,7 +141,12 @@ pub fn format(template: &str, args: &[&dyn std::fmt::Display]) -> String {
 
 /// "1.º" / "1st".
 pub fn ordinal(n: i64) -> String {
-    if !is_english() {
+    ordinal_in(n, is_english())
+}
+
+/// `ordinal()` in a given language.
+pub fn ordinal_in(n: i64, english: bool) -> String {
+    if !english {
         return format!("{n}.º");
     }
     let (m100, m10) = (n % 100, n % 10);
@@ -188,5 +198,30 @@ mod tests {
         assert_eq!(Choice::parse("EN"), Choice::En);
         assert_eq!(Choice::parse("whatever"), Choice::System);
         assert!(table().contains_key("Salir del todo"));
+    }
+
+    #[test]
+    fn ordinals_in_both_languages() {
+        assert_eq!(ordinal_in(1, false), "1.º");
+        let en: Vec<String> =
+            [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111].iter().map(|&n| ordinal_in(n, true)).collect();
+        assert_eq!(en, ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "101st", "111th"]);
+    }
+
+    #[test]
+    fn text_saved_in_either_language_converts() {
+        let english = &table()["Salir del todo"];
+        assert_eq!(t_in("Salir del todo", true), *english);
+        assert_eq!(t_in(english, false), "Salir del todo");
+        assert_eq!(t_in(english, true), *english);
+        assert_eq!(t_in("no está en la tabla", true), "no está en la tabla");
+    }
+
+    #[test]
+    fn table_lines_unescape_and_skip_comments() {
+        let map = parse("# comment\n\nuno\\ndos\tone\\ntwo\ntres\\tx\tthree\\ty\nsin tabulador\n");
+        assert_eq!(map.len(), 2);
+        assert_eq!(map["uno\ndos"], "one\ntwo");
+        assert_eq!(map["tres\tx"], "three\ty");
     }
 }

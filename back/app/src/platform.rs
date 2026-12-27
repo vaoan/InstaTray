@@ -34,12 +34,14 @@ pub fn state_dir() -> PathBuf {
     state_dir_for(WINDOWS, home(), &env_map())
 }
 
+/// Windows: %LOCALAPPDATA% (winget's links and packages, the Python installs).
+fn local_app_data(home: &Path, env: &HashMap<String, String>) -> PathBuf {
+    env.get("LOCALAPPDATA").map_or_else(|| home.join("AppData").join("Local"), PathBuf::from)
+}
+
 /// Windows only: %LOCALAPPDATA%\InstaTray (the tools venv lives in "tools").
 pub fn local_dir(windows: bool, home: &Path, env: &HashMap<String, String>) -> Option<PathBuf> {
-    if !windows {
-        return None;
-    }
-    Some(env.get("LOCALAPPDATA").map_or_else(|| home.join("AppData").join("Local"), PathBuf::from).join("InstaTray"))
+    windows.then(|| local_app_data(home, env).join("InstaTray"))
 }
 
 /// The venv holding yt-dlp and gallery-dl on Windows; None on macOS.
@@ -131,8 +133,7 @@ pub fn bin_dirs_for(windows: bool, home: &Path, env: &HashMap<String, String>) -
         return MAC_BIN_DIRS.iter().map(PathBuf::from).collect();
     }
     let mut dirs = vec![venv_for(true, home, env).unwrap().join("Scripts")];
-    let local = local_dir(true, home, env).unwrap();
-    let local = local.parent().unwrap_or(&local).to_path_buf(); // %LOCALAPPDATA%
+    let local = local_app_data(home, env);
     dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
     dirs.push(home.join("scoop").join("shims"));
     let path = env.get("PATH").or_else(|| env.get("Path")).cloned().unwrap_or_default();
@@ -148,8 +149,7 @@ pub fn bin_dirs() -> Vec<PathBuf> {
     let env = env_map();
     let mut dirs = bin_dirs_for(WINDOWS, home(), &env);
     if WINDOWS {
-        let local = local_dir(true, home(), &env).unwrap();
-        let local = local.parent().unwrap_or(&local).to_path_buf();
+        let local = local_app_data(home(), &env);
         dirs.extend(winget_package_dirs(&local.join("Microsoft").join("WinGet").join("Packages")));
     }
     dirs
@@ -195,8 +195,7 @@ pub fn path_env(dirs: &[PathBuf], windows: bool) -> String {
 /// Python installs that can create the venv (Windows), newest first. The python.exe under WindowsApps is only a
 /// Microsoft Store shortcut, so it is never used.
 pub fn python_candidates(home: &Path, env: &HashMap<String, String>) -> Vec<PathBuf> {
-    let local = local_dir(true, home, env).unwrap();
-    let local = local.parent().unwrap_or(&local).to_path_buf();
+    let local = local_app_data(home, env);
     let pf = env.get("ProgramFiles").cloned().unwrap_or_else(|| "C:\\Program Files".into());
     let mut found = Vec::new();
     for base in [local.join("Programs").join("Python"), PathBuf::from(pf)] {
@@ -210,21 +209,6 @@ pub fn python_candidates(home: &Path, env: &HashMap<String, String>) -> Vec<Path
 /// The venv's interpreter (Windows): the probes run with it.
 pub fn venv_python(venv: &Path) -> PathBuf {
     venv.join("Scripts").join("python.exe")
-}
-
-// ---------------------------------------------------------------- appearance
-
-/// `reg query …\Personalize /v AppsUseLightTheme` prints "`AppsUseLightTheme`    `REG_DWORD`    0x0" in dark mode.
-pub fn parse_windows_dark(reg_output: &str) -> bool {
-    for line in reg_output.lines() {
-        let t = line.trim();
-        if !t.starts_with("AppsUseLightTheme") {
-            continue;
-        }
-        let parts: Vec<&str> = t.split_whitespace().collect();
-        return parts.len() >= 3 && parts[parts.len() - 1].eq_ignore_ascii_case("0x0");
-    }
-    false
 }
 
 // ---------------------------------------------------------------- opening things
@@ -352,9 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn dark_and_commands() {
-        assert!(parse_windows_dark("    AppsUseLightTheme    REG_DWORD    0x0"));
-        assert!(!parse_windows_dark("    AppsUseLightTheme    REG_DWORD    0x1"));
+    fn commands() {
         assert_eq!(reveal_command(true, "C:/My Videos/a.mp4")[2], "\"C:\\My Videos\\a.mp4\"");
         assert_eq!(reveal_command(false, "/a b.mp4"), strings(&["open", "-R", "/a b.mp4"]));
         assert_eq!(open_command("https://a.example/?x=1&y=2"), strings(&["open", "https://a.example/?x=1&y=2"]));

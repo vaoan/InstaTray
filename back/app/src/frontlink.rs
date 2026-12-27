@@ -6,13 +6,22 @@
 use crate::backlink::{Back, BackLink};
 use crate::channel::Handoff;
 use crate::hosts::Many;
+use crate::ops::Event;
 use crate::platform;
+use crate::wire;
 use std::io::BufReader;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// A front started this recently and still running is taken as on its way (not started again).
+const CONNECTING: Duration = Duration::from_secs(15);
+/// How long a front told to quit has before it is killed.
+const QUIT_GRACE: Duration = Duration::from_secs(3);
+/// "Salir del todo": the moment the quit line gets to go out before the back exits.
+const QUIT_FLUSH: Duration = Duration::from_millis(300);
 
 struct Started {
     child: Child,
@@ -54,7 +63,7 @@ impl FrontLink {
     pub fn show(&self) {
         let f = self.front.lock().unwrap().clone();
         match f {
-            Some(f) if f.is_open() => f.event("show"),
+            Some(f) if f.is_open() => f.event(Event::Show),
             _ => self.start(true),
         }
     }
@@ -64,7 +73,7 @@ impl FrontLink {
         let mut p = self.process.lock().unwrap();
         if let Some(started) = p.as_mut() {
             let alive = matches!(started.child.try_wait(), Ok(None));
-            if alive && started.at.elapsed() < Duration::from_secs(15) {
+            if alive && started.at.elapsed() < CONNECTING {
                 if show {
                     *self.show_on_connect.lock().unwrap() = true;
                 }
@@ -100,11 +109,11 @@ impl FrontLink {
     /// "Cerrar interfaz": the front exits (its memory goes back to the system); downloads go on here.
     pub fn close(&self) {
         if let Some(f) = self.front.lock().unwrap().clone() {
-            f.event("quit");
+            f.event(Event::Quit);
         }
         if let Some(mut started) = self.process.lock().unwrap().take() {
             std::thread::spawn(move || {
-                let deadline = Instant::now() + Duration::from_secs(3);
+                let deadline = Instant::now() + QUIT_GRACE;
                 while Instant::now() < deadline {
                     if !matches!(started.child.try_wait(), Ok(None)) {
                         return;
@@ -120,18 +129,8 @@ impl FrontLink {
     /// "Salir del todo": the front is told to quit and given a moment for that line to go out (the caller exits).
     pub fn close_and_flush(&self) {
         self.close();
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(QUIT_FLUSH);
     }
-}
-
-/// The protocol version of a front's hello line (`{"hello":"front","v":N}`, PROTOCOL.md); None when the line is
-/// something else (an old one-line text command).
-pub fn parse_hello(line: &str) -> Option<i64> {
-    let Ok(serde_json::Value::Object(m)) = serde_json::from_str::<serde_json::Value>(line) else { return None };
-    if m.get("hello").and_then(|v| v.as_str()) != Some("front") {
-        return None;
-    }
-    Some(crate::wire::num(&m, "v", 0))
 }
 
 fn reap(child: &mut Child) {
@@ -144,11 +143,11 @@ fn reap(child: &mut Child) {
 impl Handoff for Arc<FrontLink> {
     /// A first line that is the front's hello: the connection becomes the front's.
     fn take(&self, socket: TcpStream, input: BufReader<TcpStream>, hello: &str) -> bool {
-        let Some(version) = parse_hello(hello) else { return false };
+        let Some(version) = wire::read_hello(hello, wire::FRONT) else { return false };
         let Ok(link) = BackLink::new(&socket, self.back.clone()) else { return false };
         let old = self.front.lock().unwrap().replace(link.clone());
         if let Some(old) = old {
-            old.event("quit"); // one interface at a time
+            old.event(Event::Quit); // one interface at a time
         }
         let show = std::mem::take(&mut *self.show_on_connect.lock().unwrap());
         let me = self.clone();
@@ -160,7 +159,7 @@ impl Handoff for Arc<FrontLink> {
                 let l2 = link.clone();
                 link.serve(input, move || {
                     if show {
-                        l2.event("show");
+                        l2.event(Event::Show);
                     }
                 });
                 {
@@ -218,15 +217,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
-    }
-
-    #[test]
-    fn hello() {
-        assert_eq!(parse_hello(r#"{"hello":"front","v":2}"#), Some(2));
-        assert_eq!(parse_hello(r#"{"hello":"front"}"#), Some(0));
-        assert_eq!(parse_hello(r#"{"hello":"other","v":2}"#), None);
-        assert_eq!(parse_hello("queue"), None);
-        assert_eq!(parse_hello(r#"{"x":"front"}"#), None);
     }
 
     #[test]

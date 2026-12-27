@@ -18,26 +18,9 @@ pub struct Inspection {
     pub original: bool,
 }
 
-impl Inspection {
-    /// Downloading again would give another quality.
-    pub fn differs(&self) -> bool {
-        if self.original || self.file_height <= 0 {
-            return false;
-        }
-        if self.planned_height > 0 {
-            return self.planned_height != self.file_height;
-        }
-        self.setting.height() > 0 && self.file_height > self.setting.height() as i32
-    }
-
-    pub fn can_redownload(&self) -> bool {
-        self.exists && self.differs()
-    }
-}
-
 /// Acciones → Sonido → Extraer (audio.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+#[expect(non_camel_case_types, reason = "SCREAMING names: what the channel and the files carry")]
 pub enum AudioOutcome {
     SAVED,
     ALREADY_THERE,
@@ -118,7 +101,6 @@ pub struct Freed {
 /// Ajustes → Inicio → "Abrir al iniciar sesión" (the app's autostart.rs finds and changes it).
 /// OTHER: the system opens InstaTray, but another copy (or also another copy).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
 pub enum AutostartState {
     OFF,
     ON,

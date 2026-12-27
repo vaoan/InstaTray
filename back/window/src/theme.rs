@@ -10,7 +10,6 @@ use slint::Color;
 pub struct Palette {
     pub window: u32,
     pub row: u32,
-    pub row_selected: u32,
     pub text: u32,
     pub secondary: u32,
     pub separator: u32,
@@ -23,11 +22,7 @@ pub struct Palette {
     pub button: u32,
     pub button_border: u32,
     pub button_text: u32,
-    pub chip: u32,
-    pub chip_on: u32,
     pub chip_on_text: u32,
-    pub track: u32,
-    pub footer: u32,
 }
 
 // The accent fills carry white text (primary buttons, the chip that is on, a menu's highlight): a step deeper than
@@ -39,7 +34,6 @@ pub const ACCENT_DARK: u32 = 0x0A6FE0;
 pub const LIGHT: Palette = Palette {
     window: 0xF2F2F7,
     row: 0xFFFFFF,
-    row_selected: 0xE5F0FF,
     text: 0x1D1D1F,
     secondary: 0x636366,
     separator: 0xE5E5EA,
@@ -51,18 +45,13 @@ pub const LIGHT: Palette = Palette {
     button: 0xE9E9EE,
     button_border: 0xD1D1D6,
     button_text: 0x1D1D1F,
-    chip: 0xEDEDF2,
-    chip_on: ACCENT_LIGHT,
     chip_on_text: 0xFFFFFF,
-    track: 0xE5E5EA,
-    footer: 0xF7F7FA,
 };
 
 /// Liquid Glass dark: near-black greys, the brighter dark-mode accent.
 pub const DARK: Palette = Palette {
     window: 0x1A1A1C,
     row: 0x1C1C1E,
-    row_selected: 0x0A2A4F,
     text: 0xF5F5F7,
     secondary: 0x98989F,
     separator: 0x2C2C2E,
@@ -74,11 +63,7 @@ pub const DARK: Palette = Palette {
     button: 0x2C2C2E,
     button_border: 0x3A3A3C,
     button_text: 0xF5F5F7,
-    chip: 0x2C2C2E,
-    chip_on: ACCENT_DARK,
     chip_on_text: 0xFFFFFF,
-    track: 0x2C2C2E,
-    footer: 0x1C1C1E,
 };
 
 fn c(rgb: u32) -> Color {
@@ -89,7 +74,6 @@ fn colors(p: &Palette) -> Colors {
     Colors {
         window: c(p.window),
         row: c(p.row),
-        row_selected: c(p.row_selected),
         text: c(p.text),
         secondary: c(p.secondary),
         separator: c(p.separator),
@@ -101,11 +85,7 @@ fn colors(p: &Palette) -> Colors {
         button: c(p.button),
         button_border: c(p.button_border),
         button_text: c(p.button_text),
-        chip: c(p.chip),
-        chip_on: c(p.chip_on),
         chip_on_text: c(p.chip_on_text),
-        track: c(p.track),
-        footer: c(p.footer),
     }
 }
 
@@ -196,7 +176,7 @@ mod tests {
             need(&format!("{name} placeholder"), p.secondary, field, 4.5);
             need(&format!("{name} white on accent"), p.accent_text, p.accent, 4.5);
             need(&format!("{name} white on accent hover"), p.accent_text, p.accent_hover, 4.5);
-            need(&format!("{name} chip on"), p.chip_on_text, p.chip_on, 4.5);
+            need(&format!("{name} chip on"), p.chip_on_text, p.accent, 4.5); // Glass.accent
             need(&format!("{name} button text"), p.button_text, p.row, 4.5);
             need(&format!("{name} field / off switch edge"), rim, field, 3.0);
             need(&format!("{name} focus ring on rows"), focus, p.row, 3.0);

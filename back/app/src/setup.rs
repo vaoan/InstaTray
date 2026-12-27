@@ -4,6 +4,7 @@
 use crate::autostart;
 use crate::cookiefiles::CookieFiles;
 use crate::hosts::{answer, CookieRow, Freed, Many, Once, Residue, SetupHost};
+use crate::message::Message;
 use crate::names;
 use crate::opener;
 use crate::platform;
@@ -36,16 +37,13 @@ impl Setup {
 /// What residues needs to know now: folders, the per-site subfolders, the running download and its files.
 fn residue_context(prefs: &Prefs, queue: &DownloadQueue) -> Context {
     let site_folders = Site::values().iter().map(|&s| names::folder_name(s).to_string()).collect();
-    let running = queue.running();
     Context::new(
         &prefs.videos_dir(),
         platform::home(),
         site_folders,
         &std::env::temp_dir(),
         &opener::play_dir(),
-        running.active,
-        running.started_at,
-        running.destinations,
+        queue.running(),
         now_ms(),
     )
 }
@@ -105,7 +103,7 @@ impl SetupHost for Setup {
         toolsetup::missing_tools()
     }
 
-    fn install_tools(&self, progress: Many<String>, done: Once<()>) {
+    fn install_tools(&self, progress: Many<Message>, done: Once<()>) {
         self.tools.install_tools(progress, done);
     }
 }

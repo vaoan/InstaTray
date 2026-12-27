@@ -1,8 +1,12 @@
 //! jobs.tsv: one TAB-separated line per job (11 columns; older 7–10-column lines still load). Only the back
-//! keeps the list; queue.rs reads and writes the file.
+//! keeps the list; queue.rs reads and writes the file. The 6th column is the message: its Spanish text when it has
+//! no arguments (as every line before messages had them), else its JSON object (`wire::message_obj`, one line).
 
 use crate::job::{Job, JobRef, Status};
+use crate::message::Message;
+use crate::wire;
 use instatray_engine::{Link, Site};
+use serde_json::Value;
 
 pub fn to_line(job: &Job) -> String {
     let s = job.state();
@@ -12,7 +16,7 @@ pub fn to_line(job: &Job) -> String {
         job.link.url.clone(),
         job.link.site.name().to_string(),
         s.status.name().to_string(),
-        clean(&s.message),
+        message_cell(&s.message),
         clean(&s.files.join("|")),
         clean(&s.page),
         clean(&s.title),
@@ -36,7 +40,7 @@ pub fn from_line(line: &str) -> Option<JobRef> {
     {
         let mut s = job.state();
         s.status = if st == Status::DOWNLOADING { Status::QUEUED } else { st };
-        s.message = if s.is_finished() { f[5].to_string() } else { String::new() };
+        s.message = if s.is_finished() { read_message_cell(f[5]) } else { Message::default() };
         s.files = if f[6].is_empty() { Vec::new() } else { f[6].split('|').map(String::from).collect() };
         let optional = |i: usize| f.get(i).map(|v| (*v).to_string()).unwrap_or_default();
         s.page = optional(7);
@@ -45,6 +49,23 @@ pub fn from_line(line: &str) -> Option<JobRef> {
         s.author = optional(10);
     }
     Some(job)
+}
+
+/// The template alone when it has no arguments and can't be taken for JSON; the object otherwise.
+fn message_cell(m: &Message) -> String {
+    if m.args.is_empty() && !m.template.starts_with('{') {
+        clean(&m.template)
+    } else {
+        Value::Object(wire::message_obj(m)).to_string() // JSON escapes tabs and newlines
+    }
+}
+
+/// A JSON message object, else a message saved as words (older lines; `Message::text` translates whole entries).
+fn read_message_cell(cell: &str) -> Message {
+    match serde_json::from_str::<Value>(cell) {
+        Ok(v @ Value::Object(_)) if cell.starts_with('{') => wire::read_message(Some(&v)),
+        _ => Message::new(cell),
+    }
 }
 
 fn clean(s: &str) -> String {
@@ -70,7 +91,7 @@ mod tests {
         let old = from_line("1\tyt:abc\thttps://youtu.be/abc\tYOUTUBE\tDOWNLOADING\tx\t").unwrap();
         let s = old.snapshot();
         assert_eq!(s.status, Status::QUEUED);
-        assert_eq!(s.message, "");
+        assert!(s.message.is_empty());
         assert!(s.files.is_empty() && s.title.is_empty() && s.published.is_empty());
         assert!(from_line("1\ta\tb\tNOPE\tDONE\t\t").is_none());
         assert!(from_line("short").is_none());
@@ -81,6 +102,32 @@ mod tests {
         assert_eq!(eight.snapshot().title, "");
         let j2 = from_line(line).unwrap();
         assert_ne!(j.id, j2.id);
+    }
+
+    #[test]
+    fn messages_with_arguments_and_old_ones() {
+        let base = "1\tyt:abc\thttps://youtu.be/abc\tYOUTUBE\tFAILED\t";
+        let j = from_line(&format!("{base}No existe, se borró o es privado\t")).unwrap();
+        assert!(j.snapshot().message.is("No existe, se borró o es privado"));
+        // saved in English by an older version: still a plain text, translated as a whole entry
+        let en = from_line(&format!("{base}It doesn't exist, was deleted or is private\t")).unwrap();
+        assert_eq!(en.snapshot().message.text_in(false), "No existe, se borró o es privado");
+        let old = from_line(&format!("{base}Guardado en Documentos/Videos/a.mp4\t")).unwrap();
+        assert_eq!(old.snapshot().message.text_in(true), "Guardado en Documentos/Videos/a.mp4");
+
+        let reason = Message::new("No existe, se borró o es privado");
+        for m in [
+            Message::new("%s (tras %d reintentos)").nested(reason).arg(2),
+            Message::new("Guardado en %s").path(std::path::Path::new("/v/a\tb.mp4")),
+            Message::new("{raro}"),
+            Message::new("{\"t\":\"x\"} solo texto"),
+        ] {
+            j.state().message = m.clone();
+            let line = to_line(&j);
+            assert_eq!(line.split('\t').count(), 11, "{line}");
+            assert_eq!(from_line(&line).unwrap().snapshot().message, m);
+        }
+        assert!(to_line(&j).contains("\t{\"t\":"));
     }
 
     #[test]

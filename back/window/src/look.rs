@@ -9,18 +9,18 @@ thread_local! {
     static APPLIED: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
-/// Applies the choice if it changed; true when the language switched (texts built in Rust must be built again).
-/// Slint wants a component to exist first: call it once a window was made.
-pub fn apply(choice: lang::Choice) -> bool {
+/// Applies the choice if it changed (each window sees it with `frame::Language`). Slint wants a component to exist
+/// first: call it once a window was made.
+pub fn apply(choice: lang::Choice) {
     // the system's language is read once (as the back does at its start); this runs on every refresh
     static SYSTEM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    set_english(lang::english_for(choice, SYSTEM.get_or_init(lang::system_language)))
+    set_english(lang::english_for(choice, SYSTEM.get_or_init(lang::system_language)));
 }
 
 /// For the previews and tests: one language, whatever the system's.
-pub fn set_english(english: bool) -> bool {
+pub fn set_english(english: bool) {
     if APPLIED.with(Cell::get) == Some(english) {
-        return false;
+        return;
     }
     lang::force(english);
     // Spanish is the source language ("" = untranslated). Before the first window exists Slint refuses (and then
@@ -28,7 +28,6 @@ pub fn set_english(english: bool) -> bool {
     if slint::select_bundled_translation(if english { "en" } else { "" }).is_ok() {
         APPLIED.with(|a| a.set(Some(english)));
     }
-    true
 }
 
 /// The system's "reduce motion" (macOS: Accessibility → Display → Reduce motion; Windows: "Animation effects"

@@ -1,4 +1,5 @@
-//! Base64 (standard alphabet, padded): PowerShell's -`EncodedCommand` and the icon PNGs sent to the macOS helper.
+//! Base64 (standard alphabet, padded): PowerShell's -`EncodedCommand`, the icon PNGs sent to the macOS helper and
+//! the clipboard it sends back.
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -18,6 +19,24 @@ pub fn encode(bytes: &[u8]) -> String {
     out
 }
 
+/// Padding and anything outside the alphabet are skipped.
+pub fn decode(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let mut buf = 0u32;
+    let mut bits = 0;
+    for c in text.bytes() {
+        let Some(v) = ALPHABET.iter().position(|&a| a == c) else { continue };
+        buf = buf << 6 | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+            buf &= (1 << bits) - 1;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -27,5 +46,12 @@ mod tests {
         assert_eq!(super::encode(b"fo"), "Zm8=");
         assert_eq!(super::encode(b"foo"), "Zm9v");
         assert_eq!(super::encode(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn round_trip() {
+        for s in ["", "f", "fo", "foo", "héllo\tworld"] {
+            assert_eq!(super::decode(&super::encode(s.as_bytes())), s.as_bytes());
+        }
     }
 }

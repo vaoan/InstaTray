@@ -1,9 +1,10 @@
-//! Clock helpers: epoch milliseconds (what jobs.tsv and the channel use), local dates and local-time text.
+//! Clock helpers: epoch milliseconds (what jobs.tsv and the channel use) and local dates (the back's stamps are in
+//! the app's time.rs).
 //! Local = the system's time zone (`jiff`: the zone database of macOS, a bundled copy on Windows).
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, ZonedDateTime};
+use jiff::Timestamp;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// What a date that cannot be computed falls back to (an instant out of range).
@@ -16,16 +17,6 @@ pub fn now_ms() -> i64 {
 /// The system's time zone (cached by jiff, which notices a change of zone).
 pub fn local_zone() -> TimeZone {
     TimeZone::system()
-}
-
-/// "2026-12-26 03:54:00", local time (the log's stamp).
-pub fn local_stamp() -> String {
-    ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S").to_string()
-}
-
-/// The comment line Java's Properties.store writes ("Sat Dec 26 02:50:08 GMT-05:00 2026"); only informative.
-pub fn properties_stamp() -> String {
-    ZonedDateTime::now().strftime("%a %b %d %H:%M:%S GMT%:z %Y").to_string()
 }
 
 /// The date of an epoch-ms instant in `zone`.
@@ -100,13 +91,7 @@ mod tests {
     }
 
     #[test]
-    fn stamps_have_their_shape() {
-        let log = local_stamp();
-        assert_eq!(log.len(), 19, "{log}");
-        assert_eq!((&log[4..5], &log[10..11], &log[13..14]), ("-", " ", ":"));
-        let props = properties_stamp(); // "Sat Dec 26 02:50:08 GMT-05:00 2026"
-        assert_eq!(props.len(), 34, "{props}");
-        assert!(props[20..23].eq("GMT") && matches!(&props[23..24], "+" | "-") && &props[26..27] == ":", "{props}");
+    fn today_is_after_this_was_written() {
         assert!(local_date(now_ms()) > date(2026, 1, 1));
     }
 }

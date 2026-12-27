@@ -13,7 +13,7 @@ use instatray::cookiefiles::CookieFiles;
 use instatray::frontlink::FrontLink;
 use instatray::hosts::{IntakeHost, QueueHost};
 use instatray::intake::LinkIntake;
-use instatray::prefs::Prefs;
+use instatray::prefs::{self, Prefs};
 use instatray::queue::DownloadQueue;
 use instatray::toolsetup::ToolSetup;
 use instatray::tray::{Actions, TrayUi, Ui};
@@ -43,7 +43,8 @@ fn main() {
     log::to(Some(&state_dir.join("instatray.log")));
 
     let prefs = Arc::new(Prefs::new(Box::new(settings::Disk)));
-    prefs.apply_look();
+    // the language and the log follow the choices (first: the menu relabels itself after the language is set)
+    prefs::follow(&prefs);
     let cookies = Arc::new(CookieFiles::new(prefs.clone(), platform::downloads_dir()));
 
     // the menu's actions reach parts made after the menu

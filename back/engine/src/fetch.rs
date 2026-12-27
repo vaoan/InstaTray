@@ -71,9 +71,6 @@ pub const CANCELLED: &str = "Cancelled";
 /// Fragments at once in "fast" mode: about 60% faster on a Twitch VOD than one at a time (measured, 2026-12).
 pub const FAST_FRAGMENTS: u32 = 8;
 
-/// Free space below this is "the disk is full" for a failure that doesn't say why.
-pub const MIN_FREE_BYTES: i64 = leftovers::MIN_FREE_BYTES;
-
 /// What to download and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
@@ -131,7 +128,7 @@ pub trait Listener {
     fn log(&mut self, _message: &str) {}
 }
 
-#[allow(non_camel_case_types)]
+#[expect(non_camel_case_types, reason = "SCREAMING names, as Java's enum")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Outcome {
     DONE,
@@ -359,19 +356,4 @@ pub fn is_leftover(file_name: &str) -> bool {
 /// The temporary cookie copies `run` writes ("instatray-cookies-123.txt"), deleted when a run ends.
 pub fn is_cookie_copy(file_name: &str) -> bool {
     leftovers::is_cookie_copy(file_name)
-}
-
-/// A failure with this little space left is the disk's (`usable_bytes` < 0 = unknown: false).
-pub fn low_on_space(usable_bytes: i64, biggest_file: i64) -> bool {
-    leftovers::low_on_space(usable_bytes, biggest_file)
-}
-
-/// `low_on_space` for a folder and the files a run worked on (their sizes); false when the space can't be read.
-pub fn low_on_space_in(out_dir: &Path, files: &[String]) -> bool {
-    leftovers::low_on_space_in(out_dir, files)
-}
-
-/// Bytes this user may still write in the folder (Java's `getUsableSpace`); None when it can't be read.
-pub fn usable_space(dir: &Path) -> Option<i64> {
-    leftovers::usable_space(dir)
 }

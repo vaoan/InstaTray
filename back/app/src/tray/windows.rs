@@ -75,8 +75,7 @@ fn notify_data(hwnd: HWND) -> NOTIFYICONDATAW {
 
 /// A 32-bit icon from the PNG the icon crate draws.
 fn icon_from_png(png: &[u8]) -> HICON {
-    let Ok(img) = decode_png(png) else { return std::ptr::null_mut() };
-    let (w, h, rgba) = img;
+    let Some((w, h, rgba)) = instatray_icon::decode_rgba(png) else { return std::ptr::null_mut() };
     // BGRA, premultiplied is not needed for icons (straight alpha)
     let mut bgra = Vec::with_capacity(rgba.len());
     for px in rgba.as_chunks::<4>().0 {
@@ -92,11 +91,6 @@ fn icon_from_png(png: &[u8]) -> HICON {
         DeleteObject(mask);
         icon
     }
-}
-
-fn decode_png(png: &[u8]) -> Result<(u32, u32, Vec<u8>), ()> {
-    let p = instatray_icon::decode_rgba(png).ok_or(())?;
-    Ok(p)
 }
 
 fn add_icon(hwnd: HWND, s: &Shared) {

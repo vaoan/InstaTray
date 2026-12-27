@@ -1,18 +1,20 @@
 //! `instatray-window --preview DIR`: PNG pictures of the window in sample states, drawn headless by Slint's
 //! software renderer at 2x (as a Retina screen shows it), light in Spanish and dark in English (ported from
-//! DownloadsWindow.main + PreviewHost.java). The sample rows are the back's own Job objects, turned into a "state"
-//! by the back's wire and query code, so the pictures go through the same path as the real thing.
+//! DownloadsWindow.main + PreviewHost.java). The sample rows are turned into a "state" by the shared wire and query
+//! code, the back's own, so the pictures go through the same path as the real thing.
 
 use crate::actions::{self, Actions};
 use crate::downloads::{self, Downloads};
-use crate::remote::{Query, Remote};
+use crate::frame::Frame;
+use crate::remote::Remote;
 use crate::settings::{self, Settings};
-use crate::wire::Obj;
 use instatray_engine::{Link, Quality, Site};
-use instatray_shared::job::{self, Filter, Job, JobRef, Notice, NoticeKind, Status};
-use instatray_shared::query::{self, Menus};
+use instatray_shared::job::{Filter, JobState, Notice, NoticeKind, Row, Status};
+use instatray_shared::ops::Op;
+use instatray_shared::query::{self, Request};
 use instatray_shared::replies::{AudioOutcome, AudioResult, CookieRow, Inspection, Residue};
 use instatray_shared::replies::{AutostartState, AutostartStatus};
+use instatray_shared::wire::{self, Obj};
 use serde_json::{json, Value};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
@@ -20,6 +22,7 @@ use slint::{ComponentHandle, PhysicalSize, Rgb8Pixel};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// What a picture shows besides the sample rows.
@@ -34,20 +37,11 @@ pub struct Fixture {
     pub starting: bool,
     /// The queue on hold while the tools update, and the notice card.
     pub notice: bool,
-    pub folder: String,
 }
 
 impl Default for Fixture {
     fn default() -> Fixture {
-        Fixture {
-            jobs: true,
-            dark: false,
-            details: false,
-            watching: true,
-            starting: false,
-            notice: false,
-            folder: "Documentos/Videos".into(),
-        }
+        Fixture { jobs: true, dark: false, details: false, watching: true, starting: false, notice: false }
     }
 }
 
@@ -56,78 +50,71 @@ fn sample_number(s: &str) -> i32 {
     s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c)))
 }
 
-fn job(site: Site, key: &str, at: i64, status: Status, title: &str) -> JobRef {
-    let j =
-        Job::new(Link::new(site, key.into(), format!("https://embed.ejemplo.com/video/{}", sample_number(key))), at);
-    {
-        let mut s = j.state();
-        s.status = status;
-        s.title = title.into();
+/// A sample row: ids are numbered as the back numbers its jobs (unique within the process).
+fn job(site: Site, key: &str, at: i64, status: Status, title: &str) -> Row {
+    static IDS: AtomicU64 = AtomicU64::new(0);
+    Row {
+        id: IDS.fetch_add(1, Ordering::Relaxed) + 1,
+        link: Link::new(site, key.into(), format!("https://embed.ejemplo.com/video/{}", sample_number(key))),
+        created: at,
+        state: JobState { status, title: title.into(), ..JobState::default() },
     }
-    j
 }
 
-/// The sample rows (PreviewHost.java): one downloading, one waiting, one done, two failed.
-fn sample(f: &Fixture, now: i64) -> (Vec<JobRef>, Vec<JobRef>) {
+/// The sample rows (PreviewHost.java): one downloading, one waiting, then one done and two failed (newest first),
+/// and the failed embed's tool output.
+fn sample(f: &Fixture, now: i64) -> (Vec<Row>, Vec<Row>, HashMap<u64, String>) {
     if !f.jobs {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), HashMap::new());
     }
-    let dl = job(Site::YOUTUBE, "yt:1", now, Status::DOWNLOADING, "Cómo hacer pan casero en 10 minutos");
-    {
-        let mut s = dl.state();
-        s.percent = if f.starting { -1 } else { 45 };
-        s.speed = "2.1 MB/s".into();
-        s.eta = "0:12".into();
-    }
+    let mut dl = job(Site::YOUTUBE, "yt:1", now, Status::DOWNLOADING, "Cómo hacer pan casero en 10 minutos");
+    dl.percent = if f.starting { -1 } else { 45 };
+    dl.speed = "2.1 MB/s".into();
+    dl.eta = "0:12".into();
     let waiting = job(Site::INSTAGRAM, "ig:2", now, Status::QUEUED, "Reel de @fulano");
-    let done = job(Site::TIKTOK, "tt:3", now - 5 * 60_000, Status::DONE, "Baile viral #fyp");
-    {
-        let mut s = done.state();
-        s.author = "bailarina_23".into();
-        s.published = "20261220".into();
-        s.files = vec!["/tmp/baile.mp4".into()];
-        s.bytes = 12_582_912;
-    }
-    let f1 = job(Site::OTHER, "ytdl:Generic:4", now - 20 * 60_000, Status::FAILED, "");
-    f1.state().message = "No deja bajar este video fuera de su página".into();
-    f1.add_output("[generic] Extracting URL: https://embed.ejemplo.com/video/123");
-    f1.add_output("ERROR: HTTP Error 403: Forbidden");
-    let f2 = job(Site::INSTAGRAM, "ig:5", now - 60 * 60_000, Status::FAILED, &"Un título larguísimo ".repeat(15));
-    f2.state().message = "Faltan las cookies de Instagram".into();
-    (vec![dl, waiting], vec![done, f1, f2])
+    let mut done = job(Site::TIKTOK, "tt:3", now - 5 * 60_000, Status::DONE, "Baile viral #fyp");
+    done.author = "bailarina_23".into();
+    done.published = "20261220".into();
+    done.files = vec!["/tmp/baile.mp4".into()];
+    done.bytes = 12_582_912;
+    let mut f1 = job(Site::OTHER, "ytdl:Generic:4", now - 20 * 60_000, Status::FAILED, "");
+    f1.message = "No deja bajar este video fuera de su página".into();
+    let output =
+        "[generic] Extracting URL: https://embed.ejemplo.com/video/123\nERROR: HTTP Error 403: Forbidden".to_string();
+    let outputs = HashMap::from([(f1.id, output)]);
+    let mut f2 = job(Site::INSTAGRAM, "ig:5", now - 60 * 60_000, Status::FAILED, &"Un título larguísimo ".repeat(15));
+    f2.message = "Faltan las cookies de Instagram".into();
+    (vec![dl, waiting], vec![done, f1, f2], outputs)
 }
 
 /// A whole "state" reply as the back would send it for this query (backlink.rs's `state()`).
-pub fn fixture_state(q: &Query, f: &Fixture) -> Obj {
+pub fn fixture_state(q: &Request, f: &Fixture) -> Obj {
     fixture(q, f).0
 }
 
 /// The state, and each row's tool output by id (what "output" answers).
-pub fn fixture(q: &Query, f: &Fixture) -> (Obj, HashMap<u64, String>) {
+pub fn fixture(q: &Request, f: &Fixture) -> (Obj, HashMap<u64, String>) {
     let now = instatray_shared::time::now_ms();
-    let (queue, finished) = sample(f, now);
-    let all = job::ordered(&queue, &finished);
-    let menus = Menus { site: q.site, author: q.author.clone() };
-    let r = query::run(q.status, &q.text, q.sort, &menus, &all, now);
+    let (queue, finished, outputs) = sample(f, now);
+    let all: Vec<Row> = queue.iter().chain(&finished).cloned().collect();
+    let r = query::run(q, &all, now);
     let notice = f.notice.then(|| Notice {
         kind: NoticeKind::ALREADY_DONE,
         links: vec![Link::new(Site::TIKTOK, "tt:3".into(), "https://www.tiktok.com/@a/video/3".into())],
     });
     let lang = if f.dark { "en" } else { "es" };
-    let outputs = all.iter().map(|j| (j.id, j.output_text())).collect();
-    let state = instatray_shared::wire::obj(json!({
+    let state = wire::obj(json!({
         "paused": false,
         "toolsBusy": f.notice,
-        "videosFolder": f.folder,
-        "notice": instatray_shared::wire::notice(notice.as_ref()),
+        "notice": wire::notice(notice.as_ref()),
         // fixed choices, so the pictures don't depend on the machine: 1080p in general, YouTube at 720p
         "prefs": {"quality": "P1080", "quality.YOUTUBE": "P720", "watching": f.watching.to_string(),
                   "details": f.details.to_string(), "appearance": if f.dark { "dark" } else { "light" },
                   "language": lang, "sort": q.sort.name(), "videosDir": "/Users/me/Documents/Videos"},
         "queue": queue.iter().map(|j| j.id).collect::<Vec<_>>(),
         "finished": finished.iter().map(|j| j.id).collect::<Vec<_>>(),
-        "jobs": all.iter().map(instatray_shared::wire::job).collect::<Vec<Value>>(),
-        "filtered": instatray_shared::wire::filtered(&r),
+        "jobs": all.iter().map(wire::job).collect::<Vec<Value>>(),
+        "filtered": wire::filtered(&r),
     }));
     (state, outputs)
 }
@@ -223,7 +210,6 @@ fn play(window: &Rc<MinimalSoftwareWindow>, steps: &[Pointer]) {
 
 pub fn run(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    instatray_shared::log::to(None);
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Headless { window: window.clone(), start: Instant::now() }))
         .map_err(|e| format!("{e:?}"))?;
@@ -242,8 +228,6 @@ pub fn run(dir: &Path) -> Result<(), String> {
         remove: None,
         pointer: &[],
     };
-    let narrow =
-        Fixture { folder: "/Volumes/Disco externo/Mis videos descargados/<red social>".into(), ..light.clone() };
     let notice = Fixture { notice: true, ..light.clone() };
     let shots = [
         shot("downloads-light.png", &light, Filter::ALL, 720, ""),
@@ -253,8 +237,8 @@ pub fn run(dir: &Path) -> Result<(), String> {
         shot("downloads-search-light.png", &light, Filter::ALL, 720, "instagram -fulano"),
         shot("downloads-search-none-dark.png", &dark, Filter::ALL, 720, "zzz"),
         shot("downloads-starting-light.png", &Fixture { starting: true, ..light.clone() }, Filter::DOWNLOADING, 720, ""),
-        shot("downloads-narrow-failed-light.png", &narrow, Filter::FAILED, 660, ""),
-        shot("downloads-narrow-dark.png", &Fixture { dark: true, ..narrow.clone() }, Filter::ALL, 660, ""),
+        shot("downloads-narrow-failed-light.png", &light, Filter::FAILED, 660, ""),
+        shot("downloads-narrow-dark.png", &dark, Filter::ALL, 660, ""),
         shot("downloads-empty-light.png", &Fixture { jobs: false, watching: false, ..light.clone() }, Filter::ALL, 720, ""),
         shot("downloads-notice-light.png", &notice, Filter::ALL, 720, ""),
         shot("downloads-notice-narrow-dark.png", &Fixture { dark: true, ..notice.clone() }, Filter::ALL, 660, ""),
@@ -293,16 +277,15 @@ pub fn run(dir: &Path) -> Result<(), String> {
 }
 
 fn render(window: &Rc<MinimalSoftwareWindow>, s: &Shot, out: &Path) -> Result<(), String> {
-    let q = Query { status: s.filter, text: s.search.into(), ..Query::default() };
+    let q = Request { status: s.filter, text: s.search.into(), ..Request::default() };
     crate::look::set_english(s.fixture.dark); // the back writes the summary in its language: the same one
     let (state, outputs) = fixture(&q, &s.fixture);
     let remote = Remote::offline(
         &state,
         q,
         Box::new(move |op, req| {
-            let id = crate::wire::num(req, "job", 0) as u64;
-            (op == "output")
-                .then(|| instatray_shared::wire::obj(json!({"text": outputs.get(&id).cloned().unwrap_or_default()})))
+            let id = wire::num(req, "job", 0) as u64;
+            (op == Op::Output).then(|| wire::obj(json!({"text": outputs.get(&id).cloned().unwrap_or_default()})))
         }),
     );
     let d = Downloads::new(&remote).map_err(|e| e.to_string())?;
@@ -310,22 +293,16 @@ fn render(window: &Rc<MinimalSoftwareWindow>, s: &Shot, out: &Path) -> Result<()
     window.set_size(PhysicalSize::new(w * 2, h * 2));
     d.ui.set_search_text(s.search.into());
     d.preview(s.filter, s.select);
-    let sample = || {
-        crate::wire::Job::read(&instatray_shared::wire::obj(json!({"id": 1, "site": "TIKTOK", "key": "tt:3"}))).unwrap()
-    };
+    let sample = || wire::read_job(&wire::obj(json!({"id": 1, "site": "TIKTOK", "key": "tt:3"}))).unwrap();
     if let Some(file) = s.confirm {
         let mut j = sample();
         j.files = vec![file.into()];
-        d.ui.set_confirm_question(crate::view::delete_file_question(&j));
-        d.ui.set_confirm_yes_default(false);
-        d.ui.set_confirm_open(true);
+        d.ui.open_sheet(crate::view::delete_file_question(&j), false);
     }
     if let Some(title) = s.remove {
         let mut j = sample();
         j.title = title.into();
-        d.ui.set_confirm_question(crate::view::remove_question(&[&j]));
-        d.ui.set_confirm_yes_default(true);
-        d.ui.set_confirm_open(true);
+        d.ui.open_sheet(crate::view::remove_question(&[&j]), true);
     }
     // a moment of the bars' animation, so the shimmer and the sweep show
     d.ui.global::<crate::Anim>().set_shimmer(0.55);
@@ -372,10 +349,9 @@ fn write_png(out: &Path, w: u32, h: u32, pixels: &[Rgb8Pixel]) -> Result<(), Str
 
 /// The answers for Ajustes: cookies for two sites, a site turned off, two tools missing, the login
 /// entry on, no leftovers (or some, for the question).
-fn setup_answer(op: &str, leftovers: bool) -> Option<Obj> {
-    let w = |v: Value| Some(instatray_shared::wire::obj(v));
+fn setup_answer(op: Op, leftovers: bool) -> Option<Obj> {
     match op {
-        "cookieRows" => {
+        Op::CookieRows => {
             let row =
                 |site: Site, file: Option<&str>, chosen, on| CookieRow { site, file: file.map(Into::into), chosen, on };
             let rows = [
@@ -384,14 +360,13 @@ fn setup_answer(op: &str, leftovers: bool) -> Option<Obj> {
                 row(Site::TIKTOK, None, false, false),
                 row(Site::X, None, false, true),
             ];
-            w(json!({"rows": rows.iter().map(instatray_shared::wire::cookie_row).collect::<Vec<_>>()}))
+            Some(wire::cookie_rows(&rows))
         }
-        "autostart" | "setAutostart" => Some(instatray_shared::wire::autostart(&AutostartStatus {
-            state: AutostartState::ON,
-            other: String::new(),
-        })),
-        "missingTools" => w(json!({"tools": ["ffmpeg", "deno"]})),
-        "findResidue" => Some(instatray_shared::wire::residue(&if leftovers {
+        Op::Autostart | Op::SetAutostart => {
+            Some(wire::autostart(&AutostartStatus { state: AutostartState::ON, other: String::new() }))
+        }
+        Op::MissingTools => Some(wire::obj(json!({"tools": ["ffmpeg", "deno"]}))),
+        Op::FindResidue => Some(wire::residue(&if leftovers {
             Residue {
                 files: vec!["/tmp/a.part".into(), "/tmp/b.part-Frag3".into()],
                 bytes: 734_003_200,
@@ -422,8 +397,8 @@ fn settings_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) ->
     for (name, page, cap, leftovers, keys) in shots {
         crate::look::set_english(dark);
         let fixture = Fixture { jobs: false, dark, ..Fixture::default() };
-        let state = fixture_state(&Query::default(), &fixture);
-        let remote = Remote::offline(&state, Query::default(), Box::new(move |op, _| setup_answer(op, leftovers)));
+        let state = fixture_state(&Request::default(), &fixture);
+        let remote = Remote::offline(&state, Request::default(), Box::new(move |op, _| setup_answer(op, leftovers)));
         let sites = vec![Site::INSTAGRAM, Site::YOUTUBE, Site::TIKTOK, Site::TWITCH];
         let s = Settings::new(&remote, sites).map_err(|e| e.to_string())?;
         let _ = s.ui.show();
@@ -478,25 +453,24 @@ fn actions_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> 
     ];
     for (name, answer, extract, delete, keys) in shots {
         crate::look::set_english(dark);
-        let j = job(
+        let mut j = job(
             Site::TWITCH,
             "twvod:2955796750",
             instatray_shared::time::now_ms(),
             Status::DONE,
             "New beta patch - fool and necrobinder changes",
         );
-        j.state().files = vec![file.into()];
-        let mut state = fixture_state(&Query::default(), &Fixture { jobs: false, dark, ..Fixture::default() });
-        state.insert("jobs".into(), json!([instatray_shared::wire::job(&j)]));
+        j.files = vec![file.into()];
+        let mut state = fixture_state(&Request::default(), &Fixture { jobs: false, dark, ..Fixture::default() });
+        state.insert("jobs".into(), json!([wire::job(&j)]));
         state.insert("finished".into(), json!([j.id]));
-        let (ins_reply, audio_reply) =
-            (instatray_shared::wire::inspection(&answer), instatray_shared::wire::audio(&saved));
+        let (ins_reply, audio_reply) = (wire::inspection(&answer), wire::audio(&saved));
         let remote = Remote::offline(
             &state,
-            Query::default(),
+            Request::default(),
             Box::new(move |op, _| match op {
-                "inspect" => Some(ins_reply.clone()),
-                "extractAudio" => Some(audio_reply.clone()),
+                Op::Inspect => Some(ins_reply.clone()),
+                Op::ExtractAudio => Some(audio_reply.clone()),
                 _ => None,
             }),
         );

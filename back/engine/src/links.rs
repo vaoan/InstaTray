@@ -533,23 +533,23 @@ fn is_home_page(matched: &str, url: &str, host: &str) -> bool {
 
 /// The short id shown to people: "dQw4w9WgXcQ" for "yt:dQw4w9WgXcQ", the post's last path segment for gdl keys.
 pub fn short_key(key: &str) -> String {
-    if key.starts_with("ytdl:") || key.starts_with("embed:") {
-        // (Java throws when such a key has fewer than 3 parts; here: what follows the prefix)
-        let parts: Vec<&str> = key.splitn(3, ':').collect();
-        return parts.get(2).or(parts.get(1)).unwrap_or(&"").to_string();
+    let gallery = key.starts_with("gdl:");
+    if !gallery && !key.starts_with("ytdl:") && !key.starts_with("embed:") {
+        return match key.find(':') {
+            Some(i) => key[i + 1..].to_string(),
+            None => key.to_string(),
+        };
     }
-    if key.starts_with("gdl:") {
-        // last path segment of the post URL
-        let parts: Vec<&str> = key.splitn(3, ':').collect();
-        let url = parts.get(2).or(parts.get(1)).unwrap_or(&"");
-        let no_query = jre::cut_query(url);
-        let no_slash = jre::strip_trailing_run(&no_query, |c| c == '/');
-        return jre::cut_through_last_slash(&no_slash);
+    // the id, or the post URL for gdl (Java throws when the key has fewer than 3 parts; here: what follows the prefix)
+    let parts: Vec<&str> = key.splitn(3, ':').collect();
+    let rest = parts.get(2).or(parts.get(1)).unwrap_or(&"");
+    if !gallery {
+        return (*rest).to_string();
     }
-    match key.find(':') {
-        Some(i) => key[i + 1..].to_string(),
-        None => key.to_string(),
-    }
+    // last path segment of the post URL
+    let no_query = jre::cut_query(rest);
+    let no_slash = jre::strip_trailing_run(&no_query, |c| c == '/');
+    jre::cut_through_last_slash(&no_slash)
 }
 
 /// Video URLs found in a pasted page (its HTML source, or the HTML flavor of a rich copy), best first.

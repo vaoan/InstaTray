@@ -6,7 +6,6 @@ import { Palette as Std } from "std-widgets.slint";
 export struct Colors {
     window: color,
     row: color,
-    row-selected: color,
     text: color,
     secondary: color,
     separator: color,
@@ -18,11 +17,7 @@ export struct Colors {
     button: color,
     button-border: color,
     button-text: color,
-    chip: color,
-    chip-on: color,
     chip-on-text: color,
-    track: color,
-    footer: color,
 }
 
 // Ajustes → Apariencia → Tema (theme.rs sets it from the "appearance" pref).
@@ -44,6 +39,12 @@ export global Theme {
 export global Fonts {
     out property <length> base: 13px;
     out property <length> small: 12px;
+    // the notice card's bold headline
+    out property <length> headline: 12.5px;
+    // the grey help under an Ajustes/Acciones option
+    out property <length> help: 11px;
+    // Detalles: the tools' output in Theme.mono-family
+    out property <length> mono: 11px;
 }
 
 // The glass surfaces and controls, light and dark (ported from Glass.java).

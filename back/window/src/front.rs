@@ -9,6 +9,7 @@ use crate::downloads::{self, Downloads};
 use crate::placement;
 use crate::remote::{Dispatch, Remote};
 use crate::settings::{self, Settings};
+use instatray_shared::ops::Event;
 use slint::winit_030::{winit, EventLoopBuilder};
 use slint::ComponentHandle;
 use std::cell::RefCell;
@@ -30,7 +31,6 @@ pub enum Also {
 }
 
 pub fn run(port: u16, show: bool, also: Also) -> i32 {
-    instatray_shared::log::to(None); // the back logs every change it applies: the front would only write each line twice
     if let Err(e) = backend() {
         eprintln!("InstaTray front: no window system: {e}");
         return 1;
@@ -82,11 +82,10 @@ fn backend() -> Result<(), slint::PlatformError> {
 }
 
 /// From the back, on the UI thread.
-fn event(ev: &str) {
+fn event(ev: Event) {
     match ev {
-        "show" => show_window(),
-        "quit" => std::process::exit(0),
-        _ => {}
+        Event::Show => show_window(),
+        Event::Quit => std::process::exit(0),
     }
 }
 
@@ -144,7 +143,7 @@ fn open_settings(remote: &Arc<Remote>) {
         settings::with(|s| placement::raise(&s.ui));
         return;
     }
-    let s = match Settings::new(remote, remote.prefs().quality_sites()) {
+    let s = match Settings::new(remote, crate::settings_view::quality_sites()) {
         Ok(s) => s,
         Err(e) => return eprintln!("InstaTray front: can't build Ajustes: {e}"),
     };

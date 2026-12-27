@@ -6,14 +6,17 @@
 use crate::actions::Actions;
 use crate::downloads::{self, Downloads};
 use crate::preview::{fixture_state, Fixture};
-use crate::remote::{Query, Remote};
+use crate::remote::Remote;
 use crate::settings::{self, Settings};
-use crate::wire::Obj;
 use crate::{actions, front, RowButton, Theme};
 use i_slint_backend_testing::{self as testing, AccessibleRole, ElementHandle, ElementQuery};
 use instatray_engine::{Quality, Site};
 use instatray_shared::job::Filter;
+use instatray_shared::message::Message;
+use instatray_shared::ops::Op;
+use instatray_shared::query::Request;
 use instatray_shared::replies::{AudioOutcome, AudioResult, Inspection};
+use instatray_shared::wire::{self, Obj};
 use serde_json::{json, Value};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model, SharedString};
@@ -29,20 +32,19 @@ type Calls = Arc<Mutex<Vec<(String, Obj)>>>;
 fn start() -> MutexGuard<'static, ()> {
     let guard = crate::LANG.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     testing::init_no_event_loop();
-    instatray_shared::log::to(None);
     crate::look::set_english(false);
     guard
 }
 
 /// A back that answers `answer` and records each request.
-fn back(state: &Obj, answer: impl Fn(&str, &Obj) -> Option<Obj> + Send + Sync + 'static) -> (Arc<Remote>, Calls) {
+fn back(state: &Obj, answer: impl Fn(Op, &Obj) -> Option<Obj> + Send + Sync + 'static) -> (Arc<Remote>, Calls) {
     let calls = Calls::default();
     let seen = calls.clone();
     let remote = Remote::offline(
         state,
-        Query::default(),
+        Request::default(),
         Box::new(move |op, req| {
-            seen.lock().unwrap().push((op.to_string(), req.clone()));
+            seen.lock().unwrap().push((op.name().to_string(), req.clone()));
             answer(op, req)
         }),
     );
@@ -59,7 +61,7 @@ fn last(calls: &Calls, op: &str) -> Obj {
 
 /// The sample rows of the previews: downloading yt:1, waiting ig:2, done tt:3, failed ytdl:Generic:4 and ig:5.
 fn sample() -> Obj {
-    fixture_state(&Query::default(), &Fixture::default())
+    fixture_state(&Request::default(), &Fixture::default())
 }
 
 fn id_of(remote: &Remote, key: &str) -> u64 {
@@ -140,7 +142,7 @@ fn downloads(state: &Obj) -> (Rc<Downloads>, Arc<Remote>, Calls) {
 
 fn downloads_with(
     state: &Obj,
-    answer: impl Fn(&str, &Obj) -> Option<Obj> + Send + Sync + 'static,
+    answer: impl Fn(Op, &Obj) -> Option<Obj> + Send + Sync + 'static,
 ) -> (Rc<Downloads>, Arc<Remote>, Calls) {
     let (remote, calls) = back(state, answer);
     let d = Downloads::new(&remote).expect("window");
@@ -297,9 +299,8 @@ fn context_menu_opens_and_picks() {
 #[test]
 fn requests_reach_the_back() {
     let _g = start();
-    let (d, remote, calls) = downloads_with(&sample(), |op, _| {
-        (op == "submit").then(|| instatray_shared::wire::obj(json!({"found": false})))
-    });
+    let (d, remote, calls) =
+        downloads_with(&sample(), |op, _| (op == Op::Submit).then(|| wire::obj(json!({"found": false}))));
     let w = d.ui.window();
 
     // a link typed in the field: "submit"; nothing found → the line under the field, the text back to fix it
@@ -350,9 +351,9 @@ fn closing_the_window() {
 // ---------------------------------------------------------------- Ajustes
 
 fn settings_window() -> (Rc<Settings>, Calls) {
-    let state = fixture_state(&Query::default(), &Fixture { jobs: false, ..Fixture::default() });
+    let state = fixture_state(&Request::default(), &Fixture { jobs: false, ..Fixture::default() });
     let (remote, calls) = back(&state, |op, _| match op {
-        "missingTools" => Some(instatray_shared::wire::obj(json!({"tools": []}))),
+        Op::MissingTools => Some(wire::obj(json!({"tools": []}))),
         _ => None,
     });
     let s = Settings::new(&remote, vec![Site::INSTAGRAM, Site::YOUTUBE]).expect("Ajustes");
@@ -446,6 +447,53 @@ fn language_switch_is_live() {
 }
 
 #[test]
+fn language_switch_reaches_every_window() {
+    let _g = start();
+    let (d, remote, _) = downloads(&sample());
+    let s = Settings::new(&remote, vec![Site::YOUTUBE]).expect("Ajustes");
+    d.show_field_message("Ese enlace no tiene un video compatible");
+    s.ui.invoke_language_picked(2); // English, applied by Ajustes first
+    settle();
+    d.reload(); // the state behind the change
+    assert_eq!(d.ui.get_field_message(), "", "the downloads window drops what it wrote in Spanish too");
+    s.ui.invoke_language_picked(1);
+    settle();
+    settings::forget();
+    downloads::forget();
+}
+
+/// The install's progress line is the back's data, worded where it is shown: a language change words it again.
+#[test]
+fn install_progress_follows_the_language() {
+    let _g = start();
+    let state = fixture_state(&Request::default(), &Fixture { jobs: false, ..Fixture::default() });
+    let line = wire::message(&Message::new("Instalando %s… (la cola espera)").arg("deno"));
+    let (remote, calls) = back(&state, move |op, _| match op {
+        Op::MissingTools => Some(wire::obj(json!({"tools": []}))),
+        // a progress line and no end: the install is still running
+        Op::InstallTools => Some(wire::obj(json!({"progress": line.clone()}))),
+        _ => None,
+    });
+    let s = Settings::new(&remote, vec![Site::YOUTUBE]).expect("Ajustes");
+    s.open();
+    settle();
+    s.ui.invoke_install();
+    settle();
+    assert!(ops(&calls).contains(&"installTools".to_string()));
+    assert_eq!(s.ui.get_tools_text(), "Instalando deno… (la cola espera)");
+    assert!(!s.ui.get_install_enabled(), "one install at a time");
+    s.ui.invoke_language_picked(2); // English
+    settle();
+    s.reload(); // the state behind the change
+    assert_eq!(s.ui.get_tools_text(), "Installing deno… (the queue waits)");
+    s.ui.invoke_language_picked(1);
+    settle();
+    s.reload();
+    assert_eq!(s.ui.get_tools_text(), "Instalando deno… (la cola espera)");
+    settings::forget();
+}
+
+#[test]
 fn settings_close_and_confirm() {
     let _g = start();
     let (s, _) = settings_window();
@@ -483,10 +531,10 @@ fn actions_delete_file_asks_first() {
         encoder: "copy".into(),
         tried: 1,
     };
-    let (reply, sound) = (instatray_shared::wire::inspection(&ins), instatray_shared::wire::audio(&audio));
+    let (reply, sound) = (wire::inspection(&ins), wire::audio(&audio));
     let (remote, calls) = back(&state, move |op, _| match op {
-        "inspect" => Some(reply.clone()),
-        "extractAudio" => Some(sound.clone()),
+        Op::Inspect => Some(reply.clone()),
+        Op::ExtractAudio => Some(sound.clone()),
         _ => None,
     });
     let done = id_of(&remote, "tt:3");

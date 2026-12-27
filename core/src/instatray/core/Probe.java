@@ -123,23 +123,19 @@ public final class Probe {
                     continue;
                 }
                 String[] f = r.split("\t", 2);
-                String id = f.length > 1 && !f[1].isBlank() ? f[1] : Integer.toHexString(url.hashCode());
+                String id = f.length > 1 && !f[1].isBlank() ? f[1] : hash(url);
                 cache.put(url, Optional.of(new Link(Site.OTHER, "ytdl:" + f[0] + ":" + id, url)));
             }
             List<String> gdl = rest.isEmpty() ? List.of()
                     : run("gallery-dl", GALLERY_DL_PROBE, List.of(String.join(",", CREATOR_PLATFORMS)), rest);
-            for (int i = 0; i < rest.size() && gdl != null && ytdl != null; i++) {
+            for (int i = 0; gdl != null && i < rest.size(); i++) {
                 String url = rest.get(i);
                 String r = gdl.get(i);
-                cache.put(url, r.equals("-") ? Optional.empty()
-                        : Optional.of(new Link(Site.OTHER_GALLERY, "gdl:" + r + ":" + url, url)));
-            }
-            if (gdl != null && ytdl == null) { // yt-dlp couldn't answer: keep gallery-dl's hits, retry the rest later
-                for (int i = 0; i < rest.size(); i++) {
-                    if (!gdl.get(i).equals("-")) {
-                        cache.put(rest.get(i), Optional.of(new Link(Site.OTHER_GALLERY,
-                                "gdl:" + gdl.get(i) + ":" + rest.get(i), rest.get(i))));
-                    }
+                if (!r.equals("-")) {
+                    cache.put(url, Optional.of(new Link(Site.OTHER_GALLERY, "gdl:" + r + ":" + url, url)));
+                } else if (ytdl != null) {
+                    // a "no" only counts when both answered: if yt-dlp couldn't, the URL is asked again later
+                    cache.put(url, Optional.empty());
                 }
             }
         }
@@ -148,10 +144,15 @@ public final class Probe {
             Optional<Link> l = cache.get(u);
             if (l != null && l.isPresent()) links.add(l.get());
             else if (l != null && withEmbeds && genericUrls.contains(u)) {
-                links.add(new Link(Site.EMBED, "embed:" + Links.host(u) + ":" + Integer.toHexString(u.hashCode()), u));
+                links.add(new Link(Site.EMBED, "embed:" + Links.host(u) + ":" + hash(u), u));
             }
         }
         return links;
+    }
+
+    /** The id of a URL whose library gives none: its hash, in hex. */
+    private static String hash(String url) {
+        return Integer.toHexString(url.hashCode());
     }
 
     /** Runs a probe script with the library's own Python; one output line per URL, or null if it failed. */

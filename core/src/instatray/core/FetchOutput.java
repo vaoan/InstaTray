@@ -69,7 +69,7 @@ final class FetchOutput {
     private boolean galleryDl(String line) {
         Progress.Update u = Progress.galleryDl(line);
         if (u != null) {
-            l.progress(u.fraction(), u.speed(), u.eta());
+            report(u);
             return true;
         }
         String trimmed = line.strip();
@@ -110,8 +110,12 @@ final class FetchOutput {
     private boolean ytDlpProgress(String line) {
         Progress.Update u = progress.ytDlp(line);
         if (u == null) return false;
-        l.progress(u.fraction(), u.speed(), u.eta());
+        report(u);
         return true;
+    }
+
+    private void report(Progress.Update u) {
+        l.progress(u.fraction(), u.speed(), u.eta());
     }
 
     /** What a line tells about the files on disk: fragments, files touched, the next destination. */
@@ -135,13 +139,8 @@ final class FetchOutput {
 
     /** Every file the run wrote or touched (announced, already there, being fixed): for sizes only. */
     List<String> workedOn() {
-        List<String> worked;
-        synchronized (destinations) {
-            worked = new ArrayList<>(destinations);
-        }
-        synchronized (mentioned) {
-            worked.addAll(mentioned);
-        }
+        List<String> worked = Leftovers.copyOf(destinations);
+        worked.addAll(Leftovers.copyOf(mentioned));
         return worked;
     }
 

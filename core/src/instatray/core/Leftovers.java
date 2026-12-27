@@ -13,24 +13,13 @@ final class Leftovers {
     }
 
     /**
-     * Removes what a stopped download left behind (.part, .ytdl, unmerged streams). macOS privacy (TCC) may not let
-     * the app list the folder, but files can be removed by exact path, so it deletes the paths the tool announced.
-     */
-    static void deletePartials(List<String> destinations, Fetch.Listener l) {
-        deletePartials(destinations, 0, l);
-    }
-
-    /**
-     * Also the fragment files of a download with concurrent fragments ("dest.part-Frag7", "dest.part-Frag7.part"),
-     * by exact name (the folder may not be listable): left behind they were reused by the next run, even one at
-     * another quality, which mixed resolutions in one file.
+     * Removes what a stopped download left behind (.part, .ytdl, unmerged streams), and the fragment files of a
+     * download with concurrent fragments ("dest.part-Frag7", "dest.part-Frag7.part"), by exact name: macOS privacy
+     * (TCC) may not let the app list the folder, but files can be removed by exact path. Left behind, fragments were
+     * reused by the next run, even one at another quality, which mixed resolutions in one file.
      */
     static void deletePartials(List<String> destinations, int fragments, Fetch.Listener l) {
-        List<String> paths;
-        synchronized (destinations) {
-            paths = new ArrayList<>(destinations);
-        }
-        for (String d : paths) {
+        for (String d : copyOf(destinations)) {
             for (String candidate : new String[]{d, d + ".part", d + ".ytdl", d + ".part.ytdl"}) {
                 try {
                     if (Files.deleteIfExists(Path.of(candidate))) l.log("Deleted partial " + candidate);
@@ -82,11 +71,7 @@ final class Leftovers {
     /** lowOnSpace for the output folder and the files the run announced; false when the space can't be read. */
     static boolean lowOnSpace(Path outDir, List<String> destinations) {
         long biggest = 0;
-        List<String> paths;
-        synchronized (destinations) {
-            paths = new ArrayList<>(destinations);
-        }
-        for (String d : paths) {
+        for (String d : copyOf(destinations)) {
             for (String f : new String[]{d, d + ".part"}) {
                 try {
                     Path p = Path.of(f);
@@ -99,6 +84,13 @@ final class Leftovers {
             return lowOnSpace(Files.getFileStore(outDir).getUsableSpace(), biggest);
         } catch (IOException | RuntimeException e) {
             return false;
+        }
+    }
+
+    /** A copy of a list the output reader may still be adding to (a synchronized list). */
+    static List<String> copyOf(List<String> list) {
+        synchronized (list) {
+            return new ArrayList<>(list);
         }
     }
 }

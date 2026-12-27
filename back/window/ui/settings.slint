@@ -3,13 +3,14 @@
 
 import { AboutSlint, Palette as Std } from "std-widgets.slint";
 import { Theme, Fonts } from "theme.slint";
-import { PillButton, Choice, Switch, MenuEntry } from "widgets.slint";
+import { PillButton, Choice, Switch, MenuEntry, Shortcut } from "widgets.slint";
 import {
     Form,
     Header,
     Hint,
     Card,
     Option,
+    Divider,
     OptionSwitch,
     OptionChoice,
     Tab,
@@ -120,9 +121,10 @@ export component SettingsWindow inherits Window {
         close => { root.close-window(); }
         more-keys(e) => {
             // ⌘1…3 / Ctrl-1…3: the tabs; Ctrl-Tab / Ctrl-Shift-Tab: the next / previous one
-            if e.modifiers.control && e.text == "1" { page = 0; return accept; }
-            if e.modifiers.control && e.text == "2" { page = 1; return accept; }
-            if e.modifiers.control && e.text == "3" { page = 2; return accept; }
+            if Shortcut.number(e) >= 1 && Shortcut.number(e) <= 3 {
+                page = Shortcut.number(e) - 1;
+                return accept;
+            }
             if e.modifiers.control && (e.text == Key.Tab || e.text == Key.Backtab) {
                 page = mod(page + (e.modifiers.shift || e.text == Key.Backtab ? 2 : 1), 3);
                 return accept;
@@ -147,25 +149,11 @@ export component SettingsWindow inherits Window {
                     padding-top: 14px;
                     padding-bottom: 2px;
 
-                    Tab {
-                        text: @tr("General");
-                        on: page == 0;
-                        ring: tab-keys.has-focus && page == 0;
-                        clicked => { page = 0; }
-                    }
-
-                    Tab {
-                        text: @tr("Calidad");
-                        on: page == 1;
-                        ring: tab-keys.has-focus && page == 1;
-                        clicked => { page = 1; }
-                    }
-
-                    Tab {
-                        text: @tr("Cookies");
-                        on: page == 2;
-                        ring: tab-keys.has-focus && page == 2;
-                        clicked => { page = 2; }
+                    for name[i] in [@tr("General"), @tr("Calidad"), @tr("Cookies")]: Tab {
+                        text: name;
+                        on: page == i;
+                        ring: tab-keys.has-focus && page == i;
+                        clicked => { page = i; }
                     }
                 }
             }
@@ -369,13 +357,7 @@ export component SettingsWindow inherits Window {
                         Rectangle {
                             min-height: about.min-height + 20px;
 
-                            Rectangle {
-                                x: Form.pad;
-                                y: 0;
-                                width: parent.width - 2 * Form.pad;
-                                height: 1px;
-                                background: Theme.c.separator;
-                            }
+                            Divider { }
                                 // the logo follows the system's light/dark (Slint's palette), not Ajustes → Tema:
                                 // on a badge of the palette's own background it reads well either way
                                 Rectangle {

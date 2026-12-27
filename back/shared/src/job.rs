@@ -1,21 +1,14 @@
-//! One download request: what was asked, what happened, and the tool's output for "Detalles"; plus what the
-//! window's list is made of: Filter (the chips), Notice (links the watcher skipped), ordered, `ALREADY_THERE`.
-//! (Port of Job.java and JobView.java.) jobs.tsv, the saved list, is the back's (app/src/jobline.rs).
-//!
-//! A Job is shared (Arc) between the queue's worker, the channel and the tray; its changing part sits behind one
-//! mutex (`state()`), taken briefly.
+//! What a download is made of, for both sides: its status, the state that changes while it lives (`JobState`), the
+//! row the channel carries (`Row`); plus what the window's list is made of: Filter (the chips), Notice (links the
+//! watcher skipped), `ALREADY_THERE`. (Port of Job.java and JobView.java.) The back's live job (its worker's
+//! part, the tool output) is the app's job.rs; jobs.tsv, the saved list, its jobline.rs.
 
 use crate::lang::{self, t};
+use crate::message::Message;
 use instatray_engine::Link;
-use std::collections::VecDeque;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
-
-pub type JobRef = Arc<Job>;
+use std::ops::{Deref, DerefMut};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
 pub enum Status {
     QUEUED,
     DOWNLOADING,
@@ -55,7 +48,6 @@ impl Status {
 
 /// The window's status chips.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
 pub enum Filter {
     ALL,
     DOWNLOADING,
@@ -92,11 +84,8 @@ impl Filter {
     }
 }
 
-/// Job.message of a download that finished without new data: its files were already in the folder.
+/// Job.message (its template) of a download that finished without new data: its files were already in the folder.
 pub const ALREADY_THERE: &str = lang::key("Ya estaba en la carpeta");
-
-const MAX_OUTPUT_LINES: usize = 400;
-static IDS: AtomicU64 = AtomicU64::new(0);
 
 /// What changes while a job lives (the window's copy of a row holds one too, read from the channel).
 #[derive(Clone, Debug, PartialEq)]
@@ -104,7 +93,8 @@ pub struct JobState {
     pub status: Status,
     /// 0..100 while downloading, -1 when unknown.
     pub percent: i32,
-    pub message: String,
+    /// Why it ended as it did (or waits for a retry), worded where it is shown.
+    pub message: Message,
     pub files: Vec<String>,
     /// Page the link was found in (pasted HTML), or "" when the link itself was copied.
     pub page: String,
@@ -132,7 +122,7 @@ impl Default for JobState {
         JobState {
             status: Status::QUEUED,
             percent: -1,
-            message: String::new(),
+            message: Message::default(),
             files: Vec::new(),
             page: String::new(),
             attempt: 0,
@@ -160,73 +150,57 @@ impl JobState {
     pub fn has_author(&self) -> bool {
         !self.author.is_empty() && self.author != "-"
     }
+
+    /// "45% · 2.1 MB/s · quedan 0:12" ("preparando…" before the first percentage): a download's progress in the
+    /// tray's tooltip and the window's grey line. `spaced`: "45 %" (the window in Spanish).
+    pub fn progress_line(&self, spaced: bool) -> String {
+        let mut s = if self.percent >= 0 {
+            format!("{}{}", self.percent, if spaced { " %" } else { "%" })
+        } else {
+            t("preparando…")
+        };
+        if !self.speed.trim().is_empty() {
+            s.push_str(" · ");
+            s.push_str(&self.speed);
+        }
+        if !self.eta.trim().is_empty() {
+            s.push_str(" · ");
+            s.push_str(&lang::f("quedan %s", &[&self.eta]));
+        }
+        s
+    }
 }
 
-pub struct Job {
+/// One row as both sides see it: what names it and a copy of its state (the back writes it from its live job,
+/// `wire::job`; the window keeps one per row, `wire::read_job`; the search reads it, query.rs). The state's
+/// fields read as the row's own (`Deref`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
     /// Unique while the back runs (not persisted): how the front names a row over the channel (PROTOCOL.md).
     pub id: u64,
     pub link: Link,
-    pub created_at: i64,
-    state: Mutex<JobState>,
-    pub cancel_requested: AtomicBool,
-    /// Files the tool announced ("[download] Destination: …"), so a cancel can delete exactly those.
-    pub destinations: Mutex<Vec<String>>,
-    output: Mutex<VecDeque<String>>,
+    /// When the download was asked for (epoch ms).
+    pub created: i64,
+    pub state: JobState,
 }
 
-impl Job {
-    pub fn new(link: Link, created_at: i64) -> JobRef {
-        Arc::new(Job {
-            id: IDS.fetch_add(1, Ordering::Relaxed) + 1,
-            link,
-            created_at,
-            state: Mutex::new(JobState::default()),
-            cancel_requested: AtomicBool::new(false),
-            destinations: Mutex::new(Vec::new()),
-            output: Mutex::new(VecDeque::new()),
-        })
+impl Deref for Row {
+    type Target = JobState;
+    fn deref(&self) -> &JobState {
+        &self.state
     }
+}
 
-    pub fn state(&self) -> MutexGuard<'_, JobState> {
-        self.state.lock().unwrap()
+impl DerefMut for Row {
+    fn deref_mut(&mut self) -> &mut JobState {
+        &mut self.state
     }
+}
 
-    pub fn snapshot(&self) -> JobState {
-        self.state().clone()
-    }
-
-    pub fn status(&self) -> Status {
-        self.state().status
-    }
-
-    pub fn is_finished(&self) -> bool {
-        self.state().is_finished()
-    }
-
-    /// The download's first file (the video, for single-video posts), if it saved any.
-    pub fn first_file(&self) -> Option<PathBuf> {
-        self.state().files.first().map(PathBuf::from)
-    }
-
-    pub fn add_output(&self, line: &str) {
-        let mut out = self.output.lock().unwrap();
-        if out.len() >= MAX_OUTPUT_LINES {
-            out.pop_front();
-        }
-        out.push_back(line.to_string());
-    }
-
-    pub fn clear_output(&self) {
-        self.output.lock().unwrap().clear();
-    }
-
-    pub fn output_text(&self) -> String {
-        self.output.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n")
-    }
-
-    pub fn status_text(&self) -> String {
-        let s = self.state();
-        status_text(&s, crate::time::now_ms())
+impl Row {
+    /// "Descargando 45%", "Reintento en 12 s", "Listo"… (Detalles' second line, the control channel's queue).
+    pub fn status_text(&self, now: i64) -> String {
+        status_text(&self.state, now)
     }
 }
 
@@ -240,19 +214,10 @@ pub fn status_text(s: &JobState, now: i64) -> String {
     t(s.status.label())
 }
 
-/// What is downloading and waiting (in queue order), then finished jobs, newest first.
-pub fn ordered(queue: &[JobRef], finished: &[JobRef]) -> Vec<JobRef> {
-    let mut list: Vec<JobRef> = queue.to_vec();
-    let mut done: Vec<JobRef> = finished.to_vec();
-    done.sort_by_key(|j| std::cmp::Reverse(j.created_at));
-    list.extend(done);
-    list
-}
-
 // ---------------------------------------------------------------- the notice of skipped links
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+#[expect(non_camel_case_types, reason = "SCREAMING names: what the channel and the files carry")]
 pub enum NoticeKind {
     ALREADY_DONE,
     COPIED_BEFORE,
@@ -284,16 +249,6 @@ pub struct Notice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use instatray_engine::Site;
-
-    #[test]
-    fn output_keeps_the_last_lines() {
-        let j = Job::new(Link::new(Site::YOUTUBE, "yt:a".into(), "https://youtu.be/a".into()), 5);
-        for i in 0..410 {
-            j.add_output(&i.to_string());
-        }
-        assert!(j.output_text().starts_with("10\n") && j.output_text().ends_with("\n409"));
-    }
 
     #[test]
     fn filters() {
@@ -301,5 +256,16 @@ mod tests {
         assert!(!Filter::DONE.matches(Status::FAILED));
         assert_eq!(Filter::parse("done"), Filter::DONE);
         assert_eq!(Filter::parse("?"), Filter::ALL);
+    }
+
+    #[test]
+    fn progress_lines() {
+        lang::force(false);
+        let mut s = JobState { percent: 45, speed: "2.1 MB/s".into(), eta: "0:12".into(), ..JobState::default() };
+        assert_eq!(s.progress_line(false), "45% · 2.1 MB/s · quedan 0:12");
+        assert_eq!(s.progress_line(true), "45 % · 2.1 MB/s · quedan 0:12");
+        s.percent = -1;
+        s.eta = " ".into();
+        assert_eq!(s.progress_line(false), "preparando… · 2.1 MB/s");
     }
 }

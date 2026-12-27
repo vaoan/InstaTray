@@ -15,11 +15,7 @@ final class Media {
     private Media() {
     }
 
-    /**
-     * The video height yt-dlp would download for this request today (same format choice as {@link Fetch#run}), asking the
-     * site without downloading anything. 0 when unknown: gallery-dl sites, no yt-dlp, a failure or no answer within
-     * the limit (60 s when the request has none). Blocking.
-     */
+    /** See {@link Fetch#plannedHeight}. */
     static int plannedHeight(Fetch.Request r, Tools tools) throws InterruptedException {
         String out = ask(r, tools, Commands::plannedHeight, Duration.ofSeconds(60));
         return out == null ? 0 : lastNumber(out);
@@ -74,10 +70,7 @@ final class Media {
         }
     }
 
-    /**
-     * Height in pixels of a video file's first video stream, read with ffprobe (next to ffmpeg). 0 when unknown:
-     * no ffmpeg, no file, not a video.
-     */
+    /** See {@link Fetch#videoHeight}. */
     static int videoHeight(Path file, String ffmpeg) throws InterruptedException {
         if (ffmpeg == null || file == null || !Files.isRegularFile(file)) return 0;
         Path ff = Path.of(ffmpeg);
@@ -135,12 +128,7 @@ final class Media {
         return found;
     }
 
-    /**
-     * Converts a file to mp4 H.264 + AAC with ffmpeg unless it already is mp4 (or ffmpeg is null): GIFs and webm
-     * become mp4 and the original is removed. Returns the final path (the same one when nothing was done).
-     *
-     * @throws IOException with ffmpeg's error output (or the failure's description) when the conversion failed
-     */
+    /** See {@link Fetch#toPlayableMp4}. */
     static Path toPlayableMp4(Path file, String ffmpeg) throws IOException {
         String name = file.toString();
         if (name.toLowerCase(Locale.ROOT).endsWith(".mp4") || ffmpeg == null) return file;

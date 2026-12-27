@@ -10,7 +10,7 @@ use std::time::Duration;
 const SCREEN_MARGIN: f32 = 90.0;
 
 /// The usable height of the screen the window is on (logical px), None before it has one.
-pub fn screen_height(w: &slint::Window) -> Option<f32> {
+fn screen_height(w: &slint::Window) -> Option<f32> {
     w.with_winit_window(|ww| {
         let m = ww.current_monitor().or_else(|| ww.primary_monitor())?;
         Some(m.size().height as f32 / m.scale_factor() as f32 - SCREEN_MARGIN)
@@ -18,25 +18,16 @@ pub fn screen_height(w: &slint::Window) -> Option<f32> {
     .flatten()
 }
 
-/// `fit` for a window that shows (a hidden one is fitted when it shows); `set_cap` gets the window, not kept alive.
-pub fn fit_shown<C: ComponentHandle + 'static>(ui: &C, content: f32, min_width: f32, set_cap: fn(&C, f32)) {
-    if !ui.window().is_visible() {
+/// A window that shows (a hidden one is fitted when it shows), sized to its `content`, capped at the screen: its
+/// height becomes min(content, screen), told to the window through `set_cap`; its width stays at least `min_width`
+/// (winit may first show it at its minimum); after growing it is moved up if its bottom would leave the screen.
+pub fn fit_shown<C: ComponentHandle>(ui: &C, content: f32, min_width: f32, set_cap: fn(&C, f32)) {
+    let w = ui.window();
+    if !w.is_visible() {
         return;
     }
-    let weak = ui.as_weak();
-    fit(ui.window(), content, min_width, move |cap| {
-        if let Some(ui) = weak.upgrade() {
-            set_cap(&ui, cap);
-        }
-    });
-}
-
-/// Sized to its content, capped at the screen: the window's height becomes min(content, screen); its width stays at least
-/// `min_width` (winit may first show it at its minimum); after growing it is moved up if its bottom would leave the
-/// screen.
-pub fn fit(w: &slint::Window, content: f32, min_width: f32, set_cap: impl Fn(f32)) {
     let cap = screen_height(w).unwrap_or(f32::MAX);
-    set_cap(cap);
+    set_cap(ui, cap);
     let scale = w.scale_factor();
     let size = w.size().to_logical(scale);
     let (width, height) = (size.width.max(min_width), content.min(cap).ceil());

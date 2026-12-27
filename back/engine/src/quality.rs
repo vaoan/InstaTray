@@ -1,7 +1,6 @@
 //! The highest video resolution to download (yt-dlp sites; gallery-dl always takes the original file). A cap, not a
 //! demand: the best format that fits is taken, and when none fits the download still happens at what there is.
 
-#[allow(non_camel_case_types)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub enum Quality {
     #[default]

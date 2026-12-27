@@ -53,7 +53,7 @@ pub(crate) fn is_cookie_copy(file_name: &str) -> bool {
 }
 
 /// Free space below this is "the disk is full" for a failure that doesn't say why.
-pub(crate) const MIN_FREE_BYTES: i64 = 512 * 1024 * 1024;
+const MIN_FREE_BYTES: i64 = 512 * 1024 * 1024;
 
 /// A failure with this little space left is the disk's: a run needs room for its biggest file again (a fixup or a
 /// merge writes a new copy), and ffmpeg's "Conversion failed!" doesn't always say it ran out.
@@ -89,7 +89,6 @@ pub(crate) fn usable_space(dir: &Path) -> Option<i64> {
     if unsafe { libc::statvfs(c.as_ptr(), &raw mut st) } != 0 {
         return None;
     }
-    #[allow(clippy::unnecessary_cast)] // the field types differ between systems
     let bytes = u64::from(st.f_bavail).saturating_mul(st.f_frsize as u64);
     Some(bytes.min(i64::MAX as u64) as i64)
 }

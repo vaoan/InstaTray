@@ -258,7 +258,6 @@ public final class Fetch {
         return Commands.publishedDate(r, tools, cookiesCopy);
     }
 
-    /** "20261220" when the text is a plausible yt-dlp upload_date, else null ("NA", empty, noise). */
     /** A video's publication date and author, each null when the site doesn't say. */
     public record Details(String published, String author) {
     }
@@ -283,6 +282,7 @@ public final class Fetch {
         return t.isEmpty() || t.equals("NA") ? null : t;
     }
 
+    /** "20261220" when the text is a plausible yt-dlp upload_date, else null ("NA", empty, noise). */
     public static String uploadDate(String text) {
         String t = text == null ? "" : text.strip();
         return t.matches("(19|20)\\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])") ? t : null;

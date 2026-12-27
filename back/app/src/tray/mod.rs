@@ -11,7 +11,7 @@ use crate::hosts::QueueHost;
 use crate::job::JobRef;
 use crate::lang::{self, t};
 use crate::names;
-use crate::prefs::Prefs;
+use crate::prefs::{key, Prefs};
 use instatray_engine::Site;
 use instatray_icon::{Palette, TRAY_PX};
 use std::collections::HashMap;
@@ -114,6 +114,8 @@ struct State {
 
 pub struct TrayUi {
     prefs: Arc<Prefs>,
+    /// "Mostrar ventana", also a double-click on the Windows icon.
+    show_window: Action,
     backend: OnceLock<Arc<dyn Backend>>,
     source: OnceLock<Arc<dyn Source>>,
     st: Mutex<State>,
@@ -124,7 +126,6 @@ const IDLE_WATCHING: &str = lang::key("Listo — copia un enlace de video");
 const IDLE_NOT_WATCHING: &str = lang::key("Listo — pega un enlace en la ventana");
 const WATCH: usize = 2;
 const NOTIFY: usize = 3;
-const SHOW_WINDOW: usize = 5;
 const CLOSE_FRONT: usize = 6;
 
 impl TrayUi {
@@ -136,7 +137,7 @@ impl TrayUi {
             Entry::Separator,
             Entry::Check {
                 key: lang::key("Vigilar portapapeles"),
-                on: true,
+                on: prefs.is_watching(),
                 toggle: Arc::new(move |on| p1.set_watching(on)),
             },
             Entry::Check {
@@ -149,7 +150,7 @@ impl TrayUi {
                 action: actions.download_copied,
                 enabled: true,
             },
-            Entry::Item { key: lang::key("Mostrar ventana"), action: actions.show_window, enabled: true },
+            Entry::Item { key: lang::key("Mostrar ventana"), action: actions.show_window.clone(), enabled: true },
             Entry::Item { key: lang::key("Cerrar interfaz"), action: actions.close_front, enabled: false },
             Entry::Separator,
             Entry::Item {
@@ -174,6 +175,7 @@ impl TrayUi {
         ];
         Arc::new(TrayUi {
             prefs,
+            show_window: actions.show_window,
             backend: OnceLock::new(),
             source: OnceLock::new(),
             st: Mutex::new(State {
@@ -210,14 +212,11 @@ impl TrayUi {
             me.refresh();
         });
         let me = self.clone();
-        let me2 = self.clone();
+        let show = self.show_window.clone();
         let events = Events {
             click: Box::new(move |i| me.activate(i)),
             clip: Box::new(on_clip),
-            activate: Box::new(move || {
-                let show = me2.show_action();
-                show();
-            }),
+            activate: Box::new(move || show()),
         };
         #[cfg(not(windows))]
         {
@@ -243,14 +242,6 @@ impl TrayUi {
         self.sync_menu();
     }
 
-    fn show_action(&self) -> Action {
-        let s = self.st.lock().unwrap();
-        match &s.entries[SHOW_WINDOW] {
-            Entry::Item { action, .. } => action.clone(),
-            _ => Arc::new(|| {}),
-        }
-    }
-
     pub fn clipboard(&self) -> Option<Arc<dyn Clipboard>> {
         self.backend.get().map(|b| b.clipboard())
     }
@@ -261,11 +252,11 @@ impl TrayUi {
         self.prefs.on_change(move |key| {
             let Some(me) = me.upgrade() else { return };
             match key {
-                "watching" => {
+                key::WATCHING => {
                     me.set_check(WATCH, me.prefs.is_watching());
                     me.status_idle();
                 }
-                "notifications" => me.set_check(NOTIFY, me.prefs.notifications()),
+                key::NOTIFICATIONS => me.set_check(NOTIFY, me.prefs.notifications()),
                 _ => {}
             }
         });
@@ -379,17 +370,7 @@ impl TrayUi {
             _ = write!(sb, " · {}", names::shorten(&s.title, 50));
         }
         sb += " — ";
-        if s.percent >= 0 {
-            _ = write!(sb, "{}%", s.percent);
-        } else {
-            sb += &t("preparando…");
-        }
-        if !s.speed.trim().is_empty() {
-            _ = write!(sb, " · {}", s.speed);
-        }
-        if !s.eta.trim().is_empty() {
-            _ = write!(sb, " · {}", lang::f("quedan %s", &[&s.eta]));
-        }
+        sb += &s.progress_line(false);
         if pending > 1 {
             _ = write!(sb, " · {}", lang::f("+%d en cola", &[&(pending - 1)]));
         }
@@ -587,7 +568,6 @@ mod tests {
     type Ran = Arc<Mutex<Vec<&'static str>>>;
 
     fn tray() -> (Arc<TrayUi>, Arc<Recorder>, Ran) {
-        crate::log::to(None);
         let done = Arc::new(Mutex::new(Vec::new()));
         let act = |name: &'static str| -> Action {
             let d = done.clone();

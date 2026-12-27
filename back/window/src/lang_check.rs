@@ -1,6 +1,6 @@
 //! What test/LangTest.java does, for the window's sources: every Spanish literal given to t / `lang::t` / `lang::f` /
-//! key (Rust) or @tr (the .slint files) has its English line in lang/en/*.tsv with the same placeholders, and the
-//! window's own tables (lang/en/window-*.tsv) have no unused lines.
+//! key / `Message::new` (Rust) or @tr (the .slint files) has its English line in lang/en/*.tsv with the same
+//! placeholders, and the window's own tables (lang/en/window-*.tsv) have no unused lines.
 //!
 //! Placeholders: one scheme everywhere, Java's (%s, %d, %%). Rust fills them with `lang::f`; a .slint @tr string never
 //! has any (Slint's own `{}` would need its own table lines), texts with values are built in Rust and passed in.
@@ -19,7 +19,8 @@ fn unescape(s: &str) -> String {
 
 /// (file, literal) for every translated literal of the window's sources.
 fn literals() -> Vec<(String, String)> {
-    let rust = Regex::new(r#"(?:(?:^|[^\w:])t|lang::(?:t|f|key)|[^\w:]key)\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
+    let rust =
+        Regex::new(r#"(?:(?:^|[^\w:])t|lang::(?:t|f|key)|Message::new|[^\w:]key)\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
     let slint = Regex::new(r#"@tr\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
     let mut out = Vec::new();
     for (dir, ext, re) in [("src", "rs", &rust), ("ui", "slint", &slint)] {

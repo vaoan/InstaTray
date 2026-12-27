@@ -5,7 +5,7 @@ use crate::audio;
 use crate::cookiefiles::CookieFiles;
 use crate::hosts::{answer, ActionsHost, AudioResult, Inspection, Many, Once};
 use crate::job::JobRef;
-use crate::prefs::Prefs;
+use crate::prefs::{BackPrefs, Prefs};
 use crate::toolsetup;
 use instatray_engine::fetch;
 use instatray_engine::Cancel;

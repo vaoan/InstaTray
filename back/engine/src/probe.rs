@@ -49,7 +49,7 @@ pub const CREATOR_PLATFORMS: &[&str] = &[
 /// Asks yt-dlp which extractor takes each URL (the first suitable one, as yt-dlp itself picks). Accepted: working
 /// extractors that return a single video, or "any" whose name doesn't say playlist/channel/etc. Prints
 /// "`ExtractorKey`<TAB>id", "*" (only the Generic extractor would try it) or "-" per URL.
-pub const YT_DLP_PROBE: &str = "import sys
+const YT_DLP_PROBE: &str = "import sys
 from yt_dlp.extractor import gen_extractor_classes
 ies = list(gen_extractor_classes())
 lists = ('playlist', 'user', 'channel', 'tab', 'series', 'season', 'album', 'show', 'search', 'feed')
@@ -63,7 +63,7 @@ for url in sys.argv[1:]:
 ";
 
 /// Asks gallery-dl whether each URL is a single post on one of the platforms in argv[1]. Prints category or "-".
-pub const GALLERY_DL_PROBE: &str = "import sys
+const GALLERY_DL_PROBE: &str = "import sys
 from gallery_dl import extractor
 platforms = set(sys.argv[1].split(','))
 posts = {'post', 'artwork', 'image', 'media', 'submission', 'work', 'article', 'video', 'wall-post'}
@@ -154,20 +154,15 @@ impl Probe {
             } else {
                 self.run("gallery-dl", GALLERY_DL_PROBE, &[CREATOR_PLATFORMS.join(",")], &rest, cancel)
             };
-            let gallery_link =
-                |r: &str, url: &str| Link::new(Site::OTHER_GALLERY, format!("gdl:{r}:{url}"), url.to_string());
-            if let (Some(gdl), Some(_)) = (&gdl, &ytdl) {
-                let mut cache = lock(&self.cache);
-                for (url, r) in rest.iter().zip(gdl) {
-                    cache.insert(url.clone(), if r == "-" { None } else { Some(gallery_link(r, url)) });
-                }
-            }
-            if let (Some(gdl), None) = (&gdl, &ytdl) {
-                // yt-dlp couldn't answer: keep gallery-dl's hits, retry the rest later
+            if let Some(gdl) = &gdl {
                 let mut cache = lock(&self.cache);
                 for (url, r) in rest.iter().zip(gdl) {
                     if r != "-" {
-                        cache.insert(url.clone(), Some(gallery_link(r, url)));
+                        let link = Link::new(Site::OTHER_GALLERY, format!("gdl:{r}:{url}"), url.clone());
+                        cache.insert(url.clone(), Some(link));
+                    } else if ytdl.is_some() {
+                        // a "no" only counts when both answered: if yt-dlp couldn't, the URL is asked again later
+                        cache.insert(url.clone(), None);
                     }
                 }
             }

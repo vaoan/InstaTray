@@ -14,6 +14,8 @@ import {
     MenuList,
     MenuEntry,
     Ring,
+    Shortcut,
+    WindowKeys,
     PressKeys,
 } from "widgets.slint";
 import { JobRow, RowData, RowButton } from "rows.slint";
@@ -52,12 +54,20 @@ component FooterLink inherits Text {
     }
 
     if keys.has-focus: Ring {
-        x: -4px;
-        y: -1px;
-        width: root.width + 8px;
-        height: root.height + 2px;
+        left: 4px;
+        top: 1px;
+        right: 4px;
+        bottom: 1px;
         radius: 5px;
     }
+}
+
+// The grey " · " between the footer's items.
+component Dot inherits Text {
+    text: " · ";
+    font-size: Fonts.small;
+    vertical-alignment: center;
+    color: Theme.c.secondary;
 }
 
 export component DownloadsWindow inherits Window {
@@ -164,33 +174,26 @@ export component DownloadsWindow inherits Window {
         }
     }
 
-    window-keys := FocusScope {
-        // focused when the window shows (so Esc / ⌘W work at once), never a Tab stop of its own
-        focus-on-tab-navigation: false;
-        focus-on-click: false;
-        key-pressed(e) => {
-            // ⌘ on macOS, Ctrl on Windows
-            if e.modifiers.control && (e.text == "w" || e.text == "W") {
-                root.close-window();
-                return accept;
-            }
-            if e.modifiers.control && e.text == "," {
+    window-keys := WindowKeys {
+        close => { root.close-window(); }
+        more-keys(e) => {
+            if Shortcut.command(e, ",") {
                 root.open-settings();
                 return accept;
             }
             // ⌘F / Ctrl-F: the search box; ⌘L / Ctrl-L: the link field
-            if e.modifiers.control && (e.text == "f" || e.text == "F") {
+            if Shortcut.command(e, "f") {
                 search.focus-input();
                 return accept;
             }
-            if e.modifiers.control && (e.text == "l" || e.text == "L") {
+            if Shortcut.command(e, "l") {
                 link.focus-input();
                 return accept;
             }
             // ⌘1…⌘5 / Ctrl-1…5: the chips
-            if e.modifiers.control && e.text.character-count == 1 && e.text.is-float() && e.text.to-float() >= 1 {
-                if e.text.to-float() <= chips.length {
-                    root.chip-clicked(e.text.to-float() - 1);
+            if Shortcut.number(e) > 0 {
+                if Shortcut.number(e) <= chips.length {
+                    root.chip-clicked(Shortcut.number(e) - 1);
                 }
                 return accept;
             }
@@ -415,7 +418,7 @@ export component DownloadsWindow inherits Window {
                             root.list-move(1000000, e.modifiers.shift);
                             return accept;
                         }
-                        if e.modifiers.control && (e.text == "a" || e.text == "A") {
+                        if Shortcut.command(e, "a") {
                             root.list-select-all();
                             return accept;
                         }
@@ -446,14 +449,13 @@ export component DownloadsWindow inherits Window {
                         }
                     }
 
-                    if self.by-key && self.has-focus: Rectangle {
-                        x: 3px;
-                        y: -3px;
-                        width: parent.width - 6px;
-                        height: parent.height;
-                        border-radius: 6px;
-                        border-width: 2px;
-                        border-color: Glass.focus;
+                    if self.by-key && self.has-focus: Ring {
+                        left: -3px;
+                        top: 3px;
+                        right: -3px;
+                        bottom: -3px;
+                        thickness: 2px;
+                        radius: 6px;
                     }
                     if rows.length == 0: Text {
                         text: empty-text;
@@ -492,7 +494,7 @@ export component DownloadsWindow inherits Window {
                         read-only: true;
                         single-line: false;
                         font-family: Theme.mono-family;
-                        font-size: 11px;
+                        font-size: Fonts.mono;
                         color: Theme.c.text;
                         selection-background-color: Glass.text-selection;
                     }
@@ -563,12 +565,7 @@ export component DownloadsWindow inherits Window {
                         clicked => { root.toggle-watch(); }
                     }
 
-                    Text {
-                        text: " · ";
-                        font-size: Fonts.small;
-                        vertical-alignment: center;
-                        color: Theme.c.secondary;
-                    }
+                    Dot { }
                     // the folder path gives way ("…") to everything else
                     FooterLink {
                         text: folder-text;
@@ -584,12 +581,7 @@ export component DownloadsWindow inherits Window {
                         horizontal-stretch: 0;
                         for action[i] in footer-actions: HorizontalLayout {
                             horizontal-stretch: 0;
-                            if i > 0: Text {
-                                text: " · ";
-                                font-size: Fonts.small;
-                                vertical-alignment: center;
-                                color: Theme.c.secondary;
-                            }
+                            if i > 0: Dot { }
                             if action.mark != GlyphKind.none: VerticalLayout {
                                 alignment: center;
                                 horizontal-stretch: 0;

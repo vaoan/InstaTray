@@ -5,10 +5,12 @@
 use crate::cookiefiles::CookieFiles;
 use crate::hosts::QueueHost;
 use crate::job::{self, Job, JobRef, Status};
-use crate::lang::{self, t};
+use crate::lang;
+use crate::message::Message;
 use crate::names;
 use crate::opener;
-use crate::prefs::Prefs;
+use crate::prefs::{BackPrefs, Prefs};
+use crate::residues::Running;
 use crate::time::now_ms;
 use crate::toolsetup::{self, Gate, ToolSetup};
 use crate::tray::{Source, Ui};
@@ -23,13 +25,13 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 const MAX_JOBS: usize = 200;
-
-/// The download in progress as cleaning up needs it: whether one runs, since when, and the files it writes.
-pub struct Running {
-    pub active: bool,
-    pub started_at: i64,
-    pub destinations: Vec<String>,
-}
+/// The published-date lookups (`start_details`): first after the startup work, then this often while busy …
+const DETAILS_FIRST: Duration = Duration::from_secs(20);
+const DETAILS_RECHECK: Duration = Duration::from_secs(60);
+/// … one video at a time, this far apart (longer after no answer), each given this long.
+const DETAILS_GAP: Duration = Duration::from_secs(3);
+const DETAILS_GAP_NO_ANSWER: Duration = Duration::from_secs(5);
+const DETAILS_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// The waiting jobs in download order (includes automatic retries waiting for their delay) and the one running:
 /// one lock, so a job is never both or neither.
@@ -156,15 +158,14 @@ impl DownloadQueue {
             .name("video-details".into())
             .spawn(move || {
                 let mut asked = HashSet::new();
-                std::thread::sleep(Duration::from_secs(20)); // after the startup work
+                std::thread::sleep(DETAILS_FIRST);
                 loop {
                     let Some(next) = me.next_without_details(&asked) else {
-                        std::thread::sleep(Duration::from_secs(60));
+                        std::thread::sleep(DETAILS_RECHECK);
                         continue;
                     };
                     asked.insert(next.id);
-                    let pause = if me.fill_details(&next) { 3 } else { 5 };
-                    std::thread::sleep(Duration::from_secs(pause));
+                    std::thread::sleep(if me.fill_details(&next) { DETAILS_GAP } else { DETAILS_GAP_NO_ANSWER });
                 }
             })
             .ok();
@@ -189,7 +190,7 @@ impl DownloadQueue {
         let found = if job.link.site.engine() == Engine::GALLERY_DL {
             Some(fetch::Details { published: None, author: None })
         } else {
-            let req = self.cookies.probe_request(&job.link, Duration::from_secs(45), Quality::BEST);
+            let req = self.cookies.probe_request(&job.link, DETAILS_TIMEOUT, Quality::BEST);
             fetch::details(&req, &self.locate(), &Cancel::new()).ok().flatten()
         };
         let Some(found) = found else {
@@ -282,7 +283,7 @@ impl DownloadQueue {
             s.attempt = 0;
             s.status = Status::QUEUED;
             s.percent = -1;
-            s.message.clear();
+            s.message = Message::default();
             s.files.clear();
         }
         job.clear_output();
@@ -316,7 +317,7 @@ impl DownloadQueue {
             let mut s = job.state();
             s.status = Status::CANCELLED;
             s.percent = -1;
-            s.message = t("Cancelado");
+            s.message = Message::new("Cancelado");
             s.not_before = 0;
         }
         self.unqueue(job);
@@ -385,7 +386,8 @@ impl DownloadQueue {
         let tool = if gallery { "gallery-dl" } else { "yt-dlp" };
         let found = |at: &toolsetup::Located| if gallery { at.gallery_dl.is_some() } else { at.yt_dlp.is_some() };
         if !found(&self.locate()) && (!self.tools().ensure_tools() || !found(&self.locate())) {
-            self.fail(job, &name, &lang::f("Falta %s y no se pudo instalar (mira el registro)", &[&tool]), true, false);
+            let msg = Message::new("Falta %s y no se pudo instalar (mira el registro)").arg(tool);
+            self.fail(job, &name, &msg, true, false);
         } else {
             let out_dir = self.prefs.out_dir(link.site);
             let paths = self.locate();
@@ -403,9 +405,10 @@ impl DownloadQueue {
                 }
                 Outcome::DONE => {
                     if let Err(e) = self.finish(job, &name, &out_dir, &result.files, paths.ffmpeg.as_deref()) {
-                        crate::log::write(format!("ERROR {e}"));
-                        job.add_output(&format!("ERROR {e}"));
-                        self.fail(job, &name, &e.to_string(), false, false);
+                        let line = format!("ERROR {}", e.text());
+                        crate::log::write(&line);
+                        job.add_output(&line);
+                        self.fail(job, &name, &e, false, false);
                     }
                 }
                 _ => {
@@ -415,7 +418,7 @@ impl DownloadQueue {
                         self.tools().connect_pixiv();
                     }
                     // a page without video was most likely copied for its text: never notify
-                    let msg = if permanent { reason_text(reason, link) } else { reason.to_string() };
+                    let msg = if permanent { reason_text(reason, link) } else { Message::new(reason) };
                     self.fail(job, &name, &msg, permanent, reason == fetch::NO_VIDEO_ON_PAGE);
                 }
             }
@@ -435,11 +438,12 @@ impl DownloadQueue {
         let cookie_file = self.cookies.of_link(link);
         *self.active_site.lock().unwrap() = Some(link.site);
         // gallery-dl prints no percentage while it reads the post: until then the site-colored tile shows the arrow
-        self.active_percent.store(if gallery { -1 } else { 0 }, Ordering::Relaxed);
+        let percent = if gallery { -1 } else { 0 };
+        self.active_percent.store(percent, Ordering::Relaxed);
         {
             let mut s = job.state();
             s.status = Status::DOWNLOADING;
-            s.percent = if gallery { -1 } else { 0 };
+            s.percent = percent;
         }
         self.ui.refresh();
         self.ui.status("Descargando %s…", &[name.to_string()]);
@@ -485,9 +489,9 @@ impl DownloadQueue {
         out_dir: &Path,
         saved: &[String],
         ffmpeg: Option<&str>,
-    ) -> std::io::Result<()> {
+    ) -> Result<(), Message> {
         if saved.is_empty() {
-            return Err(std::io::Error::other(t("No se guardó ningún archivo")));
+            return Err(Message::new("No se guardó ningún archivo"));
         }
         let convert = job.link.site.engine() == Engine::GALLERY_DL;
         let files: Vec<String> =
@@ -497,18 +501,18 @@ impl DownloadQueue {
             .create(true)
             .append(true)
             .open(&self.history_file)
-            .and_then(|mut h| h.write_all(format!("{}\n", job.link.key).as_bytes()))?;
+            .and_then(|mut h| h.write_all(format!("{}\n", job.link.key).as_bytes()))
+            .map_err(|e| Message::new(e.to_string()))?;
         let wrote_nothing = job.destinations.lock().unwrap().is_empty();
         let mut s = job.state();
         s.bytes = file_size(Path::new(&files[0]));
         s.percent = 100;
         s.message = if wrote_nothing {
-            job::ALREADY_THERE.to_string() // nothing was written: they were there
+            Message::new(job::ALREADY_THERE) // nothing was written: they were there
         } else if files.len() > 1 {
-            lang::f("%d videos en %s", &[&files.len(), &names::path(out_dir)])
+            Message::new("%d videos en %s").arg(files.len()).path(out_dir)
         } else {
-            let file_name = names::file_name(Path::new(&files[0]));
-            lang::f("Guardado en %s", &[&format!("{}/{}", names::path(out_dir), file_name)])
+            Message::new("Guardado en %s").path(&out_dir.join(names::file_name(Path::new(&files[0]))))
         };
         s.files = files;
         s.status = Status::DONE;
@@ -519,7 +523,7 @@ impl DownloadQueue {
 
     /// Transient failures are retried silently (configurable count, growing delay); only the final failure
     /// notifies, unless silent. Permanent ones (live stream, no video, login needed, yt-dlp missing) fail at once.
-    fn fail(&self, job: &JobRef, name: &str, msg: &str, permanent: bool, silent: bool) {
+    fn fail(&self, job: &JobRef, name: &str, msg: &Message, permanent: bool, silent: bool) {
         let max = self.prefs.max_retries();
         let attempt = job.state().attempt;
         if !permanent && attempt < max {
@@ -531,7 +535,11 @@ impl DownloadQueue {
                 s.attempt = attempt;
                 s.status = Status::QUEUED; // keeps its slot in the queue (and in the tray count) while waiting
                 s.percent = -1;
-                s.message = lang::f("Falló (%s). Reintento %d/%d en %s", &[&msg, &attempt, &max, &when]);
+                s.message = Message::new("Falló (%s). Reintento %d/%d en %s")
+                    .nested(msg.clone())
+                    .arg(attempt)
+                    .arg(max)
+                    .arg(when);
                 s.not_before = now_ms() + wait * 1000;
             }
             job.add_output(&format!(
@@ -544,9 +552,9 @@ impl DownloadQueue {
             return;
         }
         let message = match attempt {
-            0 => msg.to_string(),
-            1 => lang::f("%s (tras 1 reintento)", &[&msg]),
-            n => lang::f("%s (tras %d reintentos)", &[&msg, &n]),
+            0 => msg.clone(),
+            1 => Message::new("%s (tras 1 reintento)").nested(msg.clone()),
+            n => Message::new("%s (tras %d reintentos)").nested(msg.clone()).arg(n),
         };
         {
             let mut s = job.state();
@@ -559,7 +567,7 @@ impl DownloadQueue {
         }
         self.ui.notify(
             &lang::f("No se pudo descargar %s", &[&name]),
-            &lang::f("%s — abre la ventana (Fallidas) para ver qué pasó o reintentar", &[&message]),
+            &lang::f("%s — abre la ventana (Fallidas) para ver qué pasó o reintentar", &[&message.text()]),
         );
     }
 }
@@ -645,28 +653,38 @@ fn to_playable_mp4(file: &str, ffmpeg: Option<&str>, job: &JobRef) -> String {
 }
 
 /// The library's reason for a permanent failure, in the user's words.
-pub fn reason_text(reason: &str, link: &Link) -> String {
+pub fn reason_text(reason: &str, link: &Link) -> Message {
     match reason {
-        fetch::NO_VIDEO_IN_POST => t("Ese post no tiene video ni animación (solo imágenes)"),
+        fetch::NO_VIDEO_IN_POST => Message::new("Ese post no tiene video ni animación (solo imágenes)"),
         fetch::PIXIV_LOGIN => {
-            t("Pixiv pide conectar tu cuenta (solo una vez): sigue los pasos en la Terminal y reintenta")
+            Message::new("Pixiv pide conectar tu cuenta (solo una vez): sigue los pasos en la Terminal y reintenta")
         }
-        fetch::LOGIN_NEEDED => lang::f(
-            "%s pide sesión: exporta cookies nuevas de %s a Descargas",
-            &[&names::label(link), &names::cookie_source(link)],
+        fetch::LOGIN_NEEDED => {
+            let m = Message::new("%s pide sesión: exporta cookies nuevas de %s a Descargas");
+            let m = match link.library_name() {
+                Some(extractor) => m.arg(extractor),
+                None => m.nested(Message::new(names::folder_name(link.site))),
+            };
+            if link.site.is_catch_all() {
+                m.arg(names::cookie_source(link))
+            } else {
+                m.nested(Message::new(names::folder_name(link.site)))
+            }
+        }
+        fetch::ANTI_BOT => Message::new("El sitio bloquea las descargas automáticas (Cloudflare)"),
+        fetch::JS_SOLVER => Message::new(
+            "A yt-dlp le falta su componente para YouTube: pulsa «Instalar o actualizar» en Ajustes y reintenta",
         ),
-        fetch::ANTI_BOT => t("El sitio bloquea las descargas automáticas (Cloudflare)"),
-        fetch::JS_SOLVER => {
-            t("A yt-dlp le falta su componente para YouTube: pulsa «Instalar o actualizar» en Ajustes y reintenta")
-        }
         // the server refuses anything but its own player: no workaround, the user can still open the page
-        fetch::PAGE_ONLY => t("El sitio no deja bajar este video fuera de su página (403): usa «Abrir página»"),
-        fetch::NO_VIDEO_ON_PAGE => t("No se encontró ningún video en la página"),
-        fetch::NOT_FOUND => t("No existe, se borró o es privado"),
-        fetch::LIVE => t("Es una transmisión en vivo: no se graba"),
-        fetch::NO_VIDEO => t("Ese post no tiene video"),
-        fetch::DISK_FULL => t("El disco está lleno: libera espacio y reintenta"),
-        other => other.to_string(),
+        fetch::PAGE_ONLY => {
+            Message::new("El sitio no deja bajar este video fuera de su página (403): usa «Abrir página»")
+        }
+        fetch::NO_VIDEO_ON_PAGE => Message::new("No se encontró ningún video en la página"),
+        fetch::NOT_FOUND => Message::new("No existe, se borró o es privado"),
+        fetch::LIVE => Message::new("Es una transmisión en vivo: no se graba"),
+        fetch::NO_VIDEO => Message::new("Ese post no tiene video"),
+        fetch::DISK_FULL => Message::new("El disco está lleno: libera espacio y reintenta"),
+        other => Message::new(other),
     }
 }
 
@@ -896,7 +914,6 @@ mod tests {
     }
 
     fn queue(dir: &Path) -> Arc<DownloadQueue> {
-        crate::log::to(None);
         let prefs = Arc::new(Prefs::memory(crate::settings::Props::new()));
         let cookies = Arc::new(CookieFiles::new(prefs.clone(), dir.join("Downloads")));
         DownloadQueue::new(dir, prefs, cookies, Arc::new(Quiet))
@@ -964,13 +981,14 @@ mod tests {
         q.prefs.set_max_retries(1);
         q.add(link("x"), None);
         let j = q.queue_snapshot()[0].clone();
-        q.fail(&j, "YouTube x", "boom", false, false);
+        q.fail(&j, "YouTube x", &Message::new("boom"), false, false);
         assert_eq!(j.status(), Status::QUEUED);
         assert_eq!(j.state().attempt, 1);
         assert!(j.state().not_before > now_ms());
-        q.fail(&j, "YouTube x", "boom", false, false);
+        q.fail(&j, "YouTube x", &Message::new("boom"), false, false);
         assert_eq!(j.status(), Status::FAILED);
-        assert!(j.state().message.contains("tras 1 reintento"), "{}", j.state().message);
+        let m = j.state().message.text_in(false);
+        assert!(m.contains("tras 1 reintento") && m.starts_with("boom"), "{m}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -996,7 +1014,6 @@ mod tests {
     #[cfg(unix)]
     fn working_queue(dir: &Path, script: &str) -> (Arc<DownloadQueue>, Arc<Said>) {
         use std::os::unix::fs::PermissionsExt;
-        crate::log::to(None);
         let videos = dir.join("Videos");
         std::fs::create_dir_all(&videos).unwrap();
         let tool = dir.join("yt-dlp");
@@ -1073,7 +1090,7 @@ echo "$f"
         q.add(link("gone"), None);
         let j = q.queue_snapshot()[0].clone();
         wait_for(&j, Status::FAILED);
-        assert_eq!(j.state().message, "No existe, se borró o es privado");
+        assert!(j.state().message.is("No existe, se borró o es privado"));
         assert!(said.0.lock().unwrap().iter().any(|l| l.starts_with("notify")), "a final failure notifies");
         // Reintentar: back in the queue (and failing again)
         q.retry(&j);
@@ -1104,10 +1121,16 @@ echo "$f"
     #[test]
     fn reasons_in_the_users_words() {
         let l = link("x");
-        assert_eq!(reason_text(fetch::NOT_FOUND, &l), "No existe, se borró o es privado");
-        assert_eq!(reason_text(fetch::LIVE, &l), "Es una transmisión en vivo: no se graba");
-        assert!(reason_text(fetch::LOGIN_NEEDED, &l).starts_with("YouTube pide sesión"));
-        assert_eq!(reason_text("something else", &l), "something else");
+        let said = |r: &str, l: &Link| reason_text(r, l).text_in(false);
+        assert_eq!(said(fetch::NOT_FOUND, &l), "No existe, se borró o es privado");
+        assert_eq!(said(fetch::LIVE, &l), "Es una transmisión en vivo: no se graba");
+        assert_eq!(said(fetch::LOGIN_NEEDED, &l), "YouTube pide sesión: exporta cookies nuevas de YouTube a Descargas");
+        assert_eq!(said("something else", &l), "something else");
+        let vimeo = Link::new(Site::OTHER, "ytdl:Vimeo:1".into(), "https://vimeo.com/1".into());
+        assert_eq!(
+            said(fetch::LOGIN_NEEDED, &vimeo),
+            "Vimeo pide sesión: exporta cookies nuevas de vimeo.com a Descargas"
+        );
         for r in [
             fetch::NO_VIDEO_IN_POST,
             fetch::PIXIV_LOGIN,
@@ -1118,7 +1141,7 @@ echo "$f"
             fetch::NO_VIDEO,
             fetch::DISK_FULL,
         ] {
-            assert_ne!(reason_text(r, &l), r, "{r} has words of its own");
+            assert_ne!(reason_text(r, &l).text_in(false), r, "{r} has words of its own");
         }
     }
 }

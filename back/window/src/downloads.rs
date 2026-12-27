@@ -6,18 +6,19 @@
 //! every 40 ms only while a download row shows.
 
 use crate::frame::{self, on_yes, Answer, Sheet};
-use crate::remote::{Mirror, Query, Remote};
+use crate::mirror::Mirror;
+use crate::query_view;
+use crate::remote::Remote;
 use crate::selection::Selection;
+use crate::settings_view;
 use crate::view::{self, entry, Action, FooterAction, MenuCmd};
-use crate::wire::Filtered;
-use crate::wire::Job;
 use crate::{glass, tiles};
 use crate::{Anim, ChipData, DownloadsWindow, FooterItem, GlyphKind, MenuEntry, RowButton, RowData};
 use instatray_engine::Site;
-use instatray_shared::job::{Filter, Status};
+use instatray_shared::job::{Filter, Row, Status};
 use instatray_shared::lang::{self, t};
 use instatray_shared::names;
-use instatray_shared::query::{self, Menus, Sort};
+use instatray_shared::query::{QueryResult, Request, Sort};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -29,16 +30,15 @@ use std::time::{Duration, Instant};
 const POLL: Duration = Duration::from_millis(500);
 const MESSAGE: Duration = Duration::from_secs(6);
 
+/// What the window remembers between reloads (what the user chose to see is the remote's `Query`, sent with each
+/// state).
 struct State {
-    filter: Filter,
     selection: Selection,
     /// The ids the list shows, in order (the back's answer).
     shown: Vec<u64>,
     /// What the site / author menus offer, in their order ("" / None first = all).
     site_values: Vec<Option<Site>>,
     author_values: Vec<String>,
-    site: Option<Site>,
-    author: String,
     /// Detalles: the row whose output is shown, what is shown, and whether the back is being asked.
     details_for: Option<u64>,
     details_text: String,
@@ -51,13 +51,10 @@ struct State {
 impl State {
     fn new() -> State {
         State {
-            filter: Filter::ALL,
             selection: Selection::default(),
             shown: Vec::new(),
             site_values: Vec::new(),
             author_values: Vec::new(),
-            site: None,
-            author: String::new(),
             details_for: None,
             details_text: String::new(),
             output_asked: false,
@@ -73,6 +70,7 @@ pub struct Downloads {
     remote: Arc<Remote>,
     st: RefCell<State>,
     sheet: Sheet<Downloads>,
+    language: frame::Language,
     rows: Rc<VecModel<RowData>>,
     visible: Cell<bool>,
     /// The system asks for less motion (read at each show): the bars stand still.
@@ -101,6 +99,7 @@ impl Downloads {
             remote: remote.clone(),
             st: RefCell::new(State::new()),
             sheet: Sheet::default(),
+            language: frame::Language::default(),
             rows,
             visible: Cell::new(false),
             still: Cell::new(false),
@@ -115,10 +114,7 @@ impl Downloads {
         d.wire();
         keep(&d);
         remote.on_state("downloads", || with(|d| d.reload()));
-        let mut q = remote.query();
-        q.sort = remote.prefs().sort();
-        remote.set_query(q);
-        d.reload();
+        d.change_query(|_| {});
         Ok(d)
     }
 
@@ -126,24 +122,22 @@ impl Downloads {
         on!(self, on_submit, |d| d.submit());
         on!(self, on_open_settings, |d| (d.on_settings.borrow().clone())());
         on!(self, on_chip_clicked, |d, i| d.set_filter(Filter::VALUES[i as usize]));
-        on!(self, on_search_edited, |d| d.query_changed());
+        on!(self, on_search_edited, |d| d.change_query(|_| {}));
         on!(self, on_site_picked, |d, i| {
             let v = d.st.borrow().site_values.get(i as usize).copied();
             if let Some(v) = v {
-                d.st.borrow_mut().site = v;
-                d.query_changed();
+                d.change_query(|q| q.menus.site = v);
             }
         });
         on!(self, on_author_picked, |d, i| {
             let v = d.st.borrow().author_values.get(i as usize).cloned();
             if let Some(v) = v {
-                d.st.borrow_mut().author = v;
-                d.query_changed();
+                d.change_query(|q| q.menus.author = v);
             }
         });
         on!(self, on_sort_picked, |d, i| {
             d.remote.prefs().set_sort(Sort::VALUES[i as usize]);
-            d.query_changed();
+            d.change_query(|_| {});
         });
         on!(self, on_notice_accept, |d| {
             d.remote.accept_notice();
@@ -200,11 +194,10 @@ impl Downloads {
             }
         });
         on!(self, on_chip_step, |d, delta| {
-            let now = d.st.borrow().filter;
-            d.set_filter(view::chip_step(now, delta));
+            d.set_filter(view::chip_step(d.filter(), delta));
         });
         on!(self, on_footer_action, |d, i| {
-            let actions = view::footer(d.st.borrow().filter);
+            let actions = view::footer(d.filter());
             if let Some(a) = actions.get(i as usize) {
                 d.footer_action(*a);
             }
@@ -230,8 +223,7 @@ impl Downloads {
     /// Shows the window on the "Todas" chip and starts polling.
     pub fn show(self: &Rc<Self>) {
         self.set_filter(Filter::ALL);
-        if let Err(e) = self.ui.show() {
-            eprintln!("InstaTray front: can't show the window: {e}");
+        if !frame::show(&self.ui, "the window") {
             return;
         }
         self.visible.set(true);
@@ -293,23 +285,22 @@ impl Downloads {
 
     // ---------------------------------------------------------------- what the user chose
 
-    fn set_filter(&self, f: Filter) {
-        self.st.borrow_mut().filter = f;
-        self.query_changed();
+    /// The chip that is on.
+    fn filter(&self) -> Filter {
+        self.remote.query().status
     }
 
-    /// Chip, search box, menus or order changed: the back answers the new list.
-    fn query_changed(&self) {
-        let q = {
-            let st = self.st.borrow();
-            Query {
-                status: st.filter,
-                text: self.ui.get_search_text().to_string(),
-                sort: self.remote.prefs().sort(),
-                site: st.site,
-                author: st.author.clone(),
-            }
-        };
+    fn set_filter(&self, f: Filter) {
+        self.change_query(|q| q.status = f);
+    }
+
+    /// Chip, search box, menus or order changed: the back answers the new list. The search box and the order are
+    /// read as they are now (the order is a choice: Prefs).
+    fn change_query(&self, change: impl FnOnce(&mut Request)) {
+        let mut q = self.remote.query();
+        change(&mut q);
+        q.text = self.ui.get_search_text().to_string();
+        q.sort = self.remote.prefs().sort();
         self.remote.set_query(q);
         self.reload();
     }
@@ -333,27 +324,24 @@ impl Downloads {
 
     // ---------------------------------------------------------------- reading the mirror
 
-    fn job(&self, id: u64) -> Option<Job> {
+    fn job_at(&self, row: usize) -> Option<Row> {
+        let id = *self.st.borrow().shown.get(row)?;
         self.remote.job(id)
     }
 
-    fn job_at(&self, row: usize) -> Option<Job> {
-        let id = *self.st.borrow().shown.get(row)?;
-        self.job(id)
-    }
-
-    fn first_selected(&self) -> Option<Job> {
+    fn first_selected(&self) -> Option<Row> {
         let id = {
             let st = self.st.borrow();
             st.selection.first(&st.shown)?
         };
-        self.job(id)
+        self.remote.job(id)
     }
 
     /// Everything the window shows, from the mirror. Cheap: runs after each state and after each click.
     pub fn reload(&self) {
         let now = instatray_shared::time::now_ms();
-        if frame::follow(&self.ui, self.remote.prefs()) {
+        frame::follow(&self.ui, self.remote.prefs());
+        if self.language.switched() {
             let mut st = self.st.borrow_mut();
             st.details_for = None; // written in the other language
             st.details_text.clear();
@@ -362,7 +350,7 @@ impl Downloads {
         }
         let (downloading, details_open, first) = self.remote.with_mirror(|m| {
             let queue = m.queue_jobs();
-            let shown: Vec<&Job> = m.shown();
+            let shown: Vec<&Row> = m.shown();
             let ids: Vec<u64> = shown.iter().map(|j| j.id).collect();
             let filtered = m.filtered.clone().unwrap_or_default();
             let mut st = self.st.borrow_mut();
@@ -386,9 +374,10 @@ impl Downloads {
             }
             let downloading = shown.iter().any(|j| j.status == Status::DOWNLOADING);
             st.shown = ids;
-            self.reload_filters(&mut st, &filtered, m.jobs.len());
+            let q = self.remote.query();
+            self.reload_filters(&mut st, &q, &filtered, m.jobs.len());
             self.reload_notice(m);
-            let details_open = self.reload_footer(&st, m);
+            let details_open = self.reload_footer(q.status, m);
             let first = st.selection.first(&st.shown).and_then(|id| m.job(id).cloned());
             (downloading, details_open, first)
         });
@@ -397,19 +386,19 @@ impl Downloads {
     }
 
     /// The chips, the site / author / order menus, the summary and the empty list's text.
-    fn reload_filters(&self, st: &mut State, filtered: &Filtered, total: usize) {
+    fn reload_filters(&self, st: &mut State, q: &Request, filtered: &QueryResult, total: usize) {
         let ui = &self.ui;
         let chips: Vec<ChipData> = Filter::VALUES
             .iter()
             .map(|f| ChipData {
                 label: t(view::filter_label(*f)).into(),
                 count: filtered.count(*f) as i32,
-                on: *f == st.filter,
+                on: *f == q.status,
             })
             .collect();
         update(&ui.get_chips(), chips, |c| ui.set_chips(c));
-        let (site_values, site_entries, site_text) = site_menu(st.site, &filtered.sites);
-        let (author_values, author_entries, author_text) = author_menu(&st.author, &filtered.authors);
+        let (site_values, site_entries, site_text) = site_menu(q.menus.site, &filtered.sites);
+        let (author_values, author_entries, author_text) = author_menu(&q.menus.author, &filtered.authors);
         st.site_values = site_values;
         st.author_values = author_values;
         update(&ui.get_site_options(), site_entries, |e| ui.set_site_options(e));
@@ -420,12 +409,10 @@ impl Downloads {
         let sorts: Vec<MenuEntry> = Sort::VALUES.iter().map(|s| entry(&t(view::sort_label(*s)), *s == sort)).collect();
         update(&ui.get_sort_options(), sorts, |e| ui.set_sort_options(e));
         ui.set_sort_text(t(view::sort_label(sort)).into());
-        let q = self.remote.query();
-        let menus = Menus { site: q.site, author: q.author };
-        ui.set_summary(query::summary_line(&q.text, &menus, filtered.shown.len(), total).into());
+        ui.set_summary(query_view::summary_line(&q.text, &q.menus, filtered.shown.len(), total).into());
         let searching = !ui.get_search_text().trim().is_empty();
         ui.set_empty_text(
-            if searching { t("Nada coincide con la búsqueda.") } else { view::empty_text(st.filter) }.into(),
+            if searching { t("Nada coincide con la búsqueda.") } else { view::empty_text(q.status) }.into(),
         );
     }
 
@@ -446,15 +433,15 @@ impl Downloads {
     }
 
     /// The footer (the watch switch, the folder, the chip's actions); whether Detalles is open.
-    fn reload_footer(&self, st: &State, m: &Mirror) -> bool {
+    fn reload_footer(&self, filter: Filter, m: &Mirror) -> bool {
         let prefs = self.remote.prefs();
         let watching = prefs.is_watching();
         self.ui.set_watching(watching);
         self.ui.set_watch_text(if watching { t("Vigilando portapapeles") } else { t("Portapapeles en pausa") }.into());
-        self.ui.set_folder_text(prefs.videos_folder_label().into());
+        self.ui.set_folder_text(settings_view::videos_folder_label(prefs).into());
         let details_open = prefs.details_open();
         self.ui.set_details_open(details_open);
-        let footer: Vec<FooterItem> = view::footer(st.filter)
+        let footer: Vec<FooterItem> = view::footer(filter)
             .into_iter()
             .map(|a| {
                 let (mark, label) = view::footer_label(a, m.paused, details_open);
@@ -493,7 +480,7 @@ impl Downloads {
     }
 
     /// Detalles: the selected row's link, status and tool output (asked from the back while it shows).
-    fn refresh_details(&self, open: bool, first: Option<Job>) {
+    fn refresh_details(&self, open: bool, first: Option<Row>) {
         if !open {
             return;
         }
@@ -546,13 +533,13 @@ impl Downloads {
     }
 
     /// The blue button's action (double click, Enter), when the row has one.
-    fn run_primary(&self, j: Option<Job>) {
+    fn run_primary(&self, j: Option<Row>) {
         if let Some((a, j)) = j.and_then(|j| Some((view::primary(&j)?, j))) {
             self.run(a, &j);
         }
     }
 
-    fn run(&self, a: Action, j: &Job) {
+    fn run(&self, a: Action, j: &Row) {
         let r = &self.remote;
         match a {
             Action::CANCEL => r.cancel(j.id),
@@ -592,11 +579,12 @@ impl Downloads {
             let st = self.st.borrow();
             st.selection.in_order(&st.shown)
         };
-        let jobs: Vec<Job> = ids.into_iter().filter_map(|id| self.job(id)).filter(view::removable_by_key).collect();
+        let jobs: Vec<Row> =
+            ids.into_iter().filter_map(|id| self.remote.job(id)).filter(view::removable_by_key).collect();
         if jobs.is_empty() {
             return;
         }
-        let refs: Vec<&Job> = jobs.iter().collect();
+        let refs: Vec<&Row> = jobs.iter().collect();
         let ids: Vec<u64> = jobs.iter().map(|j| j.id).collect();
         self.confirm(
             view::remove_question(&refs),
@@ -641,13 +629,13 @@ impl Downloads {
     }
 
     /// The shown rows that match (bulk actions only touch what the list shows: with a search, the rest stays).
-    fn shown_where(&self, which: impl Fn(&Job) -> bool) -> Vec<u64> {
+    fn shown_where(&self, which: impl Fn(&Row) -> bool) -> Vec<u64> {
         let ids = self.st.borrow().shown.clone();
         self.remote.with_mirror(|m| ids.into_iter().filter(|id| m.job(*id).is_some_and(&which)).collect())
     }
 
     /// question: Spanish key with one %d; detail: Spanish key ("" for none).
-    fn remove_all(&self, which: impl Fn(&Job) -> bool, question: &str, detail: &str) {
+    fn remove_all(&self, which: impl Fn(&Row) -> bool, question: &str, detail: &str) {
         let ids = self.shown_where(which);
         if ids.is_empty() {
             return;
@@ -660,12 +648,6 @@ impl Downloads {
     /// The yes/no sheet; `yes_default` false = Enter answers No (questions that delete files).
     fn confirm(&self, question: crate::Question, yes_default: bool, answer: Answer<Downloads>) {
         self.sheet.ask(&self.ui, question, yes_default, answer);
-    }
-
-    fn footer_action_details_on(&self) {
-        if !self.remote.prefs().details_open() {
-            self.footer_action(FooterAction::DETAILS);
-        }
     }
 
     // ---------------------------------------------------------------- the row's context menu
@@ -693,13 +675,16 @@ impl Downloads {
             let st = self.st.borrow();
             (st.menu.get(i).copied().unwrap_or(MenuCmd::None), st.menu_job)
         };
-        let Some(j) = self.job(id) else { return };
+        let Some(j) = self.remote.job(id) else { return };
         match cmd {
             MenuCmd::Act(a) => self.run(a, &j),
             MenuCmd::CopyLink => self.remote.copy(&j.link.url),
             MenuCmd::Details => {
                 self.st.borrow_mut().selection.only(id);
-                self.footer_action_details_on();
+                let p = self.remote.prefs();
+                if !p.details_open() {
+                    p.set_details_open(true);
+                }
                 self.reload();
             }
             MenuCmd::None => {}
@@ -709,7 +694,7 @@ impl Downloads {
 
 // ---------------------------------------------------------------- building what the .slint shows
 
-fn row_data(j: &Job, queue_position: usize, now: i64, tools_busy: bool, selected: bool) -> RowData {
+fn row_data(j: &Row, queue_position: usize, now: i64, tools_busy: bool, selected: bool) -> RowData {
     let primary = view::primary(j);
     let (mark, subtitle) = view::subtitle(j, queue_position, now, tools_busy);
     let (secondary, dismiss) = (view::secondary(j), view::dismiss(j));

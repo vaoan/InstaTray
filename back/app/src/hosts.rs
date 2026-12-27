@@ -2,8 +2,8 @@
 //! the queue, the links coming in, Acciones and Ajustes. The channel (backlink.rs) only forwards to these, so
 //! tests drive it with stubs.
 
-use crate::job::{Filter, JobRef, Notice};
-use crate::query::{self, Menus, QueryResult, Sort};
+use crate::job::{JobRef, Notice};
+use crate::message::Message;
 use instatray_shared::replies::AutostartStatus;
 pub use instatray_shared::replies::{AudioOutcome, AudioResult, CookieRow, Freed, Inspection, Residue};
 
@@ -40,17 +40,22 @@ pub trait QueueHost: Send + Sync {
 
     /// The row of a link key: downloading or waiting first, then finished.
     fn find_key(&self, key: &str) -> Option<JobRef> {
-        self.queue_snapshot().into_iter().chain(self.finished_snapshot()).find(|j| j.link.key == key)
+        self.find_job(&|j| j.link.key == key)
+    }
+
+    /// The row of a session id (how the channel names rows).
+    fn find_id(&self, id: u64) -> Option<JobRef> {
+        self.find_job(&|j| j.id == id)
+    }
+
+    /// The first row that matches: downloading or waiting first, then finished.
+    fn find_job(&self, matches: &dyn Fn(&JobRef) -> bool) -> Option<JobRef> {
+        self.queue_snapshot().into_iter().chain(self.finished_snapshot()).find(|j| matches(j))
     }
 
     /// The tool output of a row, for Detalles.
     fn output(&self, job: &JobRef) -> String {
         job.output_text()
-    }
-
-    /// The rows the window lists for a chip, the search box, the site/author menus and an order, out of ordered.
-    fn filter(&self, status: Filter, search: &str, sort: Sort, menus: &Menus, ordered: &[JobRef]) -> QueryResult {
-        query::run(status, search, sort, menus, ordered, crate::time::now_ms())
     }
 }
 
@@ -79,5 +84,5 @@ pub trait SetupHost: Send + Sync {
     fn autostart(&self, answer: Once<AutostartStatus>);
     fn set_autostart(&self, on: bool, answer: Once<AutostartStatus>);
     fn missing_tools(&self) -> Vec<String>;
-    fn install_tools(&self, progress: Many<String>, done: Once<()>);
+    fn install_tools(&self, progress: Many<Message>, done: Once<()>);
 }

@@ -5,9 +5,9 @@
 use crate::actions_view as av;
 use crate::frame::{self, on_yes, Answer, Sheet};
 use crate::remote::Remote;
-use crate::wire::Job;
 use crate::ActionsWindow;
 use crate::{placement, view};
+use instatray_shared::job::Row;
 use instatray_shared::lang::t;
 use instatray_shared::names;
 use instatray_shared::replies::{AudioOutcome, AudioResult, Inspection};
@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 struct State {
-    job: Job,
+    job: Row,
     /// What the back answered about the file (None: still asking).
     shown: Option<Inspection>,
     /// The last "Extraer", None until it answers.
@@ -96,8 +96,7 @@ impl Actions {
     /// Asks the back about the file, shows the window.
     pub fn open(self: &Rc<Self>) {
         self.inspect();
-        if let Err(e) = self.ui.show() {
-            eprintln!("InstaTray front: can't show Acciones: {e}");
+        if !frame::show(&self.ui, "Acciones") {
             return;
         }
         self.ui.invoke_focus_keys();
@@ -140,7 +139,7 @@ impl Actions {
         let ui = &self.ui;
         ui.set_video_title(view::title(j).into());
         ui.set_site_text(names::label(&j.link).into());
-        ui.set_reveal_text(t(view::reveal_label(cfg!(windows))).into());
+        ui.set_reveal_text(view::Action::REVEAL.text().into());
         let file = av::file_view(i, finished);
         ui.set_file_state(file.state.into());
         ui.set_file_path(file.path.into());
@@ -159,7 +158,7 @@ impl Actions {
         );
         let sound_tip = st.sound.as_ref().and_then(|r| r.file.as_ref()).map(|f| f.to_string_lossy().into_owned());
         ui.set_sound_tip(sound_tip.unwrap_or_default().into());
-        ui.set_can_redownload(finished && i.is_some_and(Inspection::can_redownload));
+        ui.set_can_redownload(finished && i.is_some_and(av::can_redownload));
         ui.set_redownload_help(av::redownload_reason(i, finished).into());
     }
 
@@ -204,7 +203,7 @@ impl Actions {
     fn redownload(&self) {
         let (name, id) = {
             let st = self.st.borrow();
-            let Some(i) = st.shown.as_ref().filter(|i| i.can_redownload()) else { return };
+            let Some(i) = st.shown.as_ref().filter(|i| av::can_redownload(i)) else { return };
             (i.file.as_deref().map(names::file_name).unwrap_or_default(), st.job.id)
         };
         let question = view::question(

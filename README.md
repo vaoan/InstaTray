@@ -227,7 +227,7 @@ Todas se guardan en `~/Library/Application Support/InstaTray/settings.properties
 | Opción | Por defecto | Qué hace |
 |---|---|---|
 | Tema (*Apariencia*) | Sistema | *Claro*, *Oscuro* o *Sistema* (sigue el modo de macOS o Windows) |
-| Idioma (*Apariencia*) | Sistema | *Español*, *English* o *Sistema* (el primer idioma preferido del sistema: español si es español, si no inglés). Cambia la ventana, Ajustes, el menú y los avisos al momento |
+| Idioma (*Apariencia*) | Sistema | *Español*, *English* o *Sistema* (el primer idioma preferido del sistema: español si es español, si no inglés). Cambia la ventana (también lo que dice cada descarga), Ajustes, el menú y los avisos al momento |
 | Vigilar portapapeles | sí | Pausa o reanuda la detección automática de enlaces |
 | Avisar si una descarga falla | sí | Notificación **solo** cuando algo falla definitivamente. Lo que sale bien nunca notifica |
 | Carpeta de videos (*Cambiar…*) | `Documentos/Videos` | Selector de carpetas nativo del sistema |
@@ -469,7 +469,7 @@ InstaTray/
 │   ├── engine/            # el motor, igual al de core/ (pruebas de paridad contra Java en tests/)
 │   ├── app/               # el fondo: cola, portapapeles, ícono, canal, herramientas (src/main.rs arma las piezas)
 │   ├── window/            # la interfaz (instatray-window): la ventana, Ajustes y Acciones, con Slint
-│   │   ├── src/           # comportamiento: front.rs (proceso), remote.rs + wire.rs (canal), view.rs (qué dice
+│   │   ├── src/           # comportamiento: front.rs (proceso), remote.rs + mirror.rs (canal), view.rs (qué dice
 │   │   │                  #   cada fila, con pruebas), downloads.rs, settings.rs, actions.rs, preview.rs (--preview)
 │   │   └── ui/            # el dibujo (.slint): theme (Liquid Glass), widgets, rows, downloads, settings, actions…
 │   └── icon/              # los íconos (barra, app, .ico, baldosas de la ventana); bin instatray-icon
@@ -478,7 +478,6 @@ InstaTray/
 │   └── test/instatray/core/ # sus pruebas (herramientas falsas en carpetas temporales)
 ├── pom.xml + jitpack.yml  # publican solo el motor en JitPack
 ├── src/
-│   ├── Lang.java          # solo para LangTest (las traducciones están en lang/en/*.tsv)
 │   ├── InstaTrayBar.swift # ayudante nativo: el ícono y su menú en la barra (build.sh lo compila con swiftc)
 │   ├── launcher.sh        # lanzador del .app: instala lo que falte y arranca el fondo
 │   └── setup.command      # instalador de Homebrew + requisitos (se abre en Terminal)

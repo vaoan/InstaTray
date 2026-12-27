@@ -12,6 +12,12 @@
 // It exits when stdin closes (the app quit or died).
 import AppKit
 
+/// One line to the app, at once (stdout is a pipe: without the flush it would wait in the buffer).
+func say(_ line: String) {
+    print(line)
+    fflush(stdout)
+}
+
 final class Bar: NSObject, NSMenuDelegate {
     static let size: CGFloat = 22
     /** Variable length: macOS sizes the item to the image and centres it (a fixed length left it off-centre). */
@@ -43,8 +49,7 @@ final class Bar: NSObject, NSMenuDelegate {
             let pb = NSPasteboard.general
             let text = pb.string(forType: .string) ?? ""
             let html = pb.string(forType: .html) ?? ""
-            print("clipboard\t\(Data(text.utf8).base64EncodedString())\t\(Data(html.utf8).base64EncodedString())")
-            fflush(stdout)
+            say("clipboard\t\(Data(text.utf8).base64EncodedString())\t\(Data(html.utf8).base64EncodedString())")
         case "copy":
             guard parts.count > 1, let data = Data(base64Encoded: parts[1]), let text = String(data: data, encoding: .utf8) else { return }
             NSPasteboard.general.clearContents()
@@ -88,8 +93,7 @@ final class Bar: NSObject, NSMenuDelegate {
     func menuDidClose(_ menu: NSMenu) { isOpen = false }
 
     @objc func pick(_ sender: NSMenuItem) {
-        print("click\t\(sender.tag)")
-        fflush(stdout)
+        say("click\t\(sender.tag)")
     }
 }
 
@@ -98,14 +102,12 @@ app.setActivationPolicy(.accessory)
 let bar = Bar()
 
 var clipCount = NSPasteboard.general.changeCount
-print("clip")
-fflush(stdout)
+say("clip")
 let clipTimer = Timer(timeInterval: 1.0, repeats: true) { _ in
     let n = NSPasteboard.general.changeCount
     if n != clipCount {
         clipCount = n
-        print("clip")
-        fflush(stdout)
+        say("clip")
     }
 }
 clipTimer.tolerance = 0.3 // lets macOS group the wakeup with others

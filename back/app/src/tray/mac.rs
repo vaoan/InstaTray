@@ -12,13 +12,15 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 /// The clipboard's text and HTML, as "read" answers them.
 type Clip = (String, String);
 
 pub struct Helper {
+    /// Itself, for the clipboard it hands out.
+    me: Weak<Helper>,
     events: Events,
     io: Mutex<Option<(Child, ChildStdin)>>,
     /// What was last sent of each kind, to tell a restarted helper everything again.
@@ -44,7 +46,8 @@ fn helper_path() -> Option<PathBuf> {
 
 pub fn start(events: Events) -> Arc<dyn Backend> {
     let (tx, rx) = mpsc::channel();
-    let h = Arc::new(Helper {
+    let h = Arc::new_cyclic(|me| Helper {
+        me: me.clone(),
         events,
         io: Mutex::new(None),
         last_icon: Mutex::new(None),
@@ -147,29 +150,9 @@ impl Helper {
     }
 }
 
+/// One field of a "clipboard" line (the helper's base64 is standard and padded).
 fn decode(b: &str) -> String {
-    // the helper's base64 is standard and padded
-    let mut out = Vec::new();
-    let mut buf = 0u32;
-    let mut bits = 0;
-    for c in b.bytes() {
-        let v = u32::from(match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => continue,
-        });
-        buf = buf << 6 | v;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buf >> bits) as u8);
-            buf &= (1 << bits) - 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8_lossy(&b64::decode(b)).into_owned()
 }
 
 /// One line of the helper's protocol: no tabs or line breaks inside a field.
@@ -221,17 +204,16 @@ impl Backend for Helper {
     }
 
     fn clipboard(&self) -> Arc<dyn Clipboard> {
-        Arc::new(HelperClipboard(std::ptr::from_ref::<Helper>(self) as usize))
+        Arc::new(HelperClipboard(self.me.upgrade().expect("the helper lives as long as the app")))
     }
 }
 
-/// The helper lives as long as the app (it is never dropped), so a plain address is enough here.
-struct HelperClipboard(usize);
+/// The helper lives as long as the app (it is never dropped).
+struct HelperClipboard(Arc<Helper>);
 
 impl HelperClipboard {
     fn helper(&self) -> &Helper {
-        // SAFETY: the Helper is created once at start, held in an Arc by TrayUi for the whole run, never freed
-        unsafe { &*(self.0 as *const Helper) }
+        &self.0
     }
 }
 
@@ -278,7 +260,6 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::env::set_var("INSTATRAY_HELPER", &script);
-        crate::log::to(None);
         let events = Events { click: Box::new(|_| {}), clip: Box::new(|| {}), activate: Box::new(|| {}) };
         let backend = super::start(events);
         let clip = backend.clipboard();

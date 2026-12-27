@@ -3,9 +3,10 @@
 
 use crate::{theme, tiles};
 use crate::{ActionsWindow, DownloadsWindow, Question, SettingsWindow, Theme};
+use instatray_shared::lang;
 use instatray_shared::prefs::Prefs;
 use slint::{ComponentHandle, Image};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// The parts of a window the shared code reaches (each window's generated type has them under the same names).
 pub trait Frame: ComponentHandle {
@@ -52,11 +53,39 @@ pub fn dress(ui: &impl Frame, prefs: &Prefs) {
     ui.put_app_icon(tiles::app_icon(128));
 }
 
-/// After each state: the language and the theme the choices say. True when the language changed.
-pub fn follow(ui: &impl Frame, prefs: &Prefs) -> bool {
-    let switched = crate::look::apply(prefs.language());
+/// After each state: the language and the theme the choices say.
+pub fn follow(ui: &impl Frame, prefs: &Prefs) {
+    crate::look::apply(prefs.language());
     ui.theme().set_mode(theme::mode(prefs.appearance()));
-    switched
+}
+
+/// Shows a window just built or opened again; false (and a line in front.log) when the system refuses.
+pub fn show(ui: &impl Frame, name: &str) -> bool {
+    match ui.show() {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("InstaTray front: can't show {name}: {e}");
+            false
+        }
+    }
+}
+
+/// The language a window's texts built in Rust are in. The language is process-wide and whichever window follows
+/// the choices first applies it, so each window asks this whether its own texts are now in the other one.
+pub struct Language(Cell<bool>);
+
+impl Default for Language {
+    fn default() -> Language {
+        Language(Cell::new(lang::is_english()))
+    }
+}
+
+impl Language {
+    /// True once after the language changed (since this window last asked).
+    pub fn switched(&self) -> bool {
+        let english = lang::is_english();
+        self.0.replace(english) != english
+    }
 }
 
 /// What the sheet's answer does (Sí: true), given the window's owner.

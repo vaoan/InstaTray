@@ -9,13 +9,15 @@ use instatray::hosts::QueueHost;
 use instatray::intake::LinkIntake;
 use instatray::job::{Job, Status};
 use instatray::jobfiles::JobFiles;
+use instatray::ops::Event;
 use instatray::prefs::Prefs;
+use instatray::query::Request;
 use instatray::queue::DownloadQueue;
 use instatray::setup::Setup;
 use instatray::toolsetup::ToolSetup;
 use instatray::tray::Ui;
 use instatray_engine::{Link, Quality, Site};
-use instatray_window::remote::{Query, Remote, Task};
+use instatray_window::remote::{Remote, Task};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -160,7 +162,7 @@ fn the_window_drives_the_back() {
     let events = Arc::new(Mutex::new(Vec::<String>::new()));
     let closed = Arc::new(AtomicBool::new(false));
     let (ev, c) = (events.clone(), closed.clone());
-    r.start(move |e| ev.lock().unwrap().push(e.to_string()), move || c.store(true, Ordering::SeqCst));
+    r.start(move |e| ev.lock().unwrap().push(e.name().to_string()), move || c.store(true, Ordering::SeqCst));
     assert!(r.first_state());
     assert_eq!(key_status(&r, "tt:3"), Some(Status::DONE), "the saved list");
     assert_eq!(r.prefs().videos_dir(), w.prefs.videos_dir(), "the back's choices");
@@ -199,7 +201,7 @@ fn the_window_drives_the_back() {
     });
 
     // the query travels with each state: the back filters and counts
-    r.set_query(Query { status: instatray::job::Filter::DONE, ..Query::default() });
+    r.set_query(Request { status: instatray::job::Filter::DONE, ..Request::default() });
     shows(&r, "only the finished row", |r| {
         r.with_mirror(|m| {
             m.shown().len() == 1 && m.filtered.as_ref().is_some_and(|f| f.count(instatray::job::Filter::ALL) == 2)
@@ -225,7 +227,7 @@ fn the_window_drives_the_back() {
 
     // events from the back, then the back closes the connection
     let link = w.link.lock().unwrap().clone().expect("the front's link");
-    link.event("show");
+    link.event(Event::Show);
     wait_until("show", || events.lock().unwrap().contains(&"show".to_string()));
     link.close();
     wait_until("closed", || closed.load(Ordering::SeqCst));

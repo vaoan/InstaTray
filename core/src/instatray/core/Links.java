@@ -216,11 +216,11 @@ public final class Links {
 
     /** The short id shown to people: "dQw4w9WgXcQ" for "yt:dQw4w9WgXcQ", the post's last path segment for gdl keys. */
     public static String shortKey(String key) {
-        if (key.startsWith("ytdl:") || key.startsWith("embed:")) return key.split(":", 3)[2];
-        if (key.startsWith("gdl:")) { // last path segment of the post URL
-            return key.split(":", 3)[2].replaceFirst("[?#].*$", "").replaceFirst("/+$", "").replaceFirst("^.*/", "");
-        }
-        return key.substring(key.indexOf(':') + 1);
+        boolean gallery = key.startsWith("gdl:");
+        if (!gallery && !key.startsWith("ytdl:") && !key.startsWith("embed:")) return key.substring(key.indexOf(':') + 1);
+        String rest = key.split(":", 3)[2]; // the id, or the post URL for gdl
+        // gdl: last path segment of the post URL
+        return gallery ? rest.replaceFirst("[?#].*$", "").replaceFirst("/+$", "").replaceFirst("^.*/", "") : rest;
     }
 
     /**
@@ -233,6 +233,7 @@ public final class Links {
             return media.isEmpty() && players.isEmpty() && page == null;
         }
     }
+
     private static final Pattern HTML_SOURCE =
             Pattern.compile("<(?:!doctype\\s+html|html|head|body|video|iframe|meta)\\b", Pattern.CASE_INSENSITIVE);
     /** Same video in several qualities: ".../clip_720p.mp4" vs ".../clip_1080p.mp4". */

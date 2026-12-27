@@ -3,7 +3,7 @@
 # the back (Contents/MacOS/instatray-back) detached.
 APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 RES="$APP_DIR/Contents/Resources"
-# STATE, TOOLS, msg, find_brew, brew_native
+# STATE, TOOLS, TOOLS_TEXT, msg, find_brew, brew_native
 . "$RES/common.sh"
 LOG="$STATE/setup.log"
 mkdir -p "$STATE"
@@ -16,10 +16,10 @@ find_brew
 
 if [ -z "$BREW" ]; then
   # Homebrew's installer asks for the administrator password, so it runs in Terminal where it can be typed
-  text="$(msg "InstaTray necesita Homebrew para instalar yt-dlp, gallery-dl, ffmpeg y deno.
+  text="$(msg "InstaTray necesita Homebrew para instalar $TOOLS_TEXT.
 
 Se abrirá la Terminal con el instalador oficial de Homebrew; te pedirá tu contraseña de administrador." \
-"InstaTray needs Homebrew to install yt-dlp, gallery-dl, ffmpeg and deno.
+"InstaTray needs Homebrew to install $TOOLS_TEXT.
 
 Terminal will open with Homebrew's official installer; it will ask for your administrator password.")"
   cancel="$(msg "Cancelar" "Cancel")"
@@ -38,10 +38,10 @@ done
 for f in ${INSTATRAY_FORCE_INSTALL:-}; do missing+=("$f"); done
 
 if [ ${#missing[@]} -gt 0 ]; then
-  notify "$(msg "Instalando lo que falta: ${missing[*]}. Puede tardar unos minutos." \
-    "Installing what is missing: ${missing[*]}. This can take a few minutes.")"
+  notify "$(msg "Instalando lo que falta: $(join_list "${missing[@]}"). Puede tardar unos minutos." \
+    "Installing what is missing: $(join_list "${missing[@]}"). This can take a few minutes.")"
   echo "$(date '+%F %T') brew install ${missing[*]}" >>"$LOG"
-  if ! HOMEBREW_NO_AUTO_UPDATE=1 brew_native install "${missing[@]}" >>"$LOG" 2>&1; then
+  if ! brew_native install "${missing[@]}" >>"$LOG" 2>&1; then
     notify "$(msg "No se pudo instalar: ${missing[*]}. El detalle está en setup.log" \
       "Could not install: ${missing[*]}. Details are in setup.log")"
     open -R "$LOG"

@@ -16,6 +16,17 @@ $english = Lang-English
 # Msg 'Spanish text' 'English text'
 function Msg($es, $en) { if ($english) { $en } else { $es } }
 
+# Where the app lives, and its two shortcuts (Start menu, and Startup when it opens with Windows)
+$app = Join-Path $env:LOCALAPPDATA 'InstaTray'
+$menuShortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'InstaTray.lnk'
+$startupShortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'InstaTray.lnk'
+
+# Say 'text': one line of progress, as "InstaTray: text"
+function Say($text) { Write-Host "InstaTray: $text" }
+
+# Keeps the console open until Enter (a double-clicked .cmd closes its window when it ends)
+function Wait-Enter { Read-Host (Msg 'Pulsa Enter para cerrar' 'Press Enter to close') | Out-Null }
+
 # Closes the running copy: the back (InstaTray.exe) and its window (InstaTrayWindow.exe), then waits a moment (a
 # stopped program's file can stay locked for a moment).
 function Stop-InstaTray {

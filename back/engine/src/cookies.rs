@@ -20,14 +20,7 @@ pub fn find(cookies_dir: &Path, site: Site) -> Option<PathBuf> {
     if let Some(p) = files.iter().find(|p| site.matches_cookie_file(&lower_name(p))) {
         return Some(p.clone());
     }
-    files
-        .iter()
-        .find(|p| {
-            let name = lower_name(p);
-            let other_site = Site::ALL.iter().any(|s| s.matches_cookie_file(&name));
-            !other_site && has_domain_cookies(p, site.domains())
-        })
-        .cloned()
+    general_export(&files, Site::ALL, site.domains())
 }
 
 /// Cookies for a domain (catch-all sites): the newest *cookie*.txt whose name mentions the domain (nicovideo for
@@ -40,12 +33,17 @@ pub fn for_domain(cookies_dir: &Path, domain: &str) -> Option<PathBuf> {
     if let Some(p) = files.iter().find(|p| lower_name(p).contains(key) && has_domain_cookies(p, &domains)) {
         return Some(p.clone());
     }
+    general_export(&files, Site::named(), &domains)
+}
+
+/// The newest file not named after one of `sites` (a general export, e.g. cookies.txt) that holds cookies of these
+/// domains.
+fn general_export<S: AsRef<str>>(files: &[PathBuf], sites: &[Site], domains: &[S]) -> Option<PathBuf> {
     files
         .iter()
         .find(|p| {
             let name = lower_name(p);
-            let named_site = Site::named().iter().any(|s| s.matches_cookie_file(&name));
-            !named_site && has_domain_cookies(p, &domains)
+            !sites.iter().any(|s| s.matches_cookie_file(&name)) && has_domain_cookies(p, domains)
         })
         .cloned()
 }
