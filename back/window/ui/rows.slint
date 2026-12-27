@@ -1,9 +1,9 @@
-// One painted row per download (JobRows.java): the site's tile, title, grey status line, progress bar, and the
+// One painted row per download: the site's tile, title, grey status line, progress bar, and the
 // buttons in a fixed column (Grid) so every row fills the same grid.
 
 import { Theme, Glass, Fonts, Grid } from "theme.slint";
 import { Glyph, GlyphKind } from "glyph.slint";
-import { PillButton, IconButton, ProgressBar } from "widgets.slint";
+import { PillButton, IconButton, ProgressBar, SiteTile } from "widgets.slint";
 
 // The grey line's colour: green when done, red when it failed or the file is gone, grey otherwise.
 export enum Tone { normal, ok, bad, muted }
@@ -15,7 +15,6 @@ export enum Bar { none, determinate, indeterminate }
 export enum RowButton { primary, secondary, dismiss, actions }
 
 export struct RowData {
-    id: int,
     title: string,
     subtitle: string,
     // a mark drawn before the subtitle (✕ of failures: not in every system font)
@@ -62,10 +61,13 @@ export component JobRow inherits Rectangle {
     property <length> trash-x: first-x - Grid.gap - Grid.trash-w;
     property <length> actions-x: trash-x - Grid.gap - Grid.trash-w;
     property <length> button-y: (self.height - Grid.button-h) / 2;
-    property <length> text-x: 14px + 28px + 12px;
+    property <length> text-x: Grid.inset + Grid.tile + 12px;
     // text and progress bar end before the ⋯ button, the leftmost column
     property <length> text-w: actions-x - 12px - text-x;
     property <bool> with-bar: data.bar != Bar.none;
+    // the grey line: higher with a bar under it; after its mark (10 px + 3 px) when it has one
+    property <length> subtitle-y: with-bar ? 23px : 27px;
+    property <length> mark-w: data.mark != GlyphKind.none ? 13px : 0px;
 
     if data.selected: Rectangle {
         x: 6.5px;
@@ -73,7 +75,7 @@ export component JobRow inherits Rectangle {
         width: parent.width - 13px;
         height: parent.height - 5px;
         border-radius: 7px;
-        background: Glass.selection;
+        background: Theme.c.selection;
         border-width: 1px;
         border-color: Glass.selection-rim;
     }
@@ -81,7 +83,7 @@ export component JobRow inherits Rectangle {
     if !data.selected: Rectangle {
         x: text-x;
         y: parent.height - 1px;
-        width: parent.width - text-x - 14px;
+        width: parent.width - text-x - Grid.inset;
         height: 1px;
         background: Theme.c.separator;
     }
@@ -99,13 +101,10 @@ export component JobRow inherits Rectangle {
         double-clicked => { root.double-clicked(); }
     }
 
-    Image {
-        x: 14px;
-        y: (parent.height - 28px) / 2;
-        width: 28px;
-        height: 28px;
+    SiteTile {
+        x: Grid.inset;
+        y: (parent.height - self.height) / 2;
         source: data.tile;
-        image-rendering: smooth;
     }
 
     Text {
@@ -121,16 +120,16 @@ export component JobRow inherits Rectangle {
 
     if data.mark != GlyphKind.none: Glyph {
         x: text-x - 1px;
-        y: (with-bar ? 23px : 27px) + 2px;
+        y: subtitle-y + 2px;
         width: 10px;
         height: 10px;
         kind: data.mark;
         ink: data.tone == Tone.bad ? Theme.c.bad : Theme.c.secondary;
     }
     Text {
-        x: text-x + (data.mark != GlyphKind.none ? 13px : 0px);
-        y: with-bar ? 23px : 27px;
-        width: text-w - (data.mark != GlyphKind.none ? 13px : 0px);
+        x: text-x + mark-w;
+        y: subtitle-y;
+        width: text-w - mark-w;
         text: data.subtitle;
         font-size: Fonts.small;
         color: data.tone == Tone.ok ? Theme.c.ok : data.tone == Tone.bad ? Theme.c.bad : Theme.c.secondary;
@@ -148,10 +147,7 @@ export component JobRow inherits Rectangle {
     IconButton {
         x: actions-x;
         y: button-y;
-        width: Grid.trash-w;
-        height: Grid.button-h;
         glyph: GlyphKind.more;
-        hover-ink: Theme.c.text;
         tip: actions-tip;
         tab-stop: false;
         clicked => { root.button(RowButton.actions); }
@@ -160,8 +156,6 @@ export component JobRow inherits Rectangle {
     IconButton {
         x: trash-x;
         y: button-y;
-        width: Grid.trash-w;
-        height: Grid.button-h;
         glyph: data.dismiss-glyph;
         hover-ink: Theme.c.bad;
         tip: data.dismiss-tip;

@@ -1,11 +1,11 @@
-//! The interface process (port of Front.java): the downloads window, Ajustes and Acciones, talking to
+//! The interface process: the downloads window, Ajustes and Acciones, talking to
 //! the back only through the channel. It holds no state of its own: closing it ("Cerrar interfaz", or the back
 //! quitting) stops nothing. The window is built the first time it shows; until then this is an event loop and a
 //! thread waiting on a socket. Closing the window ends the front too, giving its memory back, unless "Cargar
 //! también la ventana" (frontAtStart) keeps it loaded, hidden, so the next show is instant.
 
 use crate::actions::{self, Actions};
-use crate::downloads::{self, Downloads};
+use crate::downloads::{self, Downloads, Hooks};
 use crate::placement;
 use crate::remote::{Dispatch, Remote};
 use crate::settings::{self, Settings};
@@ -93,16 +93,8 @@ fn show_window() {
     let Some(remote) = REMOTE.with(|r| r.borrow().clone()) else { return };
     let d = match downloads::current() {
         Some(d) => d,
-        None => match Downloads::new(&remote) {
-            Ok(d) => {
-                let r = remote.clone();
-                *d.on_close.borrow_mut() = Rc::new(move || close_window(&r));
-                let r = remote.clone();
-                *d.on_settings.borrow_mut() = Rc::new(move || open_settings(&r));
-                let r = remote.clone();
-                *d.on_actions.borrow_mut() = Rc::new(move |job| open_actions(&r, job));
-                d
-            }
+        None => match Downloads::new(&remote, hooks(&remote)) {
+            Ok(d) => d,
             Err(e) => {
                 eprintln!("InstaTray front: can't build the window: {e}");
                 return;
@@ -111,6 +103,16 @@ fn show_window() {
     };
     d.show();
     placement::raise(&d.ui);
+}
+
+/// What the downloads window opens, and what closing it does.
+fn hooks(remote: &Arc<Remote>) -> Hooks {
+    let (r1, r2, r3) = (remote.clone(), remote.clone(), remote.clone());
+    Hooks {
+        settings: Rc::new(move || open_settings(&r1)),
+        actions: Rc::new(move |job| open_actions(&r2, job)),
+        close: Rc::new(move || close_window(&r3)),
+    }
 }
 
 /// What closing the downloads window does.
@@ -143,11 +145,10 @@ fn open_settings(remote: &Arc<Remote>) {
         settings::with(|s| placement::raise(&s.ui));
         return;
     }
-    let s = match Settings::new(remote, crate::settings_view::quality_sites()) {
+    let s = match Settings::new(remote, crate::settings_view::quality_sites(), Rc::new(settings::close)) {
         Ok(s) => s,
         Err(e) => return eprintln!("InstaTray front: can't build Ajustes: {e}"),
     };
-    *s.on_close.borrow_mut() = Rc::new(settings::close);
     s.open();
     place(&s.ui);
 }
@@ -163,12 +164,11 @@ fn open_actions(remote: &Arc<Remote>, job: u64) {
         });
         return;
     }
-    let a = match Actions::new(remote, job) {
-        Some(Ok(a)) => a,
-        Some(Err(e)) => return eprintln!("InstaTray front: can't build Acciones: {e}"),
-        None => return,
+    let a = match Actions::new(remote, job, Rc::new(actions::close)) {
+        Ok(Some(a)) => a,
+        Ok(None) => return, // the back doesn't list the row any more
+        Err(e) => return eprintln!("InstaTray front: can't build Acciones: {e}"),
     };
-    *a.on_close.borrow_mut() = Rc::new(actions::close);
     a.open();
     place(&a.ui);
 }

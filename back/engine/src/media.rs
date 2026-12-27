@@ -18,15 +18,22 @@ use crate::jre;
 use crate::processes;
 use crate::tools::Tools;
 
+/// How long `planned_height` waits when the request has no limit.
+pub(crate) const PLANNED_HEIGHT_LIMIT: Duration = Duration::from_secs(60);
+/// How long `details` waits when the request has no limit.
+pub(crate) const DETAILS_LIMIT: Duration = Duration::from_secs(45);
+/// How long ffprobe may take to read a file's height.
+pub(crate) const FFPROBE_LIMIT: Duration = Duration::from_secs(20);
+
 /// See `fetch::planned_height`.
 pub(crate) fn planned_height(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result<u32, Cancelled> {
-    let out = ask(r, tools, cancel, commands::planned_height, Duration::from_secs(60))?;
+    let out = ask(r, tools, cancel, commands::planned_height, PLANNED_HEIGHT_LIMIT)?;
     Ok(out.map_or(0, |out| last_number(&out)))
 }
 
 /// See `fetch::details`.
 pub(crate) fn details(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result<Option<fetch::Details>, Cancelled> {
-    let out = ask(r, tools, cancel, commands::details, Duration::from_secs(45))?;
+    let out = ask(r, tools, cancel, commands::details, DETAILS_LIMIT)?;
     Ok(out.and_then(|out| {
         jre::split_r(&out).into_iter().rev().find_map(|line| {
             let (date, author) = line.split_once('\t')?;
@@ -37,12 +44,6 @@ pub(crate) fn details(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result
                 .then(|| fetch::Details { published, author: fetch::author(Some(author)) })
         })
     }))
-}
-
-/// See `fetch::published_date`.
-pub(crate) fn published_date(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result<Option<String>, Cancelled> {
-    let out = ask(r, tools, cancel, commands::published_date, Duration::from_secs(45))?;
-    Ok(out.and_then(|out| jre::split_r(&out).into_iter().rev().find_map(|l| fetch::upload_date(Some(l)))))
 }
 
 /// A command line of `commands` asking yt-dlp something without downloading.
@@ -70,21 +71,29 @@ fn ask(
 }
 
 /// See `fetch::video_height`.
-pub(crate) fn video_height(file: &Path, ffmpeg: Option<&str>) -> u32 {
-    let Some(ffmpeg) = ffmpeg else { return 0 };
+pub(crate) fn video_height(file: &Path, ffmpeg: Option<&str>, cancel: &Cancel) -> Result<u32, Cancelled> {
+    let Some(ffmpeg) = ffmpeg else { return Ok(0) };
     if !file.is_file() {
-        return 0;
+        return Ok(0);
     }
-    let ff = Path::new(ffmpeg);
-    let probe_name = ff.file_name().map(|n| n.to_string_lossy().replace("ffmpeg", "ffprobe")).unwrap_or_default();
-    let ffprobe = ff.with_file_name(probe_name);
+    let ffprobe = ffprobe_for(Path::new(ffmpeg));
     if !processes::is_executable(&ffprobe) {
-        return 0;
+        return Ok(0);
     }
     let (ffprobe, file) = (ffprobe.to_string_lossy(), file.to_string_lossy());
     let cmd =
         [&*ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height", "-of", "csv=p=0", &file];
-    run_quietly(&cmd, &[], Duration::from_secs(20), &Cancel::new()).map_or(0, |out| last_number(&out))
+    match run_quietly(&cmd, &[], FFPROBE_LIMIT, cancel) {
+        Ok(out) => Ok(last_number(&out)),
+        Err(Quiet::Cancelled) => Err(Cancelled),
+        Err(Quiet::Io) => Ok(0),
+    }
+}
+
+/// See `fetch::ffprobe_for`.
+pub(crate) fn ffprobe_for(ffmpeg: &Path) -> PathBuf {
+    let name = ffmpeg.file_name().map(|n| n.to_string_lossy().replace("ffmpeg", "ffprobe")).unwrap_or_default();
+    ffmpeg.with_file_name(name)
 }
 
 /// Why `run_quietly` has no output: cancelled, or the command could not start.

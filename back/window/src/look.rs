@@ -12,9 +12,8 @@ thread_local! {
 /// Applies the choice if it changed (each window sees it with `frame::Language`). Slint wants a component to exist
 /// first: call it once a window was made.
 pub fn apply(choice: lang::Choice) {
-    // the system's language is read once (as the back does at its start); this runs on every refresh
-    static SYSTEM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    set_english(lang::english_for(choice, SYSTEM.get_or_init(lang::system_language)));
+    // the system's language is read once per process, as in the back: this runs on every refresh
+    set_english(lang::english_for_choice(choice));
 }
 
 /// For the previews and tests: one language, whatever the system's.

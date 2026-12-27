@@ -103,10 +103,6 @@ public enum Site {
         return List.of(domains);
     }
 
-    String[] domainArray() {
-        return domains.clone();
-    }
-
     public boolean isCatchAll() {
         return this == OTHER || this == OTHER_GALLERY || this == EMBED;
     }
@@ -114,7 +110,7 @@ public enum Site {
     /** True if the host is this site's (domain or any subdomain). */
     public boolean ownsHost(String host) {
         for (String d : domains) {
-            if (host.equals(d) || host.endsWith("." + d)) return true;
+            if (Cookies.isDomainOrSub(host, d)) return true;
         }
         return false;
     }

@@ -4,7 +4,7 @@
 //! tested, not only the Rust behind them.
 
 use crate::actions::Actions;
-use crate::downloads::{self, Downloads};
+use crate::downloads::{self, Downloads, Hooks};
 use crate::preview::{fixture_state, Fixture};
 use crate::remote::Remote;
 use crate::settings::{self, Settings};
@@ -76,10 +76,7 @@ fn settle() {
 }
 
 fn type_key(w: &slint::Window, text: impl Into<SharedString>) {
-    let text = text.into();
-    w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-    w.dispatch_event(WindowEvent::KeyReleased { text });
-    settle();
+    chord_of(w, &[], text);
 }
 
 fn press(w: &slint::Window, key: Key) {
@@ -92,14 +89,7 @@ fn chord(w: &slint::Window, modifier: Key, text: impl Into<SharedString>) {
 }
 
 fn chord_of(w: &slint::Window, modifiers: &[Key], text: impl Into<SharedString>) {
-    let held: Vec<SharedString> = modifiers.iter().map(|m| (*m).into()).collect();
-    for m in &held {
-        w.dispatch_event(WindowEvent::KeyPressed { text: m.clone() });
-    }
-    type_key(w, text);
-    for m in held.into_iter().rev() {
-        w.dispatch_event(WindowEvent::KeyReleased { text: m });
-    }
+    crate::preview::chord(w, modifiers, text);
     settle();
 }
 
@@ -144,8 +134,16 @@ fn downloads_with(
     state: &Obj,
     answer: impl Fn(Op, &Obj) -> Option<Obj> + Send + Sync + 'static,
 ) -> (Rc<Downloads>, Arc<Remote>, Calls) {
+    downloads_hooked(state, answer, Hooks::default())
+}
+
+fn downloads_hooked(
+    state: &Obj,
+    answer: impl Fn(Op, &Obj) -> Option<Obj> + Send + Sync + 'static,
+    hooks: Hooks,
+) -> (Rc<Downloads>, Arc<Remote>, Calls) {
     let (remote, calls) = back(state, answer);
-    let d = Downloads::new(&remote).expect("window");
+    let d = Downloads::new(&remote, hooks).expect("window");
     d.ui.window().set_size(slint::LogicalSize::new(720.0, 800.0)); // every sample row in sight
     d.show();
     settle();
@@ -331,10 +329,10 @@ fn requests_reach_the_back() {
 #[test]
 fn closing_the_window() {
     let _g = start();
-    let (d, _, _) = downloads(&sample());
     let closed = Rc::new(Cell::new(0));
     let c = closed.clone();
-    *d.on_close.borrow_mut() = Rc::new(move || c.set(c.get() + 1));
+    let close: Rc<dyn Fn()> = Rc::new(move || c.set(c.get() + 1));
+    let (d, _, _) = downloads_hooked(&sample(), |_, _| None, Hooks { close, ..Hooks::default() });
     d.ui.invoke_focus_window();
     chord(d.ui.window(), Key::Control, "w");
     assert_eq!(closed.get(), 1, "⌘W");
@@ -351,12 +349,17 @@ fn closing_the_window() {
 // ---------------------------------------------------------------- Ajustes
 
 fn settings_window() -> (Rc<Settings>, Calls) {
+    settings_closing(Rc::new(|| {}))
+}
+
+/// Ajustes, closing with `on_close`.
+fn settings_closing(on_close: Rc<dyn Fn()>) -> (Rc<Settings>, Calls) {
     let state = fixture_state(&Request::default(), &Fixture { jobs: false, ..Fixture::default() });
     let (remote, calls) = back(&state, |op, _| match op {
         Op::MissingTools => Some(wire::obj(json!({"tools": []}))),
         _ => None,
     });
-    let s = Settings::new(&remote, vec![Site::INSTAGRAM, Site::YOUTUBE]).expect("Ajustes");
+    let s = Settings::new(&remote, vec![Site::INSTAGRAM, Site::YOUTUBE], on_close).expect("Ajustes");
     s.ui.window().set_size(slint::LogicalSize::new(640.0, 700.0));
     s.open();
     settle();
@@ -450,7 +453,7 @@ fn language_switch_is_live() {
 fn language_switch_reaches_every_window() {
     let _g = start();
     let (d, remote, _) = downloads(&sample());
-    let s = Settings::new(&remote, vec![Site::YOUTUBE]).expect("Ajustes");
+    let s = Settings::new(&remote, vec![Site::YOUTUBE], Rc::new(|| {})).expect("Ajustes");
     d.show_field_message("Ese enlace no tiene un video compatible");
     s.ui.invoke_language_picked(2); // English, applied by Ajustes first
     settle();
@@ -474,7 +477,7 @@ fn install_progress_follows_the_language() {
         Op::InstallTools => Some(wire::obj(json!({"progress": line.clone()}))),
         _ => None,
     });
-    let s = Settings::new(&remote, vec![Site::YOUTUBE]).expect("Ajustes");
+    let s = Settings::new(&remote, vec![Site::YOUTUBE], Rc::new(|| {})).expect("Ajustes");
     s.open();
     settle();
     s.ui.invoke_install();
@@ -496,14 +499,20 @@ fn install_progress_follows_the_language() {
 #[test]
 fn settings_close_and_confirm() {
     let _g = start();
-    let (s, _) = settings_window();
     let closed = Rc::new(Cell::new(0));
     let c = closed.clone();
-    *s.on_close.borrow_mut() = Rc::new(move || c.set(c.get() + 1));
+    let (s, _) = settings_closing(Rc::new(move || c.set(c.get() + 1)));
     press(s.ui.window(), Key::Escape);
     assert_eq!(closed.get(), 1, "Esc closes Ajustes");
     chord(s.ui.window(), Key::Control, "w");
     assert_eq!(closed.get(), 2, "⌘W too");
+    // with a question showing, ⌘W answers No and closes the window
+    crate::frame::Frame::open_sheet(&s.ui, crate::view::question("¿Sí?".into(), "", String::new()), false);
+    settle();
+    assert!(s.ui.get_confirm_open());
+    chord(s.ui.window(), Key::Control, "w");
+    assert!(!s.ui.get_confirm_open(), "answered No");
+    assert_eq!(closed.get(), 3, "and closed");
     settings::forget();
 }
 
@@ -538,14 +547,13 @@ fn actions_delete_file_asks_first() {
         _ => None,
     });
     let done = id_of(&remote, "tt:3");
-    let a = Actions::new(&remote, done).expect("listed").expect("Acciones");
+    let closed = Rc::new(Cell::new(false));
+    let c = closed.clone();
+    let a = Actions::new(&remote, done, Rc::new(move || c.set(true))).expect("Acciones").expect("listed");
     a.ui.window().set_size(slint::LogicalSize::new(614.0, 700.0));
     a.open();
     settle();
     assert_eq!(last(&calls, "inspect").get("job"), Some(&json!(done)));
-    let closed = Rc::new(Cell::new(false));
-    let c = closed.clone();
-    *a.on_close.borrow_mut() = Rc::new(move || c.set(true));
 
     a.ui.invoke_extract();
     settle();

@@ -13,8 +13,27 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
 }
 
-fn unescape(s: &str) -> String {
-    s.replace("\\n", "\n").replace("\\t", "\t").replace("\\\"", "\"").replace("\\\\", "\\")
+/// A string literal's text: \n, \t, \" and \\ in one pass from left to right, so `\\n` stays a backslash and an n.
+fn unescape_literal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some(e @ ('"' | '\\')) => out.push(e),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 /// (file, literal) for every translated literal of the window's sources.
@@ -31,7 +50,7 @@ fn literals() -> Vec<(String, String)> {
             let code = std::fs::read_to_string(f).unwrap();
             let code = code.split("#[cfg(test)]").next().unwrap(); // tests write expected texts, not UI
             for c in re.captures_iter(code) {
-                out.push((f.file_name().unwrap().to_string_lossy().into_owned(), unescape(&c[1])));
+                out.push((f.file_name().unwrap().to_string_lossy().into_owned(), unescape_literal(&c[1])));
             }
         }
     }

@@ -36,8 +36,7 @@ mod tests {
     /// Through `append`, not `to`: the target is process-wide, and the other tests' lines would land in it too.
     #[test]
     fn appends_stamped_lines() {
-        let dir = std::env::temp_dir().join(format!("instatray-log-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testkit::temp_dir("log");
         let f = dir.join("t.log");
         super::append(&f, "hello");
         super::append(&f, "again");

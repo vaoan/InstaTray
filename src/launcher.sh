@@ -3,7 +3,7 @@
 # the back (Contents/MacOS/instatray-back) detached.
 APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 RES="$APP_DIR/Contents/Resources"
-# STATE, TOOLS, TOOLS_TEXT, msg, find_brew, brew_native
+# STATE, TOOLS, TOOLS_TEXT, msg, join_list, find_brew, brew_native
 . "$RES/common.sh"
 LOG="$STATE/setup.log"
 mkdir -p "$STATE"
@@ -38,12 +38,13 @@ done
 for f in ${INSTATRAY_FORCE_INSTALL:-}; do missing+=("$f"); done
 
 if [ ${#missing[@]} -gt 0 ]; then
-  notify "$(msg "Instalando lo que falta: $(join_list "${missing[@]}"). Puede tardar unos minutos." \
-    "Installing what is missing: $(join_list "${missing[@]}"). This can take a few minutes.")"
+  missing_text="$(join_list "${missing[@]}")"
+  notify "$(msg "Instalando lo que falta: $missing_text. Puede tardar unos minutos." \
+    "Installing what is missing: $missing_text. This can take a few minutes.")"
   echo "$(date '+%F %T') brew install ${missing[*]}" >>"$LOG"
   if ! brew_native install "${missing[@]}" >>"$LOG" 2>&1; then
-    notify "$(msg "No se pudo instalar: ${missing[*]}. El detalle está en setup.log" \
-      "Could not install: ${missing[*]}. Details are in setup.log")"
+    notify "$(msg "No se pudo instalar: $missing_text. El detalle está en setup.log" \
+      "Could not install: $missing_text. Details are in setup.log")"
     open -R "$LOG"
     exit 1
   fi

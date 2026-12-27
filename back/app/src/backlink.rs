@@ -3,18 +3,18 @@
 //! "quit"). Rows travel as changes only: per connection it remembers what it last sent of each job.
 //! (Port of BackLink.java.)
 
-use crate::hosts::{ActionsHost, AudioOutcome, AudioResult, IntakeHost, Once, QueueHost, Residue, SetupHost};
+use crate::hosts::{ActionsHost, IntakeHost, QueueHost, SetupHost};
 use crate::job::{self, JobRef, Row};
 use crate::opener;
 use crate::ops::{Event, Op};
 use crate::prefs::{key, BackPrefs, Prefs};
 use crate::query;
+use crate::replies::{AudioOutcome, AudioResult, Residue};
 use crate::wire::{self, Obj};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::net::{Shutdown, TcpStream};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
@@ -51,6 +51,16 @@ impl BackLink {
             submits: Mutex::new(None),
             closed: AtomicBool::new(false),
         }))
+    }
+
+    /// A connection whose first line was `hello`: the front's link and the protocol version it speaks, or None when
+    /// the line is not the front's hello (or the socket can't be shared).
+    pub fn accept(socket: &TcpStream, hello: &str, back: Back) -> Option<(Arc<BackLink>, i64)> {
+        let version = wire::read_hello(hello, wire::FRONT)?;
+        if version != wire::VERSION {
+            crate::log::write(format!("Front speaks protocol {version}, this back {}", wire::VERSION));
+        }
+        Some((BackLink::new(socket, back).ok()?, version))
     }
 
     pub fn is_open(&self) -> bool {
@@ -98,12 +108,11 @@ impl BackLink {
                 crate::log::write(format!("Front sent bad JSON: {}", crate::names::shorten(&line, 120)));
                 continue;
             };
-            let id = wire::num(&req, "id", 0);
-            let name = wire::str_or(&req, "op", "");
+            let (id, name) = wire::read_request(&req);
             if let Some(op) = Op::parse(name) {
                 self.handle(id, op, &req);
             } else {
-                self.reply(id, wire::obj(json!({"error": format!("unknown op {name}")})));
+                self.reply(id, wire::error(&format!("unknown op {name}")));
             }
         }
         self.close();
@@ -127,10 +136,7 @@ impl BackLink {
     }
 
     fn reply(&self, id: i64, body: Obj) {
-        let mut m = Obj::new();
-        m.insert("id".into(), id.into());
-        m.extend(body);
-        self.send(&Value::Object(m));
+        self.send(&wire::reply(id, body));
     }
 
     fn ok(&self, id: i64) {
@@ -138,7 +144,7 @@ impl BackLink {
     }
 
     fn job(&self, req: &Obj) -> Option<JobRef> {
-        u64::try_from(wire::num(req, "job", -1)).ok().and_then(|id| self.back.queue.find_id(id))
+        wire::read_job_ref(req).and_then(|id| self.back.queue.find_id(id))
     }
 
     /// A reply sent later, from whatever thread the work ends on.
@@ -147,157 +153,148 @@ impl BackLink {
         move |body| me.reply(id, body)
     }
 
-    #[expect(clippy::too_many_lines, reason = "one short arm per operation of PROTOCOL.md: the table of the channel")]
     fn handle(self: &Arc<Self>, id: i64, op: Op, req: &Obj) {
-        let host = self.back.queue.clone();
         match op {
             Op::State => {
-                let filter = req.get("filter").and_then(Value::as_object).map(wire::read_filter);
-                let s = self.state(filter.as_ref());
-                self.reply(id, s);
+                let s = self.state(wire::read_with_filter(req).as_ref());
+                self.reply(id, wire::state(&s));
             }
             Op::Output => {
-                let text = self.job(req).map(|j| host.output(&j)).unwrap_or_default();
-                self.reply(id, wire::obj(json!({"text": text})));
+                let text = self.job(req).map(|j| self.back.queue.output(&j)).unwrap_or_default();
+                self.reply(id, wire::text(&text));
             }
-            Op::Submit => {
-                let r = self.later(id);
-                let intake = self.back.intake.clone();
-                let text = wire::str_or(req, "text", "").to_string();
-                let nothing_found: Once<()> = Box::new(move |()| r(wire::obj(json!({"found": false}))));
-                self.in_order(Box::new(move || intake.submit(&text, nothing_found)));
-            }
-            Op::AcceptNotice => {
-                self.back.intake.accept_notice();
-                self.ok(id);
-            }
-            Op::DismissNotice => {
-                self.back.intake.dismiss_notice();
-                self.ok(id);
-            }
+            Op::Submit => self.submit(id, wire::read_text(req)),
             Op::Move | Op::Cancel | Op::Retry | Op::Remove | Op::DeleteFiles | Op::Redownload => {
                 if let Some(j) = self.job(req) {
-                    match op {
-                        Op::Move => {
-                            let top = req.get("delta").and_then(Value::as_str) == Some("top");
-                            host.move_job(&j, if top { i32::MIN } else { wire::num(req, "delta", 0) as i32 });
-                        }
-                        Op::Cancel => host.cancel(&j),
-                        Op::Retry => host.retry(&j),
-                        Op::Remove => host.remove(&j),
-                        Op::DeleteFiles => host.delete_files(&j),
-                        _ => host.redownload(&j),
-                    }
+                    self.job_op(op, &j, req);
                 }
                 self.ok(id);
             }
-            Op::CancelAll => {
-                host.cancel_all();
-                self.ok(id);
+            Op::Inspect | Op::ExtractAudio => self.actions(id, op, req),
+            Op::FindResidue | Op::DeleteResidue | Op::CookieRows | Op::Autostart | Op::SetAutostart => {
+                self.setup(id, op, req);
             }
-            Op::RemoveFinished => {
-                let ids: HashSet<u64> = wire::ids(req.get("jobs")).into_iter().collect();
-                host.remove_finished(&|j: &JobRef| ids.contains(&j.id));
-                self.ok(id);
-            }
-            Op::Set => {
-                let k = wire::str_or(req, "key", "");
-                // a string as settings.properties has it; numbers and booleans too
-                let value = req.get("value").and_then(wire::setting_text);
-                if k == key::PAUSED {
-                    host.set_paused(value.as_deref() == Some("true"));
-                } else {
-                    self.back.prefs.apply(k, value.as_deref());
-                }
-                self.ok(id);
-            }
-            Op::OpenFolder => {
-                opener::open_path(&self.back.prefs.videos_dir());
-                self.ok(id);
-            }
-            Op::Reveal => {
-                opener::reveal(&PathBuf::from(wire::str_or(req, "path", "")));
-                self.ok(id);
-            }
-            Op::Open => {
-                opener::open(wire::str_or(req, "url", ""));
-                self.ok(id);
-            }
-            Op::Copy => {
-                self.back.intake.copy_to_clipboard_silently(wire::str_or(req, "text", ""));
-                self.ok(id);
-            }
-            Op::CheckFiles => {
-                host.check_files();
-                self.ok(id);
-            }
-            Op::Inspect => match self.job(req) {
-                None => self.reply(id, wire::obj(json!({"end": true}))),
-                Some(j) => {
-                    let r = self.later(id);
-                    self.back.actions.inspect(
-                        &j,
-                        Box::new(move |i| {
-                            let mut m = wire::inspection(&i);
-                            m.insert("end".into(), (i.planned_height != -1).into()); // the second answer, or the only one
-                            r(m);
-                        }),
-                    );
-                }
-            },
-            Op::ExtractAudio => match self.job(req) {
-                None => self.reply(id, wire::audio(&AudioResult::of(AudioOutcome::NO_FILE))),
-                Some(j) => {
-                    let r = self.later(id);
-                    self.back.actions.extract_audio(&j, Box::new(move |a| r(wire::audio(&a))));
-                }
-            },
-            Op::FindResidue => {
-                let r = self.later(id);
-                self.back.setup.find_residue(Box::new(move |res| r(wire::residue(&res))));
-            }
-            Op::DeleteResidue => {
-                let r = self.later(id);
-                let files = wire::strings(req, "files").into_iter().map(PathBuf::from).collect();
-                let residue = Residue { files, bytes: 0, folder_unreadable: false };
-                self.back.setup.delete_residue(residue, Box::new(move |freed| r(wire::freed(freed))));
-            }
-            Op::CookieRows => {
-                let r = self.later(id);
-                self.back.setup.cookie_rows(Box::new(move |rows| r(wire::cookie_rows(&rows))));
-            }
-            Op::Autostart => {
-                let r = self.later(id);
-                self.back.setup.autostart(Box::new(move |s| r(wire::autostart(&s))));
-            }
-            Op::SetAutostart => {
-                let r = self.later(id);
-                self.back
-                    .setup
-                    .set_autostart(wire::boolean(req, "on", false), Box::new(move |s| r(wire::autostart(&s))));
-            }
-            Op::MissingTools => {
-                let tools = self.back.setup.missing_tools();
-                self.reply(id, wire::obj(json!({"tools": tools})));
-            }
+            Op::MissingTools => self.reply(id, wire::tools(&self.back.setup.missing_tools())),
             Op::InstallTools => {
                 let progress = self.later(id);
                 let done = self.later(id);
                 self.back.setup.install_tools(
-                    Box::new(move |m| progress(wire::obj(json!({"progress": wire::message(&m)})))),
-                    Box::new(move |()| done(wire::obj(json!({"end": true})))),
+                    Box::new(move |m| progress(wire::progress(&m))),
+                    Box::new(move |()| done(wire::end())),
                 );
+            }
+            Op::AcceptNotice
+            | Op::DismissNotice
+            | Op::CancelAll
+            | Op::RemoveFinished
+            | Op::Set
+            | Op::OpenFolder
+            | Op::Reveal
+            | Op::Open
+            | Op::Copy
+            | Op::CheckFiles => {
+                self.at_once(op, req);
+                self.ok(id);
             }
         }
     }
 
+    /// The ops done at once and answered with `{}`.
+    fn at_once(&self, op: Op, req: &Obj) {
+        let host = &self.back.queue;
+        match op {
+            Op::AcceptNotice => self.back.intake.accept_notice(),
+            Op::DismissNotice => self.back.intake.dismiss_notice(),
+            Op::CancelAll => host.cancel_all(),
+            Op::RemoveFinished => {
+                let ids: HashSet<u64> = wire::read_job_ids(req).into_iter().collect();
+                host.remove_finished(&|j: &JobRef| ids.contains(&j.id));
+            }
+            Op::Set => {
+                let (k, value) = wire::read_setting(req);
+                if k == key::PAUSED {
+                    host.set_paused(value.as_deref() == Some("true"));
+                } else {
+                    self.back.prefs.apply(&k, value.as_deref());
+                }
+            }
+            Op::OpenFolder => opener::open_path(&self.back.prefs.videos_dir()),
+            Op::Reveal => opener::reveal(&wire::read_path(req)),
+            Op::Open => opener::open(&wire::read_url(req)),
+            Op::Copy => self.back.intake.copy_to_clipboard_silently(&wire::read_text(req)),
+            Op::CheckFiles => host.check_files(),
+            _ => {}
+        }
+    }
+
+    /// "submit": handled in order off this thread; answered once, whether a link was found.
+    fn submit(self: &Arc<Self>, id: i64, text: String) {
+        let reply = self.later(id);
+        let intake = self.back.intake.clone();
+        self.in_order(Box::new(move || reply(wire::found(intake.submit(&text)))));
+    }
+
+    /// The row ops: move, cancel, retry, remove, deleteFiles, redownload.
+    fn job_op(&self, op: Op, j: &JobRef, req: &Obj) {
+        let host = &self.back.queue;
+        match op {
+            Op::Move => host.move_job(j, wire::read_delta(req)),
+            Op::Cancel => host.cancel(j),
+            Op::Retry => host.retry(j),
+            Op::Remove => host.remove(j),
+            Op::DeleteFiles => host.delete_files(j),
+            _ => host.redownload(j),
+        }
+    }
+
+    /// Acciones' questions, answered later.
+    fn actions(self: &Arc<Self>, id: i64, op: Op, req: &Obj) {
+        let Some(j) = self.job(req) else {
+            // an unknown row: nothing to inspect, no file for its sound
+            let body =
+                if op == Op::Inspect { wire::end() } else { wire::audio(&AudioResult::of(AudioOutcome::NO_FILE)) };
+            return self.reply(id, body);
+        };
+        let r = self.later(id);
+        if op == Op::Inspect {
+            self.back.actions.inspect(
+                &j,
+                Box::new(move |i| {
+                    let mut m = wire::inspection(&i);
+                    if i.planned_height != -1 {
+                        m.extend(wire::end()); // the second answer, or the only one
+                    }
+                    r(m);
+                }),
+            );
+        } else {
+            self.back.actions.extract_audio(&j, Box::new(move |a| r(wire::audio(&a))));
+        }
+    }
+
+    /// Ajustes' questions, answered later.
+    fn setup(self: &Arc<Self>, id: i64, op: Op, req: &Obj) {
+        let r = self.later(id);
+        let setup = &self.back.setup;
+        match op {
+            Op::FindResidue => setup.find_residue(Box::new(move |res| r(wire::residue(&res)))),
+            Op::DeleteResidue => {
+                let residue = Residue { files: wire::read_files(req), bytes: 0, folder_unreadable: false };
+                setup.delete_residue(residue, Box::new(move |freed| r(wire::freed(freed))));
+            }
+            Op::CookieRows => setup.cookie_rows(Box::new(move |rows| r(wire::cookie_rows(&rows)))),
+            Op::Autostart => setup.autostart(Box::new(move |s| r(wire::autostart(&s)))),
+            _ => setup.set_autostart(wire::read_on(req), Box::new(move |s| r(wire::autostart(&s)))),
+        }
+    }
+
     /// Everything the window shows, with only the rows that changed since the last state on this connection.
-    fn state(&self, filter: Option<&query::Request>) -> Obj {
+    fn state(&self, filter: Option<&query::Request>) -> wire::State {
         let host = &self.back.queue;
         let queue = host.queue_snapshot();
-        let finished = host.finished_snapshot();
-        let rows: Vec<Row> = job::ordered(&queue, &finished).iter().map(|j| j.row()).collect();
-        let mut changed = Vec::new();
+        let ordered = job::ordered(&queue, &host.finished_snapshot());
+        let rows: Vec<Row> = ordered.iter().map(|j| j.row()).collect();
+        let mut jobs = Vec::new();
         let mut present = HashSet::new();
         {
             let mut sent = self.sent.lock().unwrap();
@@ -305,29 +302,25 @@ impl BackLink {
                 if !present.insert(r.id) {
                     continue;
                 }
-                let m = wire::job(r);
-                let text = m.to_string();
+                let m = wire::obj(wire::job(r));
+                let text = Value::Object(m.clone()).to_string();
                 if sent.insert(r.id, text.clone()).as_deref() != Some(text.as_str()) {
-                    changed.push(m);
+                    jobs.push(m);
                 }
             }
             sent.retain(|id, _| present.contains(id));
         }
-        let prefs: Obj = self.back.prefs.snapshot().into_iter().map(|(k, v)| (k, Value::String(v))).collect();
-        let notice = self.back.intake.notice();
-        let mut m = wire::obj(json!({
-            "paused": host.is_paused(),
-            "toolsBusy": host.tools_busy(),
-            "notice": wire::notice(notice.as_ref()),
-            "prefs": prefs,
-            "queue": queue.iter().map(|j| j.id).collect::<Vec<_>>(),
-            "finished": finished.iter().map(|j| j.id).collect::<Vec<_>>(),
-            "jobs": changed,
-        }));
-        if let Some(f) = filter {
+        wire::State {
+            paused: host.is_paused(),
+            tools_busy: host.tools_busy(),
+            notice: self.back.intake.notice(),
+            prefs: self.back.prefs.snapshot(),
+            queue: queue.iter().map(|j| j.id).collect(),
+            // newest first, as `ordered` put them (after the queue)
+            finished: ordered[queue.len()..].iter().map(|j| j.id).collect(),
+            jobs,
             // the window's chip, search box, menus and order, answered here (query.rs)
-            m.insert("filtered".into(), wire::filtered(&query::run(f, &rows, crate::time::now_ms())));
+            filtered: filter.map(|f| query::run(f, &rows, crate::time::now_ms())),
         }
-        m
     }
 }

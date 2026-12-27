@@ -1,21 +1,35 @@
 // The painted controls (PillButton, IconButton, Chip, Choice, Switch, Field, ProgressBar, MenuList, GlassScroll).
 // Everything reads Theme / Glass, so dark mode is just a property change.
 
-import { Theme, Glass, Fonts, Anim, FocusTrack } from "theme.slint";
+import {
+    Theme,
+    Glass,
+    Fonts,
+    Grid,
+    Anim,
+    FocusTrack,
+    SheenLevels,
+} from "theme.slint";
 import { Glyph, GlyphKind } from "glyph.slint";
 
 // Light passing through a glass shape: a soft sheen on its top half and a rim bright on top, faint below.
 component Sheen inherits Rectangle {
-    in property <float> sheen;     // 0..255, like Glass.sheen's alphas
-    in property <float> rim-top;
-    in property <float> rim-bottom;
-    background: @linear-gradient(180deg, #ffffff.with-alpha(sheen / 255) 0%, #ffffff00 50%);
+    // one of Glass's sheen-* levels
+    in property <SheenLevels> levels;
+    background: @linear-gradient(180deg, #ffffff.with-alpha(levels.sheen / 255) 0%, #ffffff00 50%);
 
     Rectangle {
         border-radius: parent.border-radius;
         border-width: 1px;
-        border-color: @linear-gradient(180deg, #ffffff.with-alpha(rim-top / 255) 0%, #ffffff.with-alpha(rim-bottom / 255) 100%);
+        border-color: @linear-gradient(180deg, #ffffff.with-alpha(levels.rim-top / 255) 0%, #ffffff.with-alpha(levels.rim-bottom / 255) 100%);
     }
+}
+
+// A site's Liquid Glass tile (tiles.rs), in the rows and the notice card.
+export component SiteTile inherits Image {
+    width: Grid.tile;
+    height: Grid.tile;
+    image-rendering: smooth;
 }
 
 // A tooltip's body: the popup colour, a hairline border, small text that wraps at 300 px
@@ -91,7 +105,7 @@ export component Ring inherits Rectangle {
         height: root.height + root.top + root.bottom;
         border-radius: root.radius;
         border-width: root.thickness;
-        border-color: Glass.focus;
+        border-color: Theme.c.focus;
     }
 }
 
@@ -177,9 +191,7 @@ component PillBody inherits Rectangle {
         border-color: root.hover ? Glass.pill-rim-hover : Glass.pill-rim;
         if primary || Theme.dark: Sheen {
             border-radius: parent.border-radius;
-            sheen: primary ? 60 : 18;
-            rim-top: primary ? 150 : 70;
-            rim-bottom: primary ? 20 : 8;
+            levels: primary ? Glass.sheen-primary : Glass.sheen-clear;
         }
         @children
     }
@@ -233,13 +245,13 @@ export component PillButton inherits Rectangle {
     // the ring without the focus: a tab of a group that is one Tab stop (form.slint's Tab)
     in property <bool> ring;
     callback clicked;
-    out property <bool> hover: touch.has-hover && enabled;
+    property <bool> hover: touch.has-hover && enabled;
     out property <bool> focused: keys.has-focus;
     property <length> icon-w: glyph == GlyphKind.none ? 0px : 18px;
     public function focus-key() { keys.focus(); }
 
     preferred-width: label.preferred-width + 28px + icon-w;
-    preferred-height: 28px;
+    preferred-height: Grid.control-h;
     min-height: 22px;
     opacity: enabled ? 1 : 0.45;
 
@@ -282,7 +294,6 @@ export component PillButton inherits Rectangle {
     keys := PressKeys {
         enabled: root.enabled;
         tab-stop: root.tab-stop;
-        accessible-role: button;
         accessible-label: root.label;
         accessible-description: root.description != "" ? root.description : root.tip;
         accessible-enabled: root.enabled;
@@ -309,8 +320,8 @@ export component IconButton inherits Rectangle {
     in property <string> tip;
     in property <bool> tab-stop: true;
     callback clicked;
-    width: 26px;
-    height: 24px;
+    width: Grid.trash-w;
+    height: Grid.button-h;
 
     Rectangle {
         border-radius: self.height / 2;
@@ -331,7 +342,6 @@ export component IconButton inherits Rectangle {
 
     keys := PressKeys {
         tab-stop: root.tab-stop;
-        accessible-role: button;
         accessible-label: root.tip;
         pressed => { root.clicked(); }
     }
@@ -352,7 +362,9 @@ export component Switch inherits Rectangle {
     in property <string> description;
     callback toggled;
     width: 30px;
-    height: 24px;
+    height: Grid.target;
+    // the knob (12 px) 2 px inside the track's left or right end
+    property <length> knob-x: on ? track.width - 12px - 2px : 2px;
 
     track := Rectangle {
         x: 1px;
@@ -360,18 +372,16 @@ export component Switch inherits Rectangle {
         width: 28px;
         height: 16px;
         border-radius: 8px;
-        background: on ? Glass.accent : Glass.switch-off;
+        background: on ? Theme.c.accent : Glass.switch-off;
         // off, its edge shows where it is (3:1)
         border-width: on ? 0px : 1px;
-        border-color: Glass.field-rim;
+        border-color: Theme.c.field-rim;
         if on: Sheen {
             border-radius: 8px;
-            sheen: 40;
-            rim-top: 110;
-            rim-bottom: 15;
+            levels: Glass.sheen-switch;
         }
         Rectangle {
-            x: on ? parent.width - 12px - 2px : 2px;
+            x: root.knob-x;
             y: 2.8px;
             width: 12px;
             height: 12px;
@@ -380,7 +390,7 @@ export component Switch inherits Rectangle {
         }
 
         Rectangle {
-            x: on ? parent.width - 12px - 2px : 2px;
+            x: root.knob-x;
             y: 2px;
             width: 12px;
             height: 12px;
@@ -424,7 +434,7 @@ export component Chip inherits Rectangle {
     in property <bool> on;
     in property <bool> ring;
     callback clicked;
-    height: 26px;
+    height: Grid.small-h;
     accessible-role: tab;
     accessible-label: label + " " + count;
     accessible-item-selectable: true;
@@ -438,12 +448,10 @@ export component Chip inherits Rectangle {
         width: parent.width - 2px;
         height: parent.height - 2px;
         border-radius: self.height / 2;
-        background: on ? Glass.accent : Glass.chip-off;
+        background: on ? Theme.c.accent : Theme.c.chip-off;
         if on: Sheen {
             border-radius: parent.border-radius;
-            sheen: 50;
-            rim-top: 140;
-            rim-bottom: 20;
+            levels: Glass.sheen-chip;
         }
     }
 
@@ -458,7 +466,7 @@ export component Chip inherits Rectangle {
             font-size: Fonts.small;
             // bold when on: the state is not in the colour alone
             font-weight: on ? 600 : 400;
-            color: on ? Theme.c.chip-on-text : Theme.c.text;
+            color: on ? Theme.c.accent-text : Theme.c.text;
         }
 
         Text {
@@ -466,7 +474,7 @@ export component Chip inherits Rectangle {
             vertical-alignment: center;
             font-size: Fonts.small;
             // the count grey when off; white like the label when on (a paler white fell under 4.5:1)
-            color: on ? Theme.c.chip-on-text : Theme.c.secondary;
+            color: on ? Theme.c.accent-text : Theme.c.secondary;
         }
     }
 
@@ -484,16 +492,20 @@ export struct MenuEntry {
     separator: bool,
 }
 
-// A pop-up menu's body (Menus.java), after macOS menus: 13 px items on 24 px rows (WCAG's smallest target; macOS's are 22), 5 px above and below, the
+// A pop-up menu's body, after macOS menus: 13 px items on 24 px rows (WCAG's smallest target; macOS's are 22), 5 px above and below, the
 // highlight a rounded accent pill inset from the edges, separators inset too, a soft shadow. With `checks`, a
 // column for ✓ before every label (so they all line up); without, 14 px before the text. Labels too long for
 // max-label-w end in "…"; long lists scroll. Its size is its content's: popups take it from there.
 export component MenuList inherits Rectangle {
     in property <[MenuEntry]> entries;
     in property <bool> checks;
-    in property <length> max-list-height: 300px;
     in property <length> min-list-width: 0px;
-    in property <length> max-label-w: 320px;
+    property <length> max-list-height: 300px;
+    property <length> max-label-w: 320px;
+    // every entry's row (a separator's is shorter) and the space above the first and under the last
+    property <length> row-h: Grid.target;
+    property <length> separator-h: 11px;
+    property <length> pad: 5px;
     // the highlighted entry: under the pointer, or moved with the arrows (-1 none)
     in-out property <int> current: -1;
     callback picked(int);
@@ -507,11 +519,11 @@ export component MenuList inherits Rectangle {
         if !entries[next].separator {
             current = next;
         }
-        // keep it in view (Choice menus have no separators: every row is 24 px)
-        if 5px + (current + 1) * 24px > flick.height - flick.content-y {
-            flick.content-y = flick.height - 5px - (current + 1) * 24px - 5px;
-        } else if 5px + current * 24px < -flick.content-y {
-            flick.content-y = -current * 24px;
+        // keep it in view (Choice menus, the ones that scroll, have no separators: every row is row-h)
+        if pad + (current + 1) * row-h > flick.height - flick.content-y {
+            flick.content-y = flick.height - pad - (current + 1) * row-h - pad;
+        } else if pad + current * row-h < -flick.content-y {
+            flick.content-y = -current * row-h;
         }
     }
     // a menu takes the keyboard as it opens (a popup's items are made when it shows)
@@ -553,23 +565,23 @@ export component MenuList inherits Rectangle {
             content-height: list.preferred-height;
 
             list := VerticalLayout {
-                padding-top: 5px;
-                padding-bottom: 5px;
+                padding-top: root.pad;
+                padding-bottom: root.pad;
                 for e[i] in entries: Rectangle {
-                    height: e.separator ? 11px : 24px;
+                    height: e.separator ? root.separator-h : root.row-h;
                     // opening on the checked entry, as macOS menus do
                     init => { if e.checked && root.current < 0 { root.current = i; } }
 
                     if e.separator: Rectangle {
                         x: 10px;
-                        y: 5px;
+                        y: root.pad;
                         width: parent.width - 20px;
                         height: 1px;
                         background: Theme.c.separator;
                     }
                     if !e.separator: Rectangle {
-                        x: 5px;
-                        width: parent.width - 10px;
+                        x: root.pad;
+                        width: parent.width - 2 * root.pad;
                         accessible-role: list-item;
                         accessible-label: e.label;
                         accessible-item-selectable: true;
@@ -578,7 +590,7 @@ export component MenuList inherits Rectangle {
                         accessible-item-count: entries.length;
                         accessible-action-default => { root.picked(i); }
                         border-radius: 5px;
-                        background: root.current == i ? Glass.accent : transparent;
+                        background: root.current == i ? Theme.c.accent : transparent;
                     }
                     if !e.separator && checks && e.checked: Glyph {
                         x: 10px;
@@ -620,7 +632,7 @@ export component Choice inherits Rectangle {
     in property <string> label;
     in property <string> description;
     callback picked(int);
-    preferred-height: 26px;
+    preferred-height: Grid.small-h;
 
     PillBody {
         hover: touch.has-hover;
@@ -692,11 +704,10 @@ export component Field inherits Rectangle {
     in property <length> font-size: Fonts.base;
     in property <length> inset: 12px;
     in property <string> tip;
-    out property <bool> focused: input.has-focus;
     callback accepted;
     callback edited;
     public function focus-input() { input.focus(); }
-    preferred-height: 28px;
+    preferred-height: Grid.control-h;
 
     Rectangle {
         x: 1px;
@@ -704,7 +715,7 @@ export component Field inherits Rectangle {
         width: parent.width - 2px;
         height: parent.height - 2px;
         border-radius: self.height / 2;
-        background: Glass.field;
+        background: Theme.c.field;
     }
 
     Rectangle {
@@ -714,7 +725,7 @@ export component Field inherits Rectangle {
         height: parent.height - 3px;
         border-radius: self.height / 2;
         border-width: 1px;
-        border-color: Glass.field-rim;
+        border-color: Theme.c.field-rim;
     }
 
     if input.has-focus: Ring {
@@ -768,13 +779,13 @@ export component ProgressBar inherits Rectangle {
 
     Rectangle {
         border-radius: root.height / 2;
-        background: Glass.track;
+        background: Theme.c.track;
         clip: true;
         if !indeterminate && fraction > 0: Rectangle {
             x: 0;
             width: fw;
             border-radius: root.height / 2;
-            background: @linear-gradient(90deg, Glass.progress-start 0%, Glass.bar 100%);
+            background: @linear-gradient(90deg, Glass.progress-start 0%, Theme.c.bar 100%);
             clip: true;
 
             Rectangle {
@@ -791,7 +802,7 @@ export component ProgressBar inherits Rectangle {
             x: Anim.sweep * max(0px, root.width - block);
             width: block;
             border-radius: root.height / 2;
-            background: @linear-gradient(90deg, Glass.accent.with-alpha(60 / 255) 0%, Glass.accent 30%, Glass.accent 70%, Glass.accent.with-alpha(60 / 255) 100%);
+            background: @linear-gradient(90deg, Theme.c.accent.with-alpha(60 / 255) 0%, Theme.c.accent 30%, Theme.c.accent 70%, Theme.c.accent.with-alpha(60 / 255) 100%);
 
             Rectangle {
                 border-radius: root.height / 2;
@@ -801,24 +812,44 @@ export component ProgressBar inherits Rectangle {
     }
 }
 
-// A list that scrolls, with the thin translucent capsule as its scroll bar (GlassScrollBar.java).
+// A view that scrolls when its content doesn't fit, with the thin translucent capsule as its scroll bar. With a
+// side `margin` (Ajustes' and Acciones' pages) the content keeps its width inside the margins and the capsule sits
+// in the right one; without (the downloads list) it sits on the right edge, on `thumb-background`, and the content
+// gives way to it (width: content-width less thumb-w while it overflows: left to the content, which would otherwise
+// size the scroll it is in).
+// With `follow-focus`, a control reached with Tab out of view is scrolled in (FocusTrack: Slint's Flickable doesn't).
 export component GlassScroll inherits Rectangle {
     in property <length> content-height;
+    in property <length> margin;
+    in property <bool> follow-focus;
+    in property <brush> thumb-background;
     in-out property <length> viewport-y <=> flick.content-y;
     out property <length> visible-height: flick.height;
-    property <bool> overflows: content-height > flick.height;
-    out property <length> content-width: flick.width;
+    out property <length> content-width: root.width - 2 * margin;
+    out property <bool> overflows: content-height > flick.height + 0.5px;
+    out property <length> thumb-w: 10px;
+    // the room kept above and under a control scrolled into view
+    property <length> focus-room: 8px;
+    property <int> focus-serial: FocusTrack.serial;
+    changed focus-serial => {
+        if !follow-focus || !overflows { return; }
+        let top = FocusTrack.y - root.absolute-position.y;
+        if top < focus-room {
+            flick.content-y = min(0px, flick.content-y - top + focus-room);
+        } else if top + FocusTrack.h > root.height - focus-room {
+            flick.content-y = max(root.height - content-height, flick.content-y - (top + FocusTrack.h - root.height + focus-room));
+        }
+    }
 
     flick := Flickable {
-        x: 0;
-        width: root.width - (overflows ? 10px : 0px);
         content-height: max(content-height, self.height);
         @children
     }
 
     if overflows: ScrollThumb {
-        x: root.width - 10px;
-        background: Theme.c.row;
+        x: margin > 0 ? root.width - margin + (margin - self.width) / 2 : root.width - self.width;
+        width: root.thumb-w;
+        background: root.thumb-background;
         content-height: root.content-height;
         viewport-y <=> flick.content-y;
     }

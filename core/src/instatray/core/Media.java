@@ -3,6 +3,7 @@ package instatray.core;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,36 +16,48 @@ final class Media {
     private Media() {
     }
 
+    /** How long {@link #plannedHeight} waits when the request has no limit. */
+    static final Duration PLANNED_HEIGHT_LIMIT = Duration.ofSeconds(60);
+    /** How long {@link #details} and {@link #publishedDate} wait when the request has no limit. */
+    static final Duration DETAILS_LIMIT = Duration.ofSeconds(45);
+    /** How long ffprobe may take to read a file's height. */
+    static final Duration FFPROBE_LIMIT = Duration.ofSeconds(20);
+    /** How long a finished command's output may still take to be read to its end. */
+    private static final long OUTPUT_DRAIN_MS = 2000;
+
     /** See {@link Fetch#plannedHeight}. */
     static int plannedHeight(Fetch.Request r, Tools tools) throws InterruptedException {
-        String out = ask(r, tools, Commands::plannedHeight, Duration.ofSeconds(60));
+        String out = ask(r, tools, Commands::plannedHeight, PLANNED_HEIGHT_LIMIT);
         return out == null ? 0 : lastNumber(out);
     }
 
     /** See {@link Fetch#publishedDate}. */
     static String publishedDate(Fetch.Request r, Tools tools) throws InterruptedException {
-        String out = ask(r, tools, Commands::publishedDate, Duration.ofSeconds(45));
-        if (out == null) return null;
-        String found = null;
-        for (String line : out.split("\\R")) {
-            String d = Fetch.uploadDate(line);
-            if (d != null) found = d;
-        }
-        return found;
+        String out = ask(r, tools, Commands::publishedDate, DETAILS_LIMIT);
+        return out == null ? null : lastAnswer(out, Fetch::uploadDate);
     }
 
     /** See {@link Fetch#details}. */
     static Fetch.Details details(Fetch.Request r, Tools tools) throws InterruptedException {
-        String out = ask(r, tools, Commands::details, Duration.ofSeconds(45));
-        if (out == null) return null;
-        Fetch.Details found = null;
-        for (String line : out.split("\\R")) {
-            int tab = line.indexOf('\t');
-            if (tab < 0) continue;
-            String date = line.substring(0, tab).strip();
-            // the answer line: a date or yt-dlp's "NA" before the tab (anything else is noise)
-            if (Fetch.uploadDate(date) == null && !date.equals("NA")) continue;
-            found = new Fetch.Details(Fetch.uploadDate(date), Fetch.author(line.substring(tab + 1)));
+        String out = ask(r, tools, Commands::details, DETAILS_LIMIT);
+        return out == null ? null : lastAnswer(out, Media::detailsLine);
+    }
+
+    /** "date TAB author" with a date or yt-dlp's "NA" before the tab; null for anything else (noise). */
+    private static Fetch.Details detailsLine(String line) {
+        int tab = line.indexOf('\t');
+        if (tab < 0) return null;
+        String date = line.substring(0, tab).strip();
+        if (Fetch.uploadDate(date) == null && !date.equals("NA")) return null;
+        return new Fetch.Details(Fetch.uploadDate(date), Fetch.author(line.substring(tab + 1)));
+    }
+
+    /** The answer read from the last line that gives one (null for the others), or null when none does. */
+    private static <T> T lastAnswer(String output, java.util.function.Function<String, T> read) {
+        T found = null;
+        for (String line : output.split("\\R")) {
+            T t = read.apply(line);
+            if (t != null) found = t;
         }
         return found;
     }
@@ -73,17 +86,21 @@ final class Media {
     /** See {@link Fetch#videoHeight}. */
     static int videoHeight(Path file, String ffmpeg) throws InterruptedException {
         if (ffmpeg == null || file == null || !Files.isRegularFile(file)) return 0;
-        Path ff = Path.of(ffmpeg);
-        String probeName = ff.getFileName().toString().replace("ffmpeg", "ffprobe");
-        Path ffprobe = ff.resolveSibling(probeName);
+        Path ffprobe = ffprobeFor(Path.of(ffmpeg));
         if (!Files.isExecutable(ffprobe)) return 0;
         try {
             return lastNumber(runQuietly(new ProcessBuilder(ffprobe.toString(), "-v", "error", "-select_streams", "v:0",
                     "-show_entries", "stream=height", "-of", "csv=p=0", file.toString()).redirectErrorStream(true),
-                    Duration.ofSeconds(20)));
+                    FFPROBE_LIMIT));
         } catch (IOException e) {
             return 0;
         }
+    }
+
+    /** The ffprobe next to an ffmpeg ("/opt/homebrew/bin/ffmpeg" → ".../ffprobe"); it may not exist. */
+    static Path ffprobeFor(Path ffmpeg) {
+        Path name = ffmpeg.getFileName();
+        return ffmpeg.resolveSibling(name == null ? "" : name.toString().replace("ffmpeg", "ffprobe"));
     }
 
     /** The output of a short command, or "" when it ran past the limit (it is killed). */
@@ -108,7 +125,7 @@ final class Media {
                 Processes.killAndWait(p);
                 return "";
             }
-            reader.join(2000);
+            reader.join(OUTPUT_DRAIN_MS);
         } catch (InterruptedException e) {
             Processes.killAndWait(p);
             throw e;
@@ -120,12 +137,8 @@ final class Media {
 
     /** The last line that is a whole number ("720"), 0 when none ("NA", errors). */
     static int lastNumber(String output) {
-        int found = 0;
-        for (String line : output.split("\\R")) {
-            String t = line.trim();
-            if (t.matches("\\d{1,5}")) found = Integer.parseInt(t);
-        }
-        return found;
+        Integer n = lastAnswer(output, line -> line.trim().matches("\\d{1,5}") ? Integer.valueOf(line.trim()) : null);
+        return n == null ? 0 : n;
     }
 
     /** See {@link Fetch#toPlayableMp4}. */
@@ -136,18 +149,30 @@ final class Media {
         List<String> cmd = List.of(ffmpeg, "-y", "-loglevel", "error", "-i", name,
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
                 "-c:a", "aac", "-movflags", "+faststart", out.toString());
-        String err;
+        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        // read on its own thread, so that this one waits where an interrupt (the cancel) reaches it
+        byte[][] output = {new byte[0]};
+        Thread reader = new Thread(() -> {
+            try {
+                output[0] = p.getInputStream().readAllBytes();
+            } catch (IOException ignored) {
+            }
+        }, "ffmpeg-output");
+        reader.setDaemon(true);
+        reader.start();
         try {
-            Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-            err = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-            if (p.waitFor() == 0 && Files.exists(out)) {
+            int exit = p.waitFor();
+            reader.join();
+            if (exit == 0 && Files.exists(out)) {
                 Files.deleteIfExists(file);
                 return out;
             }
-        } catch (IOException | InterruptedException | RuntimeException e) {
-            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            throw new IOException(e.toString(), e);
+        } catch (InterruptedException e) {
+            Processes.killAndWait(p);
+            Files.deleteIfExists(out); // half-written by the stopped ffmpeg
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException(Fetch.CANCELLED);
         }
-        throw new IOException(err);
+        throw new IOException(new String(output[0], StandardCharsets.UTF_8).trim());
     }
 }

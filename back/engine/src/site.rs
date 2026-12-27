@@ -3,50 +3,55 @@
 //! yt-dlp, `OTHER_GALLERY` for gallery-dl on creator platforms) and `EMBED` pages only yt-dlp's Generic extractor
 //! takes; see `probe`.
 
+use std::sync::LazyLock;
+
 use crate::cookies;
 use crate::engine::Engine;
+use crate::jre;
 
-#[expect(non_camel_case_types, reason = "SCREAMING names, as Java's enum")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Site {
-    INSTAGRAM,
-    YOUTUBE,
-    TIKTOK,
-    X,
-    TWITCH,
-    REDDIT,
-    FACEBOOK,
-    PINTEREST,
-    BLUESKY,
-    KICK,
-    VIMEO,
-    DAILYMOTION,
-    RUMBLE,
-    STREAMABLE,
-    IMGUR,
-    NINEGAG,
-    TUMBLR,
-    LINKEDIN,
-    SNAPCHAT,
-    BILIBILI,
-    NEWGROUNDS,
-    IWARA,
-    PATREON,
-    WEIBO,
-    // gallery-dl sites: artists' own platforms (yt-dlp has no extractor for them)
-    PIXIV,
-    FANBOX,
-    FANTIA,
-    DEVIANTART,
-    MISSKEY,
-    MASTODON,
-    // Catch-alls: any other single-video URL yt-dlp has an extractor for, and posts on the creator-owned
-    // platforms gallery-dl knows (probe::CREATOR_PLATFORMS). Detected by asking the libraries (Probe)
-    OTHER,
-    OTHER_GALLERY,
-    // Opt-in: pages only yt-dlp's Generic extractor takes, which looks for <video>/<source>, HLS/DASH manifests,
-    // og:video and known player iframes in the HTML
-    EMBED,
+named_enum! {
+    #[expect(non_camel_case_types, reason = "SCREAMING names, as Java's enum")]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+    pub enum Site {
+        INSTAGRAM,
+        YOUTUBE,
+        TIKTOK,
+        X,
+        TWITCH,
+        REDDIT,
+        FACEBOOK,
+        PINTEREST,
+        BLUESKY,
+        KICK,
+        VIMEO,
+        DAILYMOTION,
+        RUMBLE,
+        STREAMABLE,
+        IMGUR,
+        NINEGAG,
+        TUMBLR,
+        LINKEDIN,
+        SNAPCHAT,
+        BILIBILI,
+        NEWGROUNDS,
+        IWARA,
+        PATREON,
+        WEIBO,
+        // gallery-dl sites: artists' own platforms (yt-dlp has no extractor for them)
+        PIXIV,
+        FANBOX,
+        FANTIA,
+        DEVIANTART,
+        MISSKEY,
+        MASTODON,
+        // Catch-alls: any other single-video URL yt-dlp has an extractor for, and posts on the creator-owned
+        // platforms gallery-dl knows (probe::CREATOR_PLATFORMS). Detected by asking the libraries (Probe)
+        OTHER,
+        OTHER_GALLERY,
+        // Opt-in: pages only yt-dlp's Generic extractor takes, which looks for <video>/<source>, HLS/DASH manifests,
+        // og:video and known player iframes in the HTML
+        EMBED,
+    }
 }
 
 /// Template of the sites whose files are named after the video title.
@@ -74,56 +79,11 @@ const fn gdl(label: &'static str, cookie_keys: &'static [&'static str], domains:
 }
 
 impl Site {
-    /// Every site, in Java order.
-    pub const ALL: &'static [Site] = &[
-        Site::INSTAGRAM,
-        Site::YOUTUBE,
-        Site::TIKTOK,
-        Site::X,
-        Site::TWITCH,
-        Site::REDDIT,
-        Site::FACEBOOK,
-        Site::PINTEREST,
-        Site::BLUESKY,
-        Site::KICK,
-        Site::VIMEO,
-        Site::DAILYMOTION,
-        Site::RUMBLE,
-        Site::STREAMABLE,
-        Site::IMGUR,
-        Site::NINEGAG,
-        Site::TUMBLR,
-        Site::LINKEDIN,
-        Site::SNAPCHAT,
-        Site::BILIBILI,
-        Site::NEWGROUNDS,
-        Site::IWARA,
-        Site::PATREON,
-        Site::WEIBO,
-        Site::PIXIV,
-        Site::FANBOX,
-        Site::FANTIA,
-        Site::DEVIANTART,
-        Site::MISSKEY,
-        Site::MASTODON,
-        Site::OTHER,
-        Site::OTHER_GALLERY,
-        Site::EMBED,
-    ];
-
-    /// Every site except the catch-alls.
-    const NAMED: &'static [Site] = {
-        let (named, _) = Site::ALL.split_at(Site::ALL.len() - 3);
-        named
-    };
-
-    pub fn values() -> &'static [Site] {
-        Self::ALL
-    }
-
     /// Every site except the catch-alls.
     pub fn named() -> &'static [Site] {
-        Self::NAMED
+        static NAMED: LazyLock<Vec<Site>> =
+            LazyLock::new(|| Site::values().iter().copied().filter(|s| !s.is_catch_all()).collect());
+        &NAMED
     }
 
     fn data(self) -> Data {
@@ -173,50 +133,6 @@ impl Site {
         }
     }
 
-    /// The Java constant's name ("`OTHER_GALLERY`"), as saved in jobs and settings.
-    pub fn name(&self) -> &'static str {
-        match self {
-            Site::INSTAGRAM => "INSTAGRAM",
-            Site::YOUTUBE => "YOUTUBE",
-            Site::TIKTOK => "TIKTOK",
-            Site::X => "X",
-            Site::TWITCH => "TWITCH",
-            Site::REDDIT => "REDDIT",
-            Site::FACEBOOK => "FACEBOOK",
-            Site::PINTEREST => "PINTEREST",
-            Site::BLUESKY => "BLUESKY",
-            Site::KICK => "KICK",
-            Site::VIMEO => "VIMEO",
-            Site::DAILYMOTION => "DAILYMOTION",
-            Site::RUMBLE => "RUMBLE",
-            Site::STREAMABLE => "STREAMABLE",
-            Site::IMGUR => "IMGUR",
-            Site::NINEGAG => "NINEGAG",
-            Site::TUMBLR => "TUMBLR",
-            Site::LINKEDIN => "LINKEDIN",
-            Site::SNAPCHAT => "SNAPCHAT",
-            Site::BILIBILI => "BILIBILI",
-            Site::NEWGROUNDS => "NEWGROUNDS",
-            Site::IWARA => "IWARA",
-            Site::PATREON => "PATREON",
-            Site::WEIBO => "WEIBO",
-            Site::PIXIV => "PIXIV",
-            Site::FANBOX => "FANBOX",
-            Site::FANTIA => "FANTIA",
-            Site::DEVIANTART => "DEVIANTART",
-            Site::MISSKEY => "MISSKEY",
-            Site::MASTODON => "MASTODON",
-            Site::OTHER => "OTHER",
-            Site::OTHER_GALLERY => "OTHER_GALLERY",
-            Site::EMBED => "EMBED",
-        }
-    }
-
-    /// The site with this exact name (`Site.valueOf`), or None.
-    pub fn from_name(name: &str) -> Option<Site> {
-        Self::ALL.iter().copied().find(|s| s.name() == name)
-    }
-
     pub fn engine(&self) -> Engine {
         self.data().engine
     }
@@ -236,8 +152,8 @@ impl Site {
         self.data().domains
     }
 
-    /// What a cookie file's name has to contain to be this site's (Java keeps them private).
-    pub fn cookie_keys(&self) -> &'static [&'static str] {
+    /// What a cookie file's name has to contain to be this site's.
+    fn cookie_keys(self) -> &'static [&'static str] {
         self.data().cookie_keys
     }
 
@@ -247,7 +163,7 @@ impl Site {
 
     /// True if the host is this site's (domain or any subdomain).
     pub fn owns_host(&self, host: &str) -> bool {
-        self.domains().iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
+        self.domains().iter().any(|d| cookies::is_domain_or_sub(host, d))
     }
 
     /// True if a Netscape cookie line belongs to this site (domain or any subdomain).
@@ -262,7 +178,7 @@ impl Site {
             // so "netflix.com_cookies.txt" is not taken for X
             if k.contains('.') {
                 // Java: name.matches("(?:www\\.)?" + quote(k) + ".*"), and '.' stops at line terminators
-                let tail_ok = |tail: &str| !tail.contains(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}']);
+                let tail_ok = |tail: &str| !tail.contains(jre::is_line_terminator);
                 let with_www = lower_name.strip_prefix("www.").and_then(|r| r.strip_prefix(k)).is_some_and(tail_ok);
                 with_www || lower_name.strip_prefix(k).is_some_and(tail_ok)
             } else {
@@ -278,12 +194,12 @@ mod tests {
 
     #[test]
     fn named_leaves_out_catch_alls() {
-        assert_eq!(Site::ALL.len(), 33);
+        assert_eq!(Site::values().len(), 33);
         assert_eq!(Site::named().len(), 30);
         assert!(Site::named().iter().all(|s| !s.is_catch_all()));
         assert_eq!(Site::from_name("OTHER_GALLERY"), Some(Site::OTHER_GALLERY));
         assert_eq!(Site::from_name("other"), None);
-        assert!(Site::ALL.iter().all(|s| Site::from_name(s.name()) == Some(*s)));
+        assert!(Site::values().iter().all(|s| Site::from_name(s.name()) == Some(*s)));
     }
 
     #[test]

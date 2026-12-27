@@ -4,7 +4,7 @@
 //! - remote.rs: the channel (requests, replies by id, the back's choices: its own Prefs, read from each state,
 //!   changed with "set"); mirror.rs: the copy of the back's state. The JSON shapes are the shared crate's wire.rs.
 //! - view.rs: what a row / chip / footer says and offers (pure, tested); `query_view.rs`: the search's summary
-//!   line; selection.rs: which rows are selected.
+//!   line; words.rs: ordinals and Detalles' tool output, worded; selection.rs: which rows are selected.
 //! - downloads.rs: the window's behaviour; ui/*.slint: its look (theme.slint = Liquid Glass, widgets.slint).
 //! - settings.rs / `settings_view.rs`: Ajustes (behaviour / what it says, tested); actions.rs / `actions_view.rs`: the
 //!   Acciones of a row; form.slint: their cards and rows; placement.rs: where they open, how tall.
@@ -79,11 +79,11 @@ macro_rules! window_slot {
 /// runs the owner's `on_close`; the system's request is answered with `response`.
 macro_rules! close_with {
     ($owner:expr, $response:expr) => {{
-        on!($owner, on_close_window, |o| (o.on_close.borrow().clone())());
+        on!($owner, on_close_window, |o| (o.on_close)());
         let w = std::rc::Rc::downgrade($owner);
         $owner.ui.window().on_close_requested(move || {
             if let Some(o) = w.upgrade() {
-                (o.on_close.borrow().clone())();
+                (o.on_close)();
             }
             $response
         });
@@ -109,6 +109,7 @@ pub mod settings_view;
 pub mod theme;
 pub mod tiles;
 pub mod view;
+pub mod words;
 
 #[cfg(test)]
 mod lang_check;

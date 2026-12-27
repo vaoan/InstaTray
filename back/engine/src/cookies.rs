@@ -20,7 +20,7 @@ pub fn find(cookies_dir: &Path, site: Site) -> Option<PathBuf> {
     if let Some(p) = files.iter().find(|p| site.matches_cookie_file(&lower_name(p))) {
         return Some(p.clone());
     }
-    general_export(&files, Site::ALL, site.domains())
+    general_export(&files, Site::values(), site.domains())
 }
 
 /// Cookies for a domain (catch-all sites): the newest *cookie*.txt whose name mentions the domain (nicovideo for
@@ -97,10 +97,13 @@ pub fn line_in<S: AsRef<str>>(line: &str, domains: &[S]) -> bool {
     if let Some(rest) = domain.strip_prefix('.') {
         domain = rest.to_string();
     }
-    domains.iter().any(|d| {
-        let d = d.as_ref();
-        domain == d || domain.ends_with(&format!(".{d}"))
-    })
+    domains.iter().any(|d| is_domain_or_sub(&domain, d.as_ref()))
+}
+
+/// True if the host is the domain or one of its subdomains ("m.youtube.com" for "youtube.com", not
+/// "notyoutube.com").
+pub(crate) fn is_domain_or_sub(host: &str, domain: &str) -> bool {
+    host.strip_suffix(domain).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
 }
 
 /// A cookie line (not a comment, except the "#HttpOnly_" prefix browsers use).

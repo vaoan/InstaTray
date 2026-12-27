@@ -22,14 +22,16 @@ final class PageScan {
             Pattern.compile("<(video|source|iframe|embed|meta|link|base)\\b([^>]*)>", Pattern.CASE_INSENSITIVE);
     private static final Pattern HTML_ATTR =
             Pattern.compile("([\\w:-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'>]+))");
-    private static final Pattern MEDIA_URL = Pattern.compile(
-            "(?:https?:)?//[^\\s<>\"'`()]+?\\.(?:mp4|m4v|mov|webm|m3u8|mpd)(?:\\?[^\\s<>\"'`()]*)?(?=[\\s<>\"'`()]|$)",
-            Pattern.CASE_INSENSITIVE);
+    /** What ends a URL in a page's text (as a class's members): white space, quotes, angle brackets, parentheses. */
+    private static final String DELIMITERS = "\\s<>\"'`()";
+    /** The extension of a video file or stream manifest, with its dot. */
+    private static final String VIDEO_FILE = "\\.(?:mp4|m4v|mov|webm|m3u8|mpd)";
+    private static final Pattern MEDIA_URL = Pattern.compile("(?:https?:)?//[^" + DELIMITERS + "]+?" + VIDEO_FILE
+            + "(?:\\?[^" + DELIMITERS + "]*)?(?=[" + DELIMITERS + "]|$)", Pattern.CASE_INSENSITIVE);
     private static final Pattern JSON_VIDEO = Pattern.compile("\"(contentUrl|embedUrl)\"\\s*:\\s*\"([^\"]+)\"");
     /** Media paths relative to the page: "/media/clip.mp4", './v/index.m3u8'. */
-    private static final Pattern RELATIVE_MEDIA = Pattern.compile(
-            "[\"'](\\.{0,2}/(?!/)[^\\s<>\"'`()]+?\\.(?:mp4|m4v|mov|webm|m3u8|mpd)(?:\\?[^\\s<>\"'`()]*)?)[\"']",
-            Pattern.CASE_INSENSITIVE);
+    private static final Pattern RELATIVE_MEDIA = Pattern.compile("[\"'](\\.{0,2}/(?!/)[^" + DELIMITERS + "]+?" + VIDEO_FILE
+            + "(?:\\?[^" + DELIMITERS + "]*)?)[\"']", Pattern.CASE_INSENSITIVE);
     /** Video attributes of any element: data-video="…", data-hls-src="…", data-mp4="…". */
     private static final Pattern DATA_VIDEO_ATTR = Pattern.compile("\\sdata-(?:video|video-src|video-url|src-video|hls|"
             + "hls-src|hls-url|dash|dash-src|mp4|stream|stream-url|stream-src)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')",

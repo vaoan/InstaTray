@@ -3,13 +3,14 @@
 
 use crate::autostart;
 use crate::cookiefiles::CookieFiles;
-use crate::hosts::{answer, CookieRow, Freed, Many, Once, Residue, SetupHost};
+use crate::hosts::{answer, Many, Once, SetupHost};
 use crate::message::Message;
 use crate::names;
 use crate::opener;
 use crate::platform;
 use crate::prefs::Prefs;
 use crate::queue::DownloadQueue;
+use crate::replies::{AutostartStatus, CookieRow, Freed, Residue};
 use crate::residues::{self, Context};
 use crate::time::now_ms;
 use crate::toolsetup::{self, ToolSetup};
@@ -84,11 +85,11 @@ impl SetupHost for Setup {
         );
     }
 
-    fn autostart(&self, to: Once<autostart::Status>) {
+    fn autostart(&self, to: Once<AutostartStatus>) {
         answer(autostart::current, to);
     }
 
-    fn set_autostart(&self, on: bool, to: Once<autostart::Status>) {
+    fn set_autostart(&self, on: bool, to: Once<AutostartStatus>) {
         answer(
             move || {
                 let status = autostart::set(on);

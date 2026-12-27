@@ -1,7 +1,7 @@
 //! Where the tools are: the app's tool folders (`platform::bin_dirs`), never the caller's PATH (a Finder launch
 //! has a minimal one).
 
-use super::TOOLS;
+use super::{FFMPEG, GALLERY_DL, TOOLS, YT_DLP};
 use crate::platform;
 use instatray_engine::{probe, Tools};
 use std::path::{Path, PathBuf};
@@ -30,7 +30,7 @@ impl Tools for Located {
 }
 
 pub fn locate() -> Located {
-    Located { yt_dlp: find_bin("yt-dlp"), gallery_dl: find_bin("gallery-dl"), ffmpeg: find_bin("ffmpeg") }
+    Located { yt_dlp: find_bin(YT_DLP), gallery_dl: find_bin(GALLERY_DL), ffmpeg: find_bin(FFMPEG) }
 }
 
 /// Download tools not found, empty when all are there.
@@ -56,7 +56,11 @@ fn is_program(p: &Path) -> bool {
 }
 
 pub(super) fn find_brew() -> Option<String> {
-    ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].iter().find(|b| is_program(Path::new(b))).map(ToString::to_string)
+    platform::BREW_BIN_DIRS
+        .iter()
+        .map(|d| Path::new(d).join("brew"))
+        .find(|b| is_program(b))
+        .map(|b| b.to_string_lossy().into_owned())
 }
 
 /// winget.exe is an app-execution alias under WindowsApps: a link that ordinary file checks may not see.

@@ -1,7 +1,7 @@
 //! What one run's output said: files, announced destinations, title, last line, the last lines.
 
 use std::collections::VecDeque;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufReader, Read};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -15,7 +15,6 @@ use crate::progress::{self, Progress, Update};
 static MENTIONED_FILE: LazyLock<Regex> =
     LazyLock::new(|| jre::re(r#"^\[download\] (.+) has already been downloaded$|^\[Fixup\w*\] .* of "(.+)"$"#));
 static TOTAL_FRAGMENTS: LazyLock<Regex> = LazyLock::new(|| jre::re(r"^\[\w+\] Total fragments: (\d{1,6})"));
-const DESTINATION: &str = "[download] Destination: ";
 const MAX_LINES: usize = 400;
 
 pub(crate) struct FetchOutput {
@@ -52,8 +51,9 @@ impl FetchOutput {
     pub(crate) fn read(&mut self, out: &mut dyn Read, l: &mut dyn Listener) {
         let mut r = BufReader::new(out);
         // gallery-dl redraws its progress with "\r", so the output is split on "\r" as well as "\n"
+        let mut segments = jre::Pieces::new(false);
         loop {
-            match read_segment(&mut r) {
+            match segments.next(&mut r) {
                 Ok(Some(line)) => {
                     if !jre::is_blank(&line) {
                         self.take(&line, l);
@@ -61,7 +61,9 @@ impl FetchOutput {
                 }
                 Ok(None) => break,
                 Err(e) => {
-                    self.error = Some(e); // ignored when the run was stopped: killing the tool may end the read so
+                    // never looked at when the run was stopped (`fetch::outcome` checks the stop first): killing the
+                    // tool may end the read with an error
+                    self.error = Some(e);
                     break;
                 }
             }
@@ -150,7 +152,7 @@ impl FetchOutput {
                 self.mentioned.push(f.as_str().to_string());
             }
         }
-        if let Some(d) = line.strip_prefix(DESTINATION) {
+        if let Some(d) = line.strip_prefix(progress::DESTINATION).and_then(|d| d.strip_prefix(' ')) {
             self.announce(jre::trim(d), l);
         }
     }
@@ -193,39 +195,16 @@ fn report(u: &Update, l: &mut dyn Listener) {
     l.progress(u.fraction, &u.speed, &u.eta);
 }
 
-/// Next piece of output ending in "\n" or "\r"; None at end of stream. (UTF-8 never has these bytes inside a
-/// character, so splitting the bytes first and decoding each piece is the same as decoding first.)
-pub(crate) fn read_segment(r: &mut dyn BufRead) -> io::Result<Option<String>> {
-    let mut bytes = Vec::new();
-    loop {
-        let buf = match r.fill_buf() {
-            Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
-        if buf.is_empty() {
-            return Ok((!bytes.is_empty()).then(|| String::from_utf8_lossy(&bytes).into_owned()));
-        }
-        if let Some(i) = buf.iter().position(|&b| b == b'\n' || b == b'\r') {
-            bytes.extend_from_slice(&buf[..i]);
-            r.consume(i + 1);
-            return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
-        }
-        let n = buf.len();
-        bytes.extend_from_slice(buf);
-        r.consume(n);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn segments() {
-        let mut r = io::Cursor::new(" 10%\r 20%\nlast".as_bytes());
-        let got: Vec<Option<String>> = (0..3).map(|_| read_segment(&mut r).unwrap()).collect();
-        assert_eq!(got, vec![Some(" 10%".into()), Some(" 20%".into()), Some("last".into())]);
-        assert_eq!(read_segment(&mut r).unwrap(), None);
+        let mut r = io::Cursor::new(" 10%\r 20%\r\nlast".as_bytes());
+        let mut segments = jre::Pieces::new(false);
+        let got: Vec<Option<String>> = (0..4).map(|_| segments.next(&mut r).unwrap()).collect();
+        assert_eq!(got, vec![Some(" 10%".into()), Some(" 20%".into()), Some(String::new()), Some("last".into())]);
+        assert_eq!(segments.next(&mut r).unwrap(), None);
     }
 }

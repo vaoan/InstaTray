@@ -2,7 +2,7 @@
 //! control channel. Finds the supported links in a text (or in a pasted page), puts the new ones in the queue and
 //! keeps a notice of the ones it left alone, for the window to offer. (Port of LinkIntake.java.)
 
-use crate::hosts::{IntakeHost, Once};
+use crate::hosts::IntakeHost;
 use crate::job::{Notice, NoticeKind};
 use crate::names;
 use crate::prefs::Prefs;
@@ -32,7 +32,7 @@ pub struct LinkIntake {
 impl LinkIntake {
     pub fn new(prefs: Arc<Prefs>, queue: Arc<DownloadQueue>, ui: Arc<dyn Ui>) -> Arc<LinkIntake> {
         let probe = Probe::new(
-            Box::new(|tool: &str| toolsetup::library_python(tool)),
+            Box::new(toolsetup::library_python),
             toolsetup::tool_environment(),
             Box::new(|line: &str| crate::log::write(line)),
         );
@@ -132,10 +132,11 @@ impl LinkIntake {
         let plain = if source { "" } else { text };
         // explicit requests (window field, "Descargar enlace copiado ahora") may use the generic extractor even
         // with embeds off
-        let mut found_links = self.links_in(plain, self.prefs.embeds() || force);
+        let with_embeds = self.prefs.embeds() || force;
+        let mut found_links = self.links_in(plain, with_embeds);
         let html = if source { text } else { rich_html };
         let pv = if html.is_empty() { None } else { Some(links::page_videos(html)) };
-        let from_page = pv.as_ref().map(|p| self.page_links(p, force)).unwrap_or_default();
+        let from_page = pv.as_ref().map(|p| self.page_links(p, with_embeds)).unwrap_or_default();
         found_links.extend(from_page.iter().cloned());
         let mut found = false;
         let mut ignored = Vec::new();
@@ -150,7 +151,7 @@ impl LinkIntake {
                 continue;
             }
             if self.queue.is_done(&link.key) && !force {
-                self.ui.status("Ya descargado: %s %s", &[names::label(&link), links::short_key(&link.key)]);
+                self.ui.status("Ya descargado: %s", &[names::job_name(&link)]);
                 ignored.push(link);
                 continue;
             }
@@ -176,8 +177,9 @@ impl LinkIntake {
 
     /// Links for the videos of a pasted page. What the page itself plays may go to the generic extractor (copying
     /// a page with a video in it is the request); embedded players only through a real extractor unless embeds is
-    /// on, so ad and widget iframes stay out. Falls back to the page's own canonical URL.
-    fn page_links(&self, pv: &PageVideos, force: bool) -> Vec<Link> {
+    /// on (or the request is explicit: `with_embeds`), so ad and widget iframes stay out. Falls back to the page's
+    /// own canonical URL.
+    fn page_links(&self, pv: &PageVideos, with_embeds: bool) -> Vec<Link> {
         if pv.is_empty() {
             return Vec::new();
         }
@@ -185,9 +187,8 @@ impl LinkIntake {
             "Pasted page: {} media, {} players, page {}",
             pv.media.len(),
             pv.players.len(),
-            pv.page.as_deref().unwrap_or("null")
+            pv.page.as_deref().unwrap_or("-")
         ));
-        let with_embeds = self.prefs.embeds() || force;
         let mut l = self.links_in(&pv.media.join("\n"), true);
         l.extend(self.links_in(&pv.players.join("\n"), with_embeds));
         if l.is_empty() {
@@ -200,10 +201,8 @@ impl LinkIntake {
 }
 
 impl IntakeHost for LinkIntake {
-    fn submit(&self, text: &str, on_nothing_found: Once<()>) {
-        if !self.handle(text, true) {
-            on_nothing_found(());
-        }
+    fn submit(&self, text: &str) -> bool {
+        self.handle(text, true)
     }
 
     fn notice(&self) -> Option<Notice> {
@@ -240,21 +239,9 @@ mod tests {
     use crate::cookiefiles::CookieFiles;
     use crate::hosts::QueueHost;
     use crate::job::Status;
+    use crate::testkit::{temp_dir, Said};
     use instatray_engine::Site;
     use std::path::PathBuf;
-
-    #[derive(Default)]
-    struct Said(Mutex<Vec<String>>);
-
-    impl Ui for Said {
-        fn status(&self, es: &str, args: &[String]) {
-            self.0.lock().unwrap().push(format!("{es} {}", args.join(" ")));
-        }
-        fn status_idle(&self) {}
-        fn notify(&self, _: &str, _: &str) {}
-        fn refresh(&self) {}
-        fn refresh_tooltip(&self) {}
-    }
 
     /// The clipboard: (plain text, HTML), whether the helper said it changed, and what was written to it.
     #[derive(Default)]
@@ -300,11 +287,9 @@ mod tests {
 
     /// yt:done0000001 was downloaded before; the clipboard starts with `copied`.
     fn world(name: &str, copied: &str) -> World {
-        let dir = std::env::temp_dir().join(format!("instatray-intake-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir(&format!("intake-{name}"));
         std::fs::write(dir.join("downloaded.txt"), "yt:done0000001\n").unwrap();
-        let prefs = Arc::new(Prefs::memory(crate::settings::Props::new()));
+        let prefs = Arc::new(Prefs::memory(crate::prefs::Props::new()));
         let cookies = Arc::new(CookieFiles::new(prefs.clone(), dir.join("Downloads")));
         let said = Arc::new(Said::default());
         let queue = DownloadQueue::new(&dir, prefs.clone(), cookies, said.clone());
@@ -365,7 +350,7 @@ mod tests {
         w.intake.poll();
         assert_eq!(keys(&w).len(), 1);
         assert_eq!(w.intake.notice().map(|n| n.kind), Some(NoticeKind::ALREADY_DONE));
-        assert!(w.said.0.lock().unwrap().iter().any(|s| s.starts_with("Ya descargado")));
+        assert!(w.said.any("status Ya descargado"));
         w.intake.dismiss_notice();
         assert!(w.intake.notice().is_none());
 
@@ -385,19 +370,14 @@ mod tests {
         w.intake.poll();
         assert!(keys(&w).is_empty(), "the watcher ignores a site turned off");
         // the window's field (force): taken anyway, even what was downloaded before
-        let nothing = Arc::new(AtomicBool::new(false));
-        let n = nothing.clone();
-        w.intake.submit(&format!("{NEW}\n{DONE}"), Box::new(move |()| n.store(true, Ordering::SeqCst)));
+        assert!(w.intake.submit(&format!("{NEW}\n{DONE}")));
         assert_eq!(keys(&w), ["yt:new00000001", "yt:done0000001"]);
-        assert!(!nothing.load(Ordering::SeqCst));
-        let n = nothing.clone();
-        w.intake.submit("hola", Box::new(move |()| n.store(true, Ordering::SeqCst)));
-        assert!(nothing.load(Ordering::SeqCst), "nothing found is said");
+        assert!(!w.intake.submit("hola"), "nothing found is said");
 
         // the tray's "Descargar enlace copiado ahora" with no link copied: the status line says so
         w.board.copy("sin enlaces", "");
         w.intake.download_copied_now();
-        assert!(w.said.0.lock().unwrap().iter().any(|s| s.starts_with("No hay un enlace")));
+        assert!(w.said.any("status No hay un enlace"));
     }
 
     #[test]

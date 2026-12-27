@@ -19,7 +19,7 @@ pub fn summary_line(text: &str, menus: &Menus, shown: usize, total: usize) -> St
 fn summary(p: &Parsed, shown: usize, total: usize) -> String {
     let mut parts: Vec<String> = Vec::new();
     if !p.sites.is_empty() {
-        let names: Vec<String> = p.sites.iter().map(|s| t(names::folder_name(*s))).collect();
+        let names: Vec<String> = p.sites.iter().map(|s| names::display(*s)).collect();
         parts.push(names.join(&t(" o ")));
     }
     for a in &p.authors {
@@ -31,7 +31,7 @@ fn summary(p: &Parsed, shown: usize, total: usize) -> String {
         Some(Since::Week) => parts.push(t("últimos 7 días")),
         Some(Since::Month) => parts.push(t("últimos 30 días")),
         Some(Since::Year) => parts.push(t("último año")),
-        _ => {}
+        Some(Since::All) | None => {}
     }
     if p.missing {
         parts.push(t("video borrado"));

@@ -1,8 +1,8 @@
 //! What the downloads window shows for a row: its buttons, its grey status line, its bar; the chips' and footer's
-//! labels; the notice card's lines; Detalles' text and the row's menu; the quality texts Ajustes and Acciones share
-//! (ported from JobView.java). Pure functions over the front's rows, tested headless.
+//! labels; the notice card's lines; Detalles' text and the row's menu; the quality texts Ajustes and Acciones share.
+//! Pure functions over the front's rows, tested headless.
 
-use crate::{Bar, GlyphKind, MenuEntry, Tone};
+use crate::{words, Bar, GlyphKind, MenuEntry, Tone};
 use instatray_engine::{links, Quality};
 use instatray_shared::job::{Filter, Notice, NoticeKind, Row, Status, ALREADY_THERE};
 use instatray_shared::lang::{self, key, t};
@@ -143,8 +143,8 @@ fn gone(j: &Row) -> bool {
     j.files.is_empty() || j.missing
 }
 
-/// "Borrar archivo" (Acciones, context menu): a finished download whose file is still there.
-pub fn can_delete_file(j: &Row) -> bool {
+/// 🗑's first step ("Borrar archivo"): a finished download whose file is still there.
+fn can_delete_file(j: &Row) -> bool {
     j.status == Status::DONE && !gone(j)
 }
 
@@ -164,7 +164,8 @@ pub enum MenuCmd {
     Act(Action),
     CopyLink,
     Details,
-    None,
+    /// The line between groups: does nothing.
+    Separator,
 }
 
 /// The row's context menu: its buttons' actions, Acciones…, then copying the link and Detalles.
@@ -176,7 +177,7 @@ pub fn row_menu(j: &Row) -> Vec<(MenuCmd, MenuEntry)> {
         .collect();
     menu.extend([
         (MenuCmd::Act(Action::ACTIONS), entry(&t("Acciones…"), false)),
-        (MenuCmd::None, separator()),
+        (MenuCmd::Separator, separator()),
         (MenuCmd::CopyLink, entry(&t("Copiar enlace"), false)),
         (MenuCmd::Details, entry(&t("Detalles"), false)),
     ]);
@@ -192,7 +193,8 @@ pub fn details_text(j: &Row, now: i64, out: &str) -> String {
     if !j.files.is_empty() {
         _ = write!(text, "\n{}", lang::f("Archivo: %s", &[&j.files.join(", ")]));
     }
-    let out = if out.is_empty() { t("(sin salida todavía, o de una sesión anterior)") } else { out.to_string() };
+    let out =
+        if out.is_empty() { t("(sin salida todavía, o de una sesión anterior)") } else { words::output_text(out) };
     _ = write!(text, "\n\n{out}");
     text
 }
@@ -215,13 +217,20 @@ pub fn height_text(h: i32) -> String {
     }
 }
 
+/// The most of a sheet's subject (a file name, a title) it shows.
+const SUBJECT_CHARS: usize = 200;
+
 /// A sheet's texts: the bold question, what it is about (a file name, a title: "" for none), the grey line under.
 pub fn question(headline: String, subject: &str, detail: String) -> crate::Question {
-    crate::Question { headline: headline.into(), subject: names::shorten(subject, 200).into(), detail: detail.into() }
+    crate::Question {
+        headline: headline.into(),
+        subject: names::shorten(subject, SUBJECT_CHARS).into(),
+        detail: detail.into(),
+    }
 }
 
 /// The name of a job's (first) file, "" without one.
-pub fn file_name(j: &Row) -> String {
+fn file_name(j: &Row) -> String {
     j.files.first().map(|f| names::file_name(std::path::Path::new(f))).unwrap_or_default()
 }
 
@@ -283,7 +292,7 @@ pub fn subtitle(j: &Row, queue_position: usize, now: i64, tools_busy: bool) -> (
             format!("{site} · {}", lang::f("reintento en %d s", &[&((j.not_before - now) / 1000).max(1)]))
         }
         Status::QUEUED if tools_busy => format!("{site} · {}", t("actualizando herramientas…")),
-        Status::QUEUED => format!("{site} · {}", lang::f("en cola (%s)", &[&lang::ordinal(queue_position as i64)])),
+        Status::QUEUED => format!("{site} · {}", lang::f("en cola (%s)", &[&words::ordinal(queue_position as i64)])),
         Status::DONE if j.missing => {
             return (GlyphKind::Cross, format!("{} · {}", t("El video ya no está en la carpeta"), ago(j.created, now)));
         }
@@ -305,7 +314,7 @@ pub fn subtitle(j: &Row, queue_position: usize, now: i64, tools_busy: bool) -> (
 }
 
 /// " · publicado 20/12/2026 por horse dentist", " · por …", " · publicado …" or "".
-pub fn posted_by(j: &Row) -> String {
+fn posted_by(j: &Row) -> String {
     match (j.has_published(), j.has_author()) {
         (true, true) => format!(" · {}", lang::f("publicado %s por %s", &[&published_date(&j.published), &j.author])),
         (true, false) => format!(" · {}", lang::f("publicado %s", &[&published_date(&j.published)])),
@@ -315,7 +324,7 @@ pub fn posted_by(j: &Row) -> String {
 }
 
 /// "20261220" -> "20/12/2026" (English: "Dec 20, 2026"); anything else as it is.
-pub fn published_date(yyyymmdd: &str) -> String {
+fn published_date(yyyymmdd: &str) -> String {
     match time::parse_yyyymmdd(yyyymmdd) {
         Some(d) if lang::is_english() => d.strftime("%b %-d, %Y").to_string(),
         Some(d) => d.strftime("%d/%m/%Y").to_string(),
@@ -337,8 +346,7 @@ fn ago(then: i64, now: i64) -> String {
     if min < 48 * 60 {
         return t("ayer");
     }
-    let day = time::local_date(then);
-    day.strftime(if lang::is_english() { "%b %-d" } else { "%d/%m" }).to_string()
+    time::format_local(then, if lang::is_english() { "%b %-d" } else { "%d/%m" })
 }
 
 /// Downloading rows always show a bar; before the tool reports a percentage it sweeps back and forth.
@@ -678,7 +686,7 @@ mod tests {
                 MenuCmd::Act(RETRY),
                 MenuCmd::Act(DELETE),
                 MenuCmd::Act(ACTIONS),
-                MenuCmd::None,
+                MenuCmd::Separator,
                 MenuCmd::CopyLink,
                 MenuCmd::Details
             ]

@@ -1,9 +1,10 @@
-//! Windows: the notification-area icon (`Shell_NotifyIconW`) on a hidden message-only window, its popup menu, the
+//! Windows: the notification-area icon (`Shell_NotifyIconW`) on a hidden top-level window, its popup menu, the
 //! balloon notifications and the clipboard. The message loop runs on the main thread; other threads post work to
 //! it (`WM_APP_RUN`), since icons and menus belong to the thread that made the window. Untested on a real Windows,
 //! like the rest of the Windows half.
 
 use super::{Backend, Clipboard, Events, Line};
+use crate::platform::{wide, APP_NAME};
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -30,6 +31,8 @@ const WM_TRAY: u32 = WM_APP + 1;
 const WM_APP_RUN: u32 = WM_APP + 2;
 const CF_UNICODETEXT: u32 = 13;
 const ID_BASE: usize = 1000;
+/// The clipboard watcher's tick: Windows says nothing by itself, so the sequence number is checked this often.
+const CLIP_TICK_MS: u32 = 1000;
 
 type Job = Box<dyn FnOnce(HWND) + Send>;
 
@@ -44,10 +47,6 @@ struct Shared {
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 static HWND_: AtomicIsize = AtomicIsize::new(0);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 fn copy_into(dst: &mut [u16], s: &str) {
     let w: Vec<u16> = s.encode_utf16().take(dst.len() - 1).collect();
@@ -171,7 +170,7 @@ pub fn run(events: Events, ready: impl FnOnce(Arc<dyn Backend>)) {
         events,
         jobs: Mutex::new(Vec::new()),
         menu: Mutex::new(Vec::new()),
-        tip: Mutex::new("InstaTray".into()),
+        tip: Mutex::new(APP_NAME.into()),
         icon: AtomicIsize::new(0),
     });
     let _ = SHARED.set(shared.clone());
@@ -209,7 +208,7 @@ pub fn run(events: Events, ready: impl FnOnce(Arc<dyn Backend>)) {
         HWND_.store(hwnd as isize, Ordering::Relaxed);
         TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
         add_icon(hwnd, &shared);
-        SetTimer(hwnd, 1, 1000, None);
+        SetTimer(hwnd, 1, CLIP_TICK_MS, None);
         ready(Arc::new(Tray));
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&raw mut msg, std::ptr::null_mut(), 0, 0) > 0 {
@@ -333,7 +332,7 @@ impl Clipboard for WinClipboard {
         if !open_clipboard() {
             return (String::new(), String::new());
         }
-        let (text, html) = unsafe {
+        unsafe {
             let text = read_format(CF_UNICODETEXT)
                 .map(|b| {
                     let w: Vec<u16> =
@@ -345,8 +344,7 @@ impl Clipboard for WinClipboard {
             let html = read_format(fmt).map(|b| html_of(&String::from_utf8_lossy(&b))).unwrap_or_default();
             CloseClipboard();
             (text, html)
-        };
-        (text, html)
+        }
     }
 
     fn write(&self, text: &str) {

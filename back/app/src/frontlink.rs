@@ -5,10 +5,8 @@
 
 use crate::backlink::{Back, BackLink};
 use crate::channel::Handoff;
-use crate::hosts::Many;
 use crate::ops::Event;
 use crate::platform;
-use crate::wire;
 use std::io::BufReader;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -28,10 +26,13 @@ struct Started {
     at: Instant,
 }
 
+/// Told when a front connects or goes away (true = connected), from any thread.
+type OnChange = Box<dyn Fn(bool) + Send + Sync>;
+
 pub struct FrontLink {
     state_dir: PathBuf,
     back: Back,
-    on_change: Many<bool>,
+    on_change: OnChange,
     /// The connected front.
     front: Mutex<Option<Arc<BackLink>>>,
     /// The front this back started, until it connects, or for good.
@@ -143,8 +144,7 @@ fn reap(child: &mut Child) {
 impl Handoff for Arc<FrontLink> {
     /// A first line that is the front's hello: the connection becomes the front's.
     fn take(&self, socket: TcpStream, input: BufReader<TcpStream>, hello: &str) -> bool {
-        let Some(version) = wire::read_hello(hello, wire::FRONT) else { return false };
-        let Ok(link) = BackLink::new(&socket, self.back.clone()) else { return false };
+        let Some((link, version)) = BackLink::accept(&socket, hello, self.back.clone()) else { return false };
         let old = self.front.lock().unwrap().replace(link.clone());
         if let Some(old) = old {
             old.event(Event::Quit); // one interface at a time
@@ -178,12 +178,12 @@ impl Handoff for Arc<FrontLink> {
 // ---------------------------------------------------------------- how the front is started
 
 /// The front's program on macOS (Contents/MacOS/, next to instatray-back) and in cargo's target folder.
-pub const WINDOW_EXE: &str = "instatray-window";
+const WINDOW_EXE: &str = "instatray-window";
 /// The front's program on Windows, next to InstaTray.exe (install.ps1 copies both).
-pub const WINDOW_EXE_WINDOWS: &str = "InstaTrayWindow.exe";
+const WINDOW_EXE_WINDOWS: &str = "InstaTrayWindow.exe";
 
 /// Where the front's program may be, in `dir` (the back's own folder): the installed name first, then cargo's.
-pub fn window_candidates(dir: &Path, windows: bool) -> Vec<PathBuf> {
+fn window_candidates(dir: &Path, windows: bool) -> Vec<PathBuf> {
     if windows {
         vec![dir.join(WINDOW_EXE_WINDOWS), dir.join(format!("{WINDOW_EXE}.exe"))]
     } else {

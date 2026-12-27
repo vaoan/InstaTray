@@ -3,24 +3,20 @@
 
 pub use instatray_shared::channel::{loopback, PORT};
 use std::io::{BufRead, BufReader, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
-fn addr() -> SocketAddr {
-    loopback(PORT)
-}
-
-/// A listener on another loopback port (0 = any free one): the fake back of the front's tests.
+/// A listener on a loopback port: the app's own (PORT), or any free one (0) for the fake backs of the tests.
 pub fn bind(port: u16) -> std::io::Result<TcpListener> {
     TcpListener::bind(loopback(port))
 }
 
 /// The port, for the first copy to run. None when another copy has it: that one was asked to show its window.
 pub fn claim() -> Option<TcpListener> {
-    if let Ok(l) = TcpListener::bind(addr()) {
+    if let Ok(l) = bind(PORT) {
         Some(l)
     } else {
-        if let Ok(mut s) = TcpStream::connect_timeout(&addr(), Duration::from_secs(2)) {
+        if let Ok(mut s) = TcpStream::connect_timeout(&loopback(PORT), Duration::from_secs(2)) {
             let _ = s.write_all(b"\n");
         }
         None

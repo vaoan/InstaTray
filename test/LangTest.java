@@ -32,8 +32,10 @@ public class LangTest {
     static int failures = 0;
 
     public static void main(String[] args) throws IOException {
-        Map<String, String> en = table(Paths.get("lang", "en"));
+        List<String> twice = new ArrayList<>();
+        Map<String, String> en = table(Paths.get("lang", "en"), twice);
         check("tableLoaded", !en.isEmpty(), "no lines in lang/en/*.tsv");
+        check("noDuplicateLines", twice.isEmpty(), "\n  " + String.join("\n  ", twice));
 
         Set<String> used = new HashSet<>();
         List<String> missing = new ArrayList<>();
@@ -64,15 +66,24 @@ public class LangTest {
         }
     }
 
-    /** Spanish → English from every .tsv in dir, as lang.rs `parse` reads them: \n and \t escaped; # comments. */
-    static Map<String, String> table(Path dir) throws IOException {
+    /**
+     * Spanish → English from every .tsv in dir, as lang.rs `parse` reads them: \n and \t escaped; # comments. A
+     * Spanish text with a second line (in the same table or another) goes into twice: which line wins would depend on
+     * the reader (the build scripts refuse it too, back/shared/lang_tables.rs).
+     */
+    static Map<String, String> table(Path dir, List<String> twice) throws IOException {
         Map<String, String> map = new HashMap<>();
+        Map<String, String> from = new HashMap<>();
         for (Path p : files(dir, ".tsv", false)) {
+            String name = p.getFileName().toString();
             for (String line : Files.readAllLines(p, StandardCharsets.UTF_8)) {
                 if (line.isBlank() || line.startsWith("#")) continue;
                 int tab = line.indexOf('\t');
                 if (tab < 0) continue;
-                map.put(unescape(line.substring(0, tab)), unescape(line.substring(tab + 1)));
+                String es = unescape(line.substring(0, tab));
+                String first = from.putIfAbsent(es, name);
+                if (first != null) twice.add(es + " (" + first + ", " + name + ")");
+                map.put(es, unescape(line.substring(tab + 1)));
             }
         }
         return map;
@@ -86,7 +97,7 @@ public class LangTest {
             int tests = code.indexOf("#[cfg(test)]");
             Matcher m = call.matcher(tests < 0 ? code : code.substring(0, tests));
             while (m.find()) {
-                String es = unjava(m.group(1));
+                String es = unescapeLiteral(m.group(1));
                 used.add(es);
                 if (!en.containsKey(es)) missing.add(p.getFileName() + ": " + es);
             }
@@ -107,12 +118,28 @@ public class LangTest {
         return out;
     }
 
+    /** A table cell: \n and \t escaped (nothing else is), in one pass from left to right. */
     static String unescape(String s) {
-        return s.replace("\\n", "\n").replace("\\t", "\t");
+        return unescape(s, false);
     }
 
-    /** The escapes used in the literals. */
-    static String unjava(String s) {
-        return s.replace("\\n", "\n").replace("\\t", "\t").replace("\\\"", "\"").replace("\\\\", "\\");
+    /** A Rust or Slint string literal's text: \n, \t, \" and \\ in one pass, so "\\n" stays a backslash and an n. */
+    static String unescapeLiteral(String s) {
+        return unescape(s, true);
+    }
+
+    static String unescape(String s, boolean literal) {
+        StringBuilder out = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            char next = i + 1 < s.length() ? s.charAt(i + 1) : 0;
+            if (c == '\\' && (next == 'n' || next == 't' || literal && (next == '"' || next == '\\'))) {
+                out.append(next == 'n' ? '\n' : next == 't' ? '\t' : next);
+                i++;
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 }

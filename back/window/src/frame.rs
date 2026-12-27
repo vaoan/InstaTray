@@ -5,7 +5,7 @@ use crate::{theme, tiles};
 use crate::{ActionsWindow, DownloadsWindow, Question, SettingsWindow, Theme};
 use instatray_shared::lang;
 use instatray_shared::prefs::Prefs;
-use slint::{ComponentHandle, Image};
+use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
 
 /// The parts of a window the shared code reaches (each window's generated type has them under the same names).
@@ -131,5 +131,18 @@ impl<O> Sheet<O> {
     pub fn drop_question(&self, ui: &impl Frame) {
         self.answer.borrow_mut().take();
         ui.close_sheet();
+    }
+}
+
+/// A list property differs from these values: a new model always counts as a change (models compare by identity),
+/// and every change repaints the whole window, so what runs after each state replaces only what changed.
+pub fn changed<T: Clone + PartialEq + 'static>(current: &ModelRc<T>, new: &[T]) -> bool {
+    current.row_count() != new.len() || current.iter().zip(new).any(|(a, b)| a != *b)
+}
+
+/// Sets a list property (through `set`) only when it changed.
+pub fn update<T: Clone + PartialEq + 'static>(current: &ModelRc<T>, new: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
+    if changed(current, &new) {
+        set(ModelRc::new(VecModel::from(new)));
     }
 }

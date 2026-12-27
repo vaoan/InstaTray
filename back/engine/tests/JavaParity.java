@@ -73,6 +73,53 @@ public class JavaParity {
                         for (Site s : Site.values()) if (s.matchesCookieFile(x)) b.append(s).append(',');
                         yield "sites=" + b + " in=" + Cookies.lineIn(x, "youtube.com", "x.com") + " isLine=" + Cookies.isCookieLine(x);
                     }
+                    case "site" -> {
+                        Site s = Site.valueOf(x);
+                        yield "engine=" + s.engine() + " label=" + esc(s.label()) + " template=" + esc(s.template())
+                            + " domains=" + list(s.domains()) + " catchAll=" + s.isCatchAll() + " named=" + Site.named().contains(s)
+                            + " ownsHost=" + s.ownsHost("m." + (s.domains().isEmpty() ? "x" : s.domains().get(0)));
+                    }
+                    case "quality" -> {
+                        Quality q = Quality.parse(x);
+                        yield "q=" + q + " height=" + q.height() + " label=" + q.label() + " format=" + esc(q.ytDlpFormat());
+                    }
+                    case "cmd" -> {
+                        // y: "SITE QUALITY FRAGMENTS TAG(- = none) FFMPEG(0/1) COOKIES(0/1)"
+                        String[] o = y.split(" ", -1);
+                        Link l = new Link(Site.valueOf(o[0]), "k:1", x);
+                        Fetch.Request r = new Fetch.Request(l, Path.of("out"), o[3].equals("-") ? null : o[3], null, null,
+                                Quality.parse(o[1]), Integer.parseInt(o[2]));
+                        String ff = o[4].equals("1") ? "bin/ffmpeg" : null;
+                        Tools t = new Tools() {
+                            public String ytDlp() { return "bin/yt-dlp"; }
+                            public String galleryDl() { return "bin/gallery-dl"; }
+                            public String ffmpeg() { return ff; }
+                        };
+                        Path c = o[5].equals("1") ? Path.of("c.txt") : null;
+                        yield "dl=" + list(Fetch.command(r, t, c)) + " ph=" + list(Fetch.plannedHeightCommand(r, t, c))
+                            + " de=" + list(Fetch.detailsCommand(r, t, c));
+                    }
+                    case "classify" -> {
+                        // y: "SITE EXIT"; x: the output, its last line is the tail
+                        String[] o = y.split(" ", -1);
+                        String[] lines = x.split("\n", -1);
+                        Fetch.Result r = Failure.classify(Site.valueOf(o[0]), Integer.parseInt(o[1]), lines[lines.length - 1], x, "T");
+                        yield "outcome=" + r.outcome() + " reason=" + esc(r.reason());
+                    }
+                    case "env" -> {
+                        // x: "yt-dlp|gallery-dl|ffmpeg" paths, "-" = missing; the inherited PATH is left out
+                        String[] o = x.split("\\|", -1);
+                        Tools t = new Tools() {
+                            public String ytDlp() { return o[0].equals("-") ? null : o[0]; }
+                            public String galleryDl() { return o[1].equals("-") ? null : o[1]; }
+                            public String ffmpeg() { return o[2].equals("-") ? null : o[2]; }
+                        };
+                        Map<String, String> env = t.environment();
+                        String path = env.get("PATH"), inherited = Objects.requireNonNullElse(System.getenv("PATH"), "");
+                        if (!inherited.isEmpty() && path.endsWith(inherited)) path = path.substring(0, path.length() - inherited.length());
+                        path = path.replace(System.getProperty("path.separator"), ";");
+                        yield "dirs=" + esc(path) + " utf8=" + env.get("PYTHONUTF8") + " io=" + env.get("PYTHONIOENCODING");
+                    }
                     default -> "?";
                 };
             } catch (RuntimeException e) {

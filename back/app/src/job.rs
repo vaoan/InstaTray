@@ -84,8 +84,7 @@ impl Job {
     }
 
     pub fn status_text(&self) -> String {
-        let s = self.state();
-        status_text(&s, crate::time::now_ms())
+        self.state().status_text(crate::time::now_ms())
     }
 }
 

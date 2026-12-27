@@ -2138,7 +2138,6 @@ dependencies = [
  "instatray-engine",
  "instatray-icon",
  "instatray-shared",
- "jiff",
  "regex",
  "serde_json",
  "windows-sys 0.60.2",
@@ -2146,7 +2145,7 @@ dependencies = [
 
 [[package]]
 name = "instatray-engine"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "libc",
  "regex",

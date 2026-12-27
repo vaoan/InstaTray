@@ -1,11 +1,11 @@
-//! The progress bars' animation clock (ported from Glass.java's shimmerX / sweepX). The window's 40 ms timer turns
+//! The progress bars' animation clock. The window's 40 ms timer turns
 //! the clock into two phases (0..1) for the `Anim` global; the bars place their highlight from them
 //! (widgets.slint's `ProgressBar`: the shimmer from just left of the fill to its end, the block inside the bar).
 
 /// One shimmer pass across a progress bar.
-pub const SHIMMER_MS: i64 = 1800;
+const SHIMMER_MS: i64 = 1800;
 /// One back-and-forth of the indeterminate block.
-pub const SWEEP_MS: i64 = 2000;
+const SWEEP_MS: i64 = 2000;
 /// How often the bars move while a download shows (never otherwise).
 pub const TICK_MS: u64 = 40;
 

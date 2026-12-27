@@ -2,39 +2,69 @@
 //! (Port of Autostart.java.) Windows: a shortcut in the Startup folder (what install.ps1 creates); entries left by
 //! other copies are found in that folder and in the registry's Run key. macOS: a LaunchAgent that opens the .app.
 //! Turning it on leaves exactly one entry, for the copy that is running; off removes every entry.
-//! The parsing and the texts are pure (tested); only current/set touch the system.
+//! The parsing is pure (tested); only current/set touch the system.
 
 use crate::platform;
 use crate::proc;
-pub use instatray_shared::replies::{AutostartState as State, AutostartStatus as Status};
+use crate::replies::{AutostartState as State, AutostartStatus as Status};
 use regex::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// kind: "lnk" (id = the shortcut file), "run" (id = the registry value) or "agent" (id = the plist file).
+/// What kind of login entry, and what its `id` names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A shortcut in the Startup folder; id = the .lnk file.
+    Lnk,
+    /// A value of the registry's Run key; id = its name.
+    Run,
+    /// A LaunchAgent; id = the plist file.
+    Agent,
+}
+
+impl Kind {
+    /// The first field of a `windows_list_command` line.
+    fn parse(tag: &str) -> Option<Kind> {
+        match tag {
+            "lnk" => Some(Kind::Lnk),
+            "run" => Some(Kind::Run),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    pub kind: String,
+    pub kind: Kind,
     pub id: String,
     pub command: String,
 }
 
-pub const RUN_KEY: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-pub const AGENT: &str = "local.instatray.plist";
+/// The Run key under the user's hive (`reg` names it HKCU\…, PowerShell HKCU:\…).
+macro_rules! run_path {
+    () => {
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+    };
+}
+const RUN_KEY: &str = concat!("HKCU\\", run_path!());
+/// The LaunchAgent's label; its file is "<label>.plist".
+const LABEL: &str = "local.instatray";
 
 // ---------------------------------------------------------------- pure
 
 /// Prints "lnk<TAB>file<TAB>target arguments" per Startup shortcut and "run<TAB>name<TAB>command" per Run value.
 pub fn windows_list_command() -> Vec<String> {
-    powershell(
+    powershell(concat!(
         "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'SilentlyContinue'; \
          $sh = New-Object -ComObject WScript.Shell; \
          Get-ChildItem ([Environment]::GetFolderPath('Startup')) -Filter *.lnk | ForEach-Object { \
          $s = $sh.CreateShortcut($_.FullName); \"lnk`t$($_.FullName)`t$($s.TargetPath) $($s.Arguments)\" }; \
-         $k = Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'; \
+         $k = Get-ItemProperty 'HKCU:\\",
+        run_path!(),
+        "'; \
          if ($k) { $k.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { \
          \"run`t$($_.Name)`t$($_.Value)\" } }",
-    )
+    ))
 }
 
 /// Creates Startup\InstaTray.lnk from the `IT_EXE` / `IT_ICO` environment variables (no quoting issues).
@@ -73,10 +103,10 @@ pub fn parse_windows(output: &str) -> Vec<Entry> {
         .lines()
         .filter_map(|line| {
             let f: Vec<&str> = line.splitn(3, '\t').collect();
-            if f.len() < 3 || !(f[0] == "lnk" || f[0] == "run") || !opens_instatray(f[2]) {
+            if f.len() < 3 || !opens_instatray(f[2]) {
                 return None;
             }
-            Some(Entry { kind: f[0].into(), id: f[1].into(), command: f[2].trim().into() })
+            Some(Entry { kind: Kind::parse(f[0])?, id: f[1].into(), command: f[2].trim().into() })
         })
         .collect()
 }
@@ -88,7 +118,7 @@ pub fn agent_plist(app: &str) -> String {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
          <plist version=\"1.0\">\n\
-         <dict>\n  <key>Label</key><string>local.instatray</string>\n  <key>ProgramArguments</key>\n  \
+         <dict>\n  <key>Label</key><string>{LABEL}</string>\n  <key>ProgramArguments</key>\n  \
          <array><string>/usr/bin/open</string><string>{path}</string></array>\n  <key>RunAtLoad</key><true/>\n\
          </dict>\n</plist>\n"
     )
@@ -157,7 +187,7 @@ fn mine() -> Option<String> {
 }
 
 fn agent_file() -> PathBuf {
-    platform::home().join("Library/LaunchAgents").join(AGENT)
+    platform::launch_agents_dir(platform::home()).join(format!("{LABEL}.plist"))
 }
 
 fn entries() -> Vec<Entry> {
@@ -167,7 +197,7 @@ fn entries() -> Vec<Entry> {
     let agent = agent_file();
     let Ok(text) = std::fs::read_to_string(&agent) else { return Vec::new() };
     match agent_app(&text) {
-        Some(app) => vec![Entry { kind: "agent".into(), id: agent.to_string_lossy().into(), command: app }],
+        Some(app) => vec![Entry { kind: Kind::Agent, id: agent.to_string_lossy().into(), command: app }],
         None => Vec::new(),
     }
 }
@@ -181,7 +211,7 @@ pub fn current() -> Status {
 pub fn set(on: bool) -> Status {
     let Some(mine) = mine() else { return Status::of(State::UNAVAILABLE) };
     for e in entries() {
-        if e.kind == "run" {
+        if e.kind == Kind::Run {
             let _ = proc::run(&platform::strings(&["reg", "delete", RUN_KEY, "/v", &e.id, "/f"]), &[]);
         } else {
             let _ = std::fs::remove_file(&e.id);
@@ -212,6 +242,7 @@ mod tests {
                    run\tOther\tC:\\x.exe\r\nrun\tIT\t\"C:\\New\\instatray.exe\"\r\njunk\n";
         let e = parse_windows(out);
         assert_eq!(e.len(), 2);
+        assert_eq!((e[0].kind, e[1].kind), (Kind::Lnk, Kind::Run));
         assert_eq!(target(&e[0].command), "C:\\Old\\InstaTray.jar");
         assert_eq!(target(&e[1].command), "C:\\New\\instatray.exe");
         assert_eq!(status(&e, Some("c:/new/InstaTray.exe"), true).state, State::OTHER);
@@ -219,12 +250,21 @@ mod tests {
         assert_eq!(status(&[], Some("x"), true).state, State::OFF);
         assert_eq!(status(&e, None, true).state, State::UNAVAILABLE);
         assert!(windows_create_command().last().unwrap().len() > 100);
+        let encoded = crate::b64::decode(windows_list_command().last().unwrap());
+        let units: Vec<u16> = encoded.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let script = String::from_utf16(&units).unwrap();
+        assert!(
+            script.contains("Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'; if"),
+            "{script}"
+        );
+        assert_eq!(RUN_KEY, "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run");
     }
 
     #[test]
     fn mac_agent() {
         let p = agent_plist("/Users/me/Applications/A&B/InstaTray.app");
         assert!(p.contains("A&amp;B"));
+        assert!(p.contains("<key>Label</key><string>local.instatray</string>"));
         assert_eq!(agent_app(&p).as_deref(), Some("/Users/me/Applications/A&B/InstaTray.app"));
         assert_eq!(agent_app("<string>nothing</string>"), None);
         assert_eq!(

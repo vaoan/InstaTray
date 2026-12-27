@@ -184,12 +184,8 @@ pub fn delete(files: &[PathBuf], c: &Context, log: &dyn Fn(&str)) -> (u64, u64) 
 /// Linux say how many names a file has; on Windows every file counts its size (no "Ver" links are made there).
 pub fn freed_by(p: &Path) -> u64 {
     let Ok(m) = std::fs::symlink_metadata(p) else { return 0 };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if m.nlink() > 1 {
-            return 0;
-        }
+    if crate::platform::link_count(&m) > 1 {
+        return 0;
     }
     m.len()
 }
@@ -215,10 +211,7 @@ mod tests {
     }
 
     fn tree(name: &str) -> Tree {
-        let d = std::env::temp_dir().join(format!("instatray-residue-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        Tree(normalize(&d))
+        Tree(normalize(&crate::testkit::temp_dir(&format!("residue-{name}"))))
     }
 
     fn touch(p: &Path) {

@@ -20,6 +20,7 @@ pub(crate) fn delete_partials(destinations: &[String], fragments: u32, l: &mut d
             match fs::remove_file(&candidate) {
                 Ok(()) => l.log(&format!("Deleted partial {candidate}")),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                // the system's words (Java logs the JDK's exception)
                 Err(e) => l.log(&format!("ERROR deleting {candidate}: {e}")),
             }
         }
@@ -62,9 +63,9 @@ pub(crate) fn low_on_space(usable_bytes: i64, biggest_file: i64) -> bool {
 }
 
 /// `low_on_space` for the output folder and the files the run worked on; false when the space can't be read.
-pub(crate) fn low_on_space_in(out_dir: &Path, destinations: &[String]) -> bool {
+pub(crate) fn low_on_space_in(out_dir: &Path, files: &[String]) -> bool {
     let mut biggest = 0i64;
-    for d in destinations {
+    for d in files {
         for f in [d.clone(), format!("{d}.part")] {
             if let Ok(m) = fs::metadata(&f) {
                 if m.is_file() {

@@ -8,7 +8,7 @@ use crate::lang;
 use crate::names;
 use crate::query::Sort;
 use instatray_engine::{Quality, Site};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub trait BackPrefs {
@@ -100,11 +100,26 @@ fn log_line(p: &Prefs, k: &str) -> Option<String> {
             (key::COOKIES, site) => format!(
                 "Cookies of {} -> {}",
                 site.name(),
-                p.chosen_cookies(site).map_or_else(|| "Downloads".into(), |f| Path::new(&f).display().to_string())
+                p.chosen_cookies(site).map_or_else(|| "Downloads".into(), |f| f.display().to_string())
             ),
             _ => return None,
         },
     })
+}
+
+/// settings.properties keys only the back keeps (not choices: the front never sees them).
+pub mod back_key {
+    /// When the site tools were last upgraded, ms since the epoch (its old name stays: it covers both tools now).
+    pub const UPGRADED_AT: &str = "ytdlpUpgradedAt";
+}
+
+/// When the site tools were last upgraded (ms since the epoch), 0 = never.
+pub fn upgraded_at() -> i64 {
+    crate::settings::load().get(back_key::UPGRADED_AT).and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+pub fn set_upgraded_at(ms: i64) {
+    crate::settings::save(back_key::UPGRADED_AT, Some(&ms.to_string()));
 }
 
 /// "on" / "off", as the log says a switch went.
@@ -119,6 +134,7 @@ pub fn on_off(on: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use std::sync::Mutex;
 
     #[test]

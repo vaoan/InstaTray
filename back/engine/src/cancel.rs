@@ -2,7 +2,7 @@
 //! every call that runs a tool and calls `cancel()` on a clone of it from anywhere. The waiting side wakes at once
 //! (no polling).
 
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 #[derive(Clone, Default, Debug)]
@@ -55,7 +55,7 @@ impl Cancel {
     }
 
     fn lock(&self) -> MutexGuard<'_, bool> {
-        self.0.cancelled.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0.cancelled)
     }
 
     /// Wakes the waiters so they look at their `done` condition again (it is no cancel request).
@@ -81,10 +81,15 @@ impl Cancel {
                     if now >= d {
                         return Some(Stop::TimedOut);
                     }
-                    g = self.0.changed.wait_timeout(g, d - now).unwrap_or_else(std::sync::PoisonError::into_inner).0;
+                    g = self.0.changed.wait_timeout(g, d - now).unwrap_or_else(PoisonError::into_inner).0;
                 }
-                None => g = self.0.changed.wait(g).unwrap_or_else(std::sync::PoisonError::into_inner),
+                None => g = self.0.changed.wait(g).unwrap_or_else(PoisonError::into_inner),
             }
         }
     }
+}
+
+/// The mutex's value, also when a thread panicked holding it (the values guarded in this crate stay usable).
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }

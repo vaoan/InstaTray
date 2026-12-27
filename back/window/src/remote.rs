@@ -1,4 +1,4 @@
-//! The front's side of the channel (PROTOCOL.md; port of RemoteHost.java): everything the windows show comes
+//! The front's side of the channel (PROTOCOL.md): everything the windows show comes
 //! from the back's last "state", everything they do is a request. Nothing here blocks the UI: replies arrive on
 //! the reader thread and their callbacks run on the UI thread through `Dispatch`.
 //!
@@ -15,7 +15,7 @@ use instatray_shared::prefs::{self, key, Prefs, Props};
 use instatray_shared::query::Request;
 use instatray_shared::replies::{AudioResult, AutostartStatus, CookieRow, Freed, Inspection, Residue};
 use instatray_shared::wire::{self, Obj};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -61,10 +61,9 @@ fn sent_prefs(remote: Weak<Remote>) -> Prefs {
     let prefs = Prefs::memory(Props::new());
     prefs.on_change(move |key| {
         if let Some(r) = remote.upgrade() {
-            // None: back to the default. The mirror has nothing to change: Prefs shows it; the back's labels (the
-            // folder) follow
+            // None: back to the default. The mirror has nothing to change: Prefs already shows it
             let value = r.prefs.snapshot().get(key).cloned();
-            r.local_change(Op::Set, json!({"key": key, "value": value}), |_| {});
+            r.local_change(Op::Set, wire::setting(key, value.as_deref()), |_| {});
         }
     });
     prefs
@@ -115,7 +114,10 @@ impl Remote {
         let mut line = String::new();
         reader.read_line(&mut line).ok()?;
         s.set_read_timeout(None).ok()?;
-        wire::read_hello(&line, wire::BACK)?;
+        let version = wire::read_hello(&line, wire::BACK)?;
+        if version != wire::VERSION {
+            eprintln!("InstaTray front: the back speaks protocol {version}, this front {}", wire::VERSION);
+        }
         Some(Remote::build(Some(s), None, Some(reader), dispatch))
     }
 
@@ -151,7 +153,7 @@ impl Remote {
                         }
                         continue;
                     }
-                    let id = wire::num(&m, "id", 0);
+                    let id = wire::read_id(&m);
                     let reply = me.waiting.lock().unwrap().remove(&id);
                     if let Some(mut reply) = reply {
                         if !reply(m) {
@@ -207,8 +209,8 @@ impl Remote {
     /// Offline: the reply goes to whoever waits for it, at once.
     fn answer_offline(&self, m: &Value) -> bool {
         let (Some(answer), Value::Object(req)) = (&self.offline, m) else { return false };
-        let id = wire::num(req, "id", 0);
-        let Some(op) = Op::parse(wire::str_or(req, "op", "")) else { return true };
+        let (id, name) = wire::read_request(req);
+        let Some(op) = Op::parse(name) else { return true };
         let Some(reply) = answer(op, req) else { return true };
         let waiting = self.waiting.lock().unwrap().remove(&id);
         if let Some(mut w) = waiting {
@@ -217,31 +219,32 @@ impl Remote {
         true
     }
 
-    fn request(&self, op: Op, fields: Value) -> (i64, Value) {
+    fn request(&self, op: Op, fields: Obj) -> (i64, Value) {
         let id = self.ids.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut m = wire::obj(json!({"id": id, "op": op.name()}));
-        if let Value::Object(f) = fields {
-            m.extend(f);
-        }
-        (id, Value::Object(m))
+        (id, wire::request(id, op, fields))
     }
 
     /// Fire and forget (the back still answers; nobody waits for it). The request's id.
-    fn send(&self, op: Op, fields: Value) -> i64 {
+    fn send(&self, op: Op, fields: Obj) -> i64 {
         let (id, m) = self.request(op, fields);
         self.write(&m);
         id
     }
 
-    /// Each reply to `on_reply` on the UI thread; a multi request ends with the reply that says "end".
-    fn ask(&self, op: Op, fields: Value, multi: bool, on_reply: impl FnMut(Obj) + Send + 'static) {
+    /// Each reply to `on_reply` on the UI thread; a multi request ends with the reply that says "end", any request
+    /// with an "error" (logged: the back didn't know the op).
+    fn ask(&self, op: Op, fields: Obj, multi: bool, on_reply: impl FnMut(Obj) + Send + 'static) {
         let (id, m) = self.request(op, fields);
         let dispatch = self.dispatch.clone();
         let on_reply = Arc::new(Mutex::new(on_reply));
         self.waiting.lock().unwrap().insert(
             id,
             Box::new(move |reply: Obj| {
-                let done = !multi || wire::boolean(&reply, "end", false);
+                let error = wire::read_error(&reply);
+                if let Some(e) = error {
+                    eprintln!("InstaTray front: the back answered {}: {e}", op.name());
+                }
+                let done = !multi || wire::is_end(&reply) || error.is_some();
                 let f = on_reply.clone();
                 dispatch(Box::new(move || (f.lock().unwrap())(reply)));
                 done
@@ -253,13 +256,7 @@ impl Remote {
     }
 
     /// One reply, read with `read`, to `answer` on the UI thread.
-    fn ask_once<T: 'static>(
-        &self,
-        op: Op,
-        fields: Value,
-        read: fn(&Obj) -> T,
-        answer: impl FnOnce(T) + Send + 'static,
-    ) {
+    fn ask_once<T: 'static>(&self, op: Op, fields: Obj, read: fn(&Obj) -> T, answer: impl FnOnce(T) + Send + 'static) {
         let mut a = Some(answer);
         self.ask(op, fields, false, move |m| {
             if let Some(a) = a.take() {
@@ -270,7 +267,7 @@ impl Remote {
 
     /// A change the window shows at once: sent, the mirror changed to match (a state that left before it is not
     /// applied over it), and a state asked for behind it.
-    fn local_change(self: &Arc<Self>, op: Op, fields: Value, change: impl FnOnce(&mut Mirror)) {
+    fn local_change(self: &Arc<Self>, op: Op, fields: Obj, change: impl FnOnce(&mut Mirror)) {
         let id = self.send(op, fields);
         {
             let mut m = self.mirror.lock().unwrap();
@@ -284,8 +281,8 @@ impl Remote {
 
     /// A state request with the window's filter: (its id, the line).
     fn state_request(&self) -> (i64, Value) {
-        let filter = wire::filter(&self.query.lock().unwrap());
-        self.request(Op::State, json!({"filter": filter}))
+        let fields = wire::with_filter(&self.query.lock().unwrap());
+        self.request(Op::State, fields)
     }
 
     pub(crate) fn apply_state(&self, id: i64, m: &Obj) {
@@ -367,90 +364,93 @@ impl Remote {
     }
 
     /// An action whose effect the window shows: sent, then a state right behind it (the back answers in order).
-    fn act(self: &Arc<Self>, op: Op, fields: Value) {
+    fn act(self: &Arc<Self>, op: Op, fields: Obj) {
         self.send(op, fields);
         self.refresh();
     }
 
     // ---------------------------------------------------------------- the list (QueueHost)
 
-    /// delta: -1 up, 1 down, None = to the top.
-    pub fn move_job(self: &Arc<Self>, job: u64, delta: Option<i32>) {
-        let delta = delta.map_or_else(|| "top".into(), Value::from);
-        self.act(Op::Move, json!({"job": job, "delta": delta}));
+    /// First in the queue.
+    pub fn move_to_top(self: &Arc<Self>, job: u64) {
+        self.act(Op::Move, wire::move_to_top(job));
     }
 
     pub fn cancel(self: &Arc<Self>, job: u64) {
-        self.act(Op::Cancel, json!({"job": job}));
+        self.act(Op::Cancel, wire::job_ref(job));
     }
 
     /// Cancels the download in progress and takes the waiting ones out of the list.
     pub fn cancel_all(self: &Arc<Self>) {
-        self.act(Op::CancelAll, json!({}));
+        self.act(Op::CancelAll, Obj::new());
     }
 
     pub fn retry(self: &Arc<Self>, job: u64) {
-        self.act(Op::Retry, json!({"job": job}));
+        self.act(Op::Retry, wire::job_ref(job));
     }
 
     /// Takes a waiting or finished row out of the list (never its files).
     pub fn remove(self: &Arc<Self>, job: u64) {
-        self.act(Op::Remove, json!({"job": job}));
+        self.act(Op::Remove, wire::job_ref(job));
     }
 
     pub fn remove_finished(self: &Arc<Self>, jobs: &[u64]) {
-        self.act(Op::RemoveFinished, json!({"jobs": jobs}));
+        self.act(Op::RemoveFinished, wire::job_ids(jobs));
     }
 
     pub fn set_paused(self: &Arc<Self>, on: bool) {
-        self.local_change(Op::Set, json!({"key": key::PAUSED, "value": on.to_string()}), |m| m.paused = on);
+        self.local_change(Op::Set, wire::setting(key::PAUSED, Some(&on.to_string())), |m| m.paused = on);
     }
 
     /// Re-checks finished rows' files (missing, bytes in later states).
     pub fn check_files(&self) {
-        self.send(Op::CheckFiles, json!({}));
+        self.send(Op::CheckFiles, Obj::new());
     }
 
     /// Deletes the download's files for good (not to the Trash); the row stays, shown as gone.
     pub fn delete_files(self: &Arc<Self>, job: u64) {
-        self.act(Op::DeleteFiles, json!({"job": job}));
+        self.act(Op::DeleteFiles, wire::job_ref(job));
     }
 
     /// Deletes the download's files and downloads the link again with the current settings.
     pub fn redownload(self: &Arc<Self>, job: u64) {
-        self.act(Op::Redownload, json!({"job": job}));
+        self.act(Op::Redownload, wire::job_ref(job));
     }
 
     /// "Ver" / "Abrir página": a file or a web address, opened by the back.
     pub fn open(&self, target: &str) {
-        self.send(Op::Open, json!({"url": target}));
+        self.send(Op::Open, wire::url(target));
     }
 
-    /// "Mostrar en Finder / carpeta", by the back.
-    pub fn reveal(&self, file: &Path) {
-        self.send(Op::Reveal, json!({"path": file.to_string_lossy()}));
+    /// "Mostrar en Finder / carpeta", by the back (a path as the rows carry it, like `open`'s).
+    pub fn reveal(&self, file: &str) {
+        self.send(Op::Reveal, wire::path(Path::new(file)));
     }
 
     /// The back's videos folder, where it is.
     pub fn open_folder(&self) {
-        self.send(Op::OpenFolder, json!({}));
+        self.send(Op::OpenFolder, Obj::new());
     }
 
     /// The tool output of a row, for Detalles (asked only while Detalles shows it).
     pub fn output(&self, job: u64, answer: impl FnOnce(String) + Send + 'static) {
-        self.ask_once(Op::Output, json!({"job": job}), |m| wire::str_or(m, "text", "").to_string(), answer);
+        self.ask_once(Op::Output, wire::job_ref(job), wire::read_text, answer);
     }
 
     // ---------------------------------------------------------------- links coming in (IntakeHost)
 
-    /// Downloads every link in text (re-downloads allowed); the back answers only when it found none.
+    /// Downloads every link in text (re-downloads allowed); `on_nothing_found` when the back found no link in it.
     pub fn submit(self: &Arc<Self>, text: &str, on_nothing_found: impl FnOnce() + Send + 'static) {
-        self.ask_once(Op::Submit, json!({"text": text}), |_| (), |()| on_nothing_found());
+        self.ask_once(Op::Submit, wire::text(text), wire::read_found, |found| {
+            if !found {
+                on_nothing_found();
+            }
+        });
         self.refresh();
     }
 
     fn clear_notice(self: &Arc<Self>, op: Op) {
-        self.local_change(op, json!({}), |m| m.notice = None);
+        self.local_change(op, Obj::new(), |m| m.notice = None);
     }
 
     /// Downloads the notice's links and clears it.
@@ -464,14 +464,14 @@ impl Remote {
 
     /// Puts text on the clipboard without the back's watcher downloading it (the back sets it).
     pub fn copy(&self, text: &str) {
-        self.send(Op::Copy, json!({"text": text}));
+        self.send(Op::Copy, wire::text(text));
     }
 
     // ---------------------------------------------------------------- Acciones (ActionsHost)
 
     /// Twice: first with `planned_height` -1 (the file is known), then with the site's answer.
     pub fn inspect(&self, job: u64, mut answer: impl FnMut(Inspection) + Send + 'static) {
-        self.ask(Op::Inspect, json!({"job": job}), true, move |m| {
+        self.ask(Op::Inspect, wire::job_ref(job), true, move |m| {
             if m.contains_key("exists") {
                 answer(wire::read_inspection(&m));
             }
@@ -479,35 +479,34 @@ impl Remote {
     }
 
     pub fn extract_audio(&self, job: u64, answer: impl FnOnce(AudioResult) + Send + 'static) {
-        self.ask_once(Op::ExtractAudio, json!({"job": job}), wire::read_audio, answer);
+        self.ask_once(Op::ExtractAudio, wire::job_ref(job), wire::read_audio, answer);
     }
 
     // ---------------------------------------------------------------- Ajustes (SetupHost)
 
     pub fn cookie_rows(&self, answer: impl FnOnce(Vec<CookieRow>) + Send + 'static) {
-        self.ask_once(Op::CookieRows, json!({}), wire::read_cookie_rows, answer);
+        self.ask_once(Op::CookieRows, Obj::new(), wire::read_cookie_rows, answer);
     }
 
     pub fn find_residue(&self, answer: impl FnOnce(Residue) + Send + 'static) {
-        self.ask_once(Op::FindResidue, json!({}), wire::read_residue, answer);
+        self.ask_once(Op::FindResidue, Obj::new(), wire::read_residue, answer);
     }
 
-    /// What was freed, as text (the back re-checks every path).
+    /// Deletes the residue found; the answer is what was freed (the back re-checks every path).
     pub fn delete_residue(&self, residue: &Residue, answer: impl FnOnce(Freed) + Send + 'static) {
-        let files: Vec<String> = residue.files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-        self.ask_once(Op::DeleteResidue, json!({"files": files}), wire::read_freed, answer);
+        self.ask_once(Op::DeleteResidue, wire::files(&residue.files), wire::read_freed, answer);
     }
 
     pub fn autostart(&self, answer: impl FnOnce(AutostartStatus) + Send + 'static) {
-        self.ask_once(Op::Autostart, json!({}), wire::read_autostart, answer);
+        self.ask_once(Op::Autostart, Obj::new(), wire::read_autostart, answer);
     }
 
     pub fn set_autostart(&self, on: bool, answer: impl FnOnce(AutostartStatus) + Send + 'static) {
-        self.ask_once(Op::SetAutostart, json!({"on": on}), wire::read_autostart, answer);
+        self.ask_once(Op::SetAutostart, wire::on(on), wire::read_autostart, answer);
     }
 
     pub fn missing_tools(&self, answer: impl FnOnce(Vec<String>) + Send + 'static) {
-        self.ask_once(Op::MissingTools, json!({}), |m| wire::strings(m, "tools"), answer);
+        self.ask_once(Op::MissingTools, Obj::new(), wire::read_tools, answer);
     }
 
     /// Installs or upgrades the tools: progress lines (worded where they are shown), then done.
@@ -517,13 +516,13 @@ impl Remote {
         done: impl FnOnce() + Send + 'static,
     ) {
         let mut done = Some(done);
-        self.ask(Op::InstallTools, json!({}), true, move |m| {
-            if wire::boolean(&m, "end", false) {
+        self.ask(Op::InstallTools, Obj::new(), true, move |m| {
+            if wire::is_end(&m) || wire::read_error(&m).is_some() {
                 if let Some(d) = done.take() {
                     d();
                 }
             } else {
-                progress(wire::read_message(m.get("progress")));
+                progress(wire::read_progress(&m));
             }
         });
     }
@@ -534,6 +533,7 @@ pub mod tests {
     use super::*;
     use instatray_engine::Site;
     use instatray_shared::job::Filter;
+    use serde_json::json;
     use std::io::BufRead;
     use std::net::TcpListener;
     use std::sync::mpsc;
@@ -549,7 +549,7 @@ pub mod tests {
 
     impl FakeBack {
         pub fn start(state: Obj) -> FakeBack {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let listener = TcpListener::bind(channel::loopback(0)).unwrap();
             let port = listener.local_addr().unwrap().port();
             let requests = Arc::new(Mutex::new(Vec::new()));
             let (events, ev_rx) = mpsc::channel::<String>();
@@ -671,12 +671,12 @@ pub mod tests {
 
         // actions, each with its fields
         let first = r.mirror.lock().unwrap().queue[0];
-        r.move_job(first, None);
+        r.move_to_top(first);
         r.remove_finished(&[4, 5]);
         r.prefs().set_watching(false);
         r.set_paused(true);
         assert!(r.mirror.lock().unwrap().paused, "shown at once");
-        r.reveal(Path::new("/v/a.mp4"));
+        r.reveal("/v/a.mp4");
         wait_until("requests", || back.ops().contains(&"reveal".to_string()));
         let reqs = back.requests.lock().unwrap().clone();
         let find = |op: &str| reqs.iter().find(|m| wire::str_or(m, "op", "") == op).cloned().unwrap();
@@ -728,9 +728,34 @@ pub mod tests {
         wait_until("closed", || closed.load(Ordering::SeqCst));
     }
 
+    /// Every request ends in `waiting` once answered: a found link, a found nothing, an error.
+    #[test]
+    fn answers_end_their_requests() {
+        let r = Remote::offline(
+            &Obj::new(),
+            Request::default(),
+            Box::new(|op, m| match op {
+                Op::Submit => Some(wire::found(wire::read_text(m) == "https://youtu.be/a")),
+                Op::InstallTools | Op::Inspect => Some(wire::error("unknown op")),
+                _ => None,
+            }),
+        );
+        let said = Arc::new(Mutex::new(Vec::<String>::new()));
+        let s = said.clone();
+        r.submit("https://youtu.be/a", move || s.lock().unwrap().push("nothing in a link".into()));
+        let s = said.clone();
+        r.submit("hola", move || s.lock().unwrap().push("nothing found".into()));
+        let (s, s2) = (said.clone(), said.clone());
+        r.install_tools(move |p| s.lock().unwrap().push(p.text()), move || s2.lock().unwrap().push("done".into()));
+        let s = said.clone();
+        r.inspect(1, move |_| s.lock().unwrap().push("inspected".into()));
+        assert_eq!(*said.lock().unwrap(), ["nothing found", "done"]);
+        assert!(r.waiting.lock().unwrap().is_empty(), "nothing left waiting");
+    }
+
     #[test]
     fn nobody_listening() {
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = TcpListener::bind(channel::loopback(0)).unwrap().local_addr().unwrap().port();
         assert!(Remote::connect(port, Arc::new(|t: Task| t())).is_none());
     }
 

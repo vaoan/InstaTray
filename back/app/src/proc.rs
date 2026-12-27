@@ -1,6 +1,7 @@
 //! Running other programs: to the end for their answer, or started and left alone. (Port of Proc.java.)
-//! Every short process the app runs goes through here; the long-running ones with live output (the download
-//! tools, ffmpeg, the native helper, the front) have their own code.
+//! Every process the app starts is made by `command` (no console window flashing up on Windows); the short ones
+//! also run here, the long-running ones with live output (the native helper, ffmpeg's encoders) take the command
+//! and wire their own pipes. The download tools are the engine's.
 
 use std::io::{self, BufRead, BufReader};
 use std::process::{Command, Stdio};

@@ -1,6 +1,8 @@
 //! Build-time icon files (build.sh):
 //!   instatray-icon iconset DIR   PNG set for iconutil (16…512 pt, @1x and @2x)
 //!   instatray-icon ico FILE      Windows icon: the idle tile at 16…256 px, PNG-compressed (Vista and later)
+//! and for the repository's pictures of the icons:
+//!   instatray-icon sheet DIR     icon-states.png and icon-palettes.png
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -10,8 +12,9 @@ fn main() -> ExitCode {
     let result = match args.as_slice() {
         [cmd, dir] if cmd == "iconset" => iconset(Path::new(dir)),
         [cmd, file] if cmd == "ico" => std::fs::write(file, ico(&[16, 24, 32, 48, 64, 128, 256])),
+        [cmd, dir] if cmd == "sheet" => sheet(Path::new(dir)),
         _ => {
-            eprintln!("usage: instatray-icon iconset DIR | ico FILE");
+            eprintln!("usage: instatray-icon iconset DIR | ico FILE | sheet DIR");
             return ExitCode::from(2);
         }
     };
@@ -31,6 +34,12 @@ fn iconset(dir: &Path) -> std::io::Result<()> {
         std::fs::write(dir.join(format!("icon_{size}x{size}@2x.png")), instatray_icon::render_idle(size * 2))?;
     }
     Ok(())
+}
+
+fn sheet(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join("icon-states.png"), instatray_icon::sheet::states())?;
+    std::fs::write(dir.join("icon-palettes.png"), instatray_icon::sheet::palettes())
 }
 
 /// ICONDIR + one ICONDIRENTRY per size + the PNGs, little-endian.

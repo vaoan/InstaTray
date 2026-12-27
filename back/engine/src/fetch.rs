@@ -12,8 +12,7 @@ use std::time::Duration;
 
 use regex::Regex;
 
-use crate::cancel::Stop;
-pub use crate::cancel::{Cancel, Cancelled};
+use crate::cancel::{Cancel, Cancelled, Stop};
 use crate::commands;
 use crate::cookie_copy::CookieCopy;
 use crate::engine::Engine;
@@ -128,26 +127,14 @@ pub trait Listener {
     fn log(&mut self, _message: &str) {}
 }
 
-#[expect(non_camel_case_types, reason = "SCREAMING names, as Java's enum")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Outcome {
-    DONE,
-    FAILED,
-    FAILED_PERMANENT,
-    CANCELLED,
-}
-
-impl Outcome {
-    pub const ALL: &'static [Outcome] =
-        &[Outcome::DONE, Outcome::FAILED, Outcome::FAILED_PERMANENT, Outcome::CANCELLED];
-
-    pub fn name(&self) -> &'static str {
-        match self {
-            Outcome::DONE => "DONE",
-            Outcome::FAILED => "FAILED",
-            Outcome::FAILED_PERMANENT => "FAILED_PERMANENT",
-            Outcome::CANCELLED => "CANCELLED",
-        }
+named_enum! {
+    #[expect(non_camel_case_types, reason = "SCREAMING names, as Java's enum")]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum Outcome {
+        DONE,
+        FAILED,
+        FAILED_PERMANENT,
+        CANCELLED,
     }
 }
 
@@ -194,9 +181,10 @@ pub fn run(r: &Request, tools: &dyn Tools, l: &mut dyn Listener, cancel: &Cancel
             // _cookies lives until the tool is done with it
             let mut out = FetchOutput::new(gallery);
             let w = processes::watch(child, pipe, r.limit, cancel, |p| out.read(p, &mut *l));
-            follow(r, l, cancel, &out, w.stop, processes::exit_code(w.status))
+            outcome(r, l, cancel, &out, w.stop, processes::exit_code(w.status))
         }
         Err(e) => {
+            // the system's words: they differ from Java's ("Cannot run program …"), as each runtime says it
             l.line(&format!("ERROR {e}"));
             FetchResult::of(Outcome::FAILED, &e.to_string(), "")
         }
@@ -204,7 +192,7 @@ pub fn run(r: &Request, tools: &dyn Tools, l: &mut dyn Listener, cancel: &Cancel
 }
 
 /// What the finished (or stopped) run comes to.
-fn follow(
+fn outcome(
     r: &Request,
     l: &mut dyn Listener,
     cancel: &Cancel,
@@ -260,12 +248,7 @@ pub fn is_absolute_path(s: &str) -> bool {
     }
     let c: Vec<char> = s.chars().take(3).collect();
     // Character.isLetter(s.charAt(0)): a char outside the BMP is a surrogate there, which is no letter
-    c.len() == 3
-        && c[0].is_alphabetic()
-        && (c[0] as u32) <= 0xFFFF
-        && c[1] == ':'
-        && (c[2] == '\\' || c[2] == '/')
-        && s.encode_utf16().count() > 2
+    c.len() == 3 && c[0].is_alphabetic() && (c[0] as u32) <= 0xFFFF && c[1] == ':' && (c[2] == '\\' || c[2] == '/')
 }
 
 // ---------------------------------------------------------------- the rest of the public API, kept by other modules
@@ -280,18 +263,6 @@ pub fn command(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path>) -> V
 /// limit (60 s when the request has none). Blocking; Err when cancelled (Java: `InterruptedException`).
 pub fn planned_height(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result<u32, Cancelled> {
     media::planned_height(r, tools, cancel)
-}
-
-/// When the site published the video, "YYYYMMDD", asked without downloading (with the request's cookies: private
-/// videos answer nothing without them). None when it can't be known: gallery-dl site, no yt-dlp, the site doesn't
-/// say, the video is gone, no network. Blocking (45 s when the request has no limit); Err when cancelled.
-pub fn published_date(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result<Option<String>, Cancelled> {
-    media::published_date(r, tools, cancel)
-}
-
-/// The command line of `published_date`: only the upload date, nothing downloaded.
-pub fn published_date_command(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path>) -> Vec<String> {
-    commands::published_date(r, tools, cookies_copy)
 }
 
 /// A video's publication date and author, each None when the site doesn't say.
@@ -333,9 +304,15 @@ pub fn planned_height_command(r: &Request, tools: &dyn Tools, cookies_copy: Opti
 }
 
 /// Height in pixels of a video file's first video stream, read with ffprobe (next to ffmpeg). 0 when unknown:
-/// no ffmpeg, no file, not a video. Blocking (at most 20 s).
-pub fn video_height(file: &Path, ffmpeg: Option<&str>) -> u32 {
-    media::video_height(file, ffmpeg)
+/// no ffmpeg, no file, not a video. Blocking (at most 20 s); Err when cancelled (Java: `InterruptedException`).
+pub fn video_height(file: &Path, ffmpeg: Option<&str>, cancel: &Cancel) -> Result<u32, Cancelled> {
+    media::video_height(file, ffmpeg, cancel)
+}
+
+/// The ffprobe next to an ffmpeg ("/opt/homebrew/bin/ffmpeg" → "/opt/homebrew/bin/ffprobe", "ffmpeg.exe" →
+/// "ffprobe.exe"); it may not exist.
+pub fn ffprobe_for(ffmpeg: &Path) -> PathBuf {
+    media::ffprobe_for(ffmpeg)
 }
 
 /// Converts a file to mp4 H.264 + AAC with ffmpeg unless it already is mp4 (or ffmpeg is None): GIFs and webm

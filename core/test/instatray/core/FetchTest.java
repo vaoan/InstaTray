@@ -63,6 +63,7 @@ public class FetchTest {
         lowSpace();
         leftovers();
         publishedDates();
+        environment();
         if (Check.POSIX) { // these run shell scripts in place of yt-dlp / gallery-dl / ffmpeg
             done(dir);
             galleryDone(dir);
@@ -71,8 +72,10 @@ public class FetchTest {
             queries(dir);
             xGuest(dir);
             timeout(dir);
+            playableMp4(dir);
         } else {
-            Check.skip("done, galleryDone, failures, cancel, queries, xGuest, timeout", "the fake tools are shell scripts");
+            Check.skip("done, galleryDone, failures, cancel, queries, xGuest, timeout, playableMp4",
+                    "the fake tools are shell scripts");
         }
         Check.done();
     }
@@ -298,29 +301,19 @@ public class FetchTest {
         Check.eq("xLoggedInNoVideo", Fetch.NO_VIDEO, Fetch.run(new Fetch.Request(x, dir, null, cookies, null), t, new Recorder()).reason());
     }
 
-    /** What "Limpiar residuos" may delete: only what the tools leave while working. */
+    /** Publication dates and authors: what counts as one, and the command that asks for them. */
     static void publishedDates() {
         Check.eq("uploadDate", "20261220", Fetch.uploadDate(" 20261220\n"));
         for (String no : new String[]{"NA", "", "2026122", "20261320", "20261232", "18991231", "abc20261220", null}) {
             Check.eq("notUploadDate " + no, null, Fetch.uploadDate(no));
         }
         Link l = new Link(Site.YOUTUBE, "yt:abc", "https://youtu.be/abc");
-        List<String> cmd = Fetch.publishedDateCommand(new Fetch.Request(l, Path.of("/tmp"), null, null, null),
-                new Tools() {
-                    public String ytDlp() { return "yt-dlp"; }
-                    public String galleryDl() { return null; }
-                    public String ffmpeg() { return null; }
-                    public java.util.Map<String, String> environment() { return java.util.Map.of(); }
-                }, null);
+        Tools ytDlp = new FakeTools("yt-dlp", null, null, Map.of());
+        Fetch.Request r = new Fetch.Request(l, Path.of("/tmp"), null, null, null);
+        List<String> cmd = Fetch.publishedDateCommand(r, ytDlp, null);
         Check.eq("author", "horse dentist", Fetch.author(" horse dentist\n"));
         for (String no : new String[]{"NA", "", "  ", null}) Check.eq("noAuthor " + no, null, Fetch.author(no));
-        List<String> details = Fetch.detailsCommand(new Fetch.Request(l, Path.of("/tmp"), null, null, null),
-                new Tools() {
-                    public String ytDlp() { return "yt-dlp"; }
-                    public String galleryDl() { return null; }
-                    public String ffmpeg() { return null; }
-                    public java.util.Map<String, String> environment() { return java.util.Map.of(); }
-                }, null);
+        List<String> details = Fetch.detailsCommand(r, ytDlp, null);
         Check.that("detailsCommand", details.contains("--skip-download") && !details.contains("--no-simulate")
                 && details.contains("%(upload_date)s\t" + Fetch.AUTHOR_FIELDS) && details.get(details.size() - 1).equals(l.url()),
                 String.valueOf(details));
@@ -328,6 +321,7 @@ public class FetchTest {
                 && cmd.get(cmd.size() - 1).equals(l.url()) && cmd.get(cmd.size() - 2).equals("--"), String.valueOf(cmd));
     }
 
+    /** What a cleanup may delete: only what the tools leave while working. */
     static void leftovers() {
         for (String yes : new String[]{"a [x].mp4.part", "a.mp4.ytdl", "a.mp4.part-Frag12", "a.mp4.part-Frag3.part",
                 "a.temp.mp4", "a.mp4.part.ytdl"}) {
@@ -349,7 +343,7 @@ public class FetchTest {
         Check.that("unknownSpace", !Leftovers.lowOnSpace(-1, 4 * gb), "");
     }
 
-    /** plannedHeight / videoHeight: what yt-dlp would download, and what a file is. */
+    /** plannedHeight / details / publishedDate / videoHeight: what yt-dlp would download, and what a file is. */
     static void queries(Path dir) throws Exception {
         Check.eq("lastNumber", 720, Media.lastNumber("[youtube] x: Downloading\n1080\n720\n"));
         Check.eq("lastNumberNA", 0, Media.lastNumber("NA\nERROR: nope\n"));
@@ -373,6 +367,10 @@ public class FetchTest {
         Check.eq("detailsNoAnswer", null,
                 Fetch.details(new Fetch.Request(YT, dir, null, null, null), new FakeTools(silent.toString(), null, null, Map.of())));
         Check.eq("detailsGallery", null, Fetch.details(new Fetch.Request(PIXIV, dir, null, null, null), fake));
+        Path date = script(dir, "yt-dlp-date", "echo NA\necho 20261220\n");
+        Check.eq("publishedDate", "20261220",
+                Fetch.publishedDate(new Fetch.Request(YT, dir, null, null, null), new FakeTools(date.toString(), null, null, Map.of())));
+        Check.eq("publishedDateGallery", null, Fetch.publishedDate(new Fetch.Request(PIXIV, dir, null, null, null), fake));
         // ffprobe is looked up next to ffmpeg
         Path ffmpeg = script(dir, "ffmpeg", "exit 0\n");
         script(dir, "ffprobe", "echo 1080\n");
@@ -381,6 +379,71 @@ public class FetchTest {
         Check.eq("videoHeight", 1080, Fetch.videoHeight(video, ffmpeg.toString()));
         Check.eq("videoHeightMissing", 0, Fetch.videoHeight(dir.resolve("gone.mp4"), ffmpeg.toString()));
         Check.eq("videoHeightNoFfmpeg", 0, Fetch.videoHeight(video, null));
+        Check.eq("ffprobeNextToFfmpeg", Path.of("/opt/x", "ffprobe"), Media.ffprobeFor(Path.of("/opt/x", "ffmpeg")));
+        Check.eq("ffprobeExe", Path.of("ffprobe.exe"), Media.ffprobeFor(Path.of("ffmpeg.exe")));
+    }
+
+    /** Tools.environment: the tools' folders first on PATH, and Python told to speak UTF-8. */
+    static void environment() {
+        String sep = java.io.File.pathSeparator;
+        Path a = Path.of("a"), b = Path.of("b");
+        Tools t = new Tools() {
+            public String ytDlp() { return a.resolve("yt-dlp").toString(); }
+            public String galleryDl() { return a.resolve("gallery-dl").toString(); }
+            public String ffmpeg() { return b.resolve("ffmpeg").toString(); }
+        };
+        Map<String, String> env = t.environment();
+        Check.that("envFoldersFirst", env.get("PATH").startsWith(a + sep + b), env.get("PATH"));
+        Check.eq("envUtf8", "1", env.get("PYTHONUTF8"));
+        Check.eq("envIo", "utf-8", env.get("PYTHONIOENCODING"));
+        Tools bare = new Tools() {
+            public String ytDlp() { return "yt-dlp"; }
+            public String galleryDl() { return null; }
+            public String ffmpeg() { return null; }
+        };
+        Check.eq("envBareName", java.util.Objects.requireNonNullElse(System.getenv("PATH"), ""), bare.environment().get("PATH"));
+    }
+
+    /** gallery-dl results become mp4 (ffmpeg); interrupting the conversion kills ffmpeg and deletes its output. */
+    static void playableMp4(Path dir) throws Exception {
+        Path in = Files.createDirectories(dir.resolve("mp4"));
+        Path ok = script(dir, "ffmpeg-ok", "for a; do last=$a; done\nprintf mp4 > \"$last\"\n");
+        Path gif = Files.writeString(in.resolve("a.gif"), "gif");
+        Path made = Fetch.toPlayableMp4(gif, ok.toString());
+        Check.that("mp4Made", made.equals(in.resolve("a.mp4")) && Files.exists(made) && !Files.exists(gif), String.valueOf(made));
+        Check.eq("mp4AlreadyMp4", made, Fetch.toPlayableMp4(made, ok.toString()));
+        Path bad = script(dir, "ffmpeg-bad", "echo 'Invalid data found when processing input'\nexit 1\n");
+        Path webm = Files.writeString(in.resolve("b.webm"), "webm");
+        try {
+            Fetch.toPlayableMp4(webm, bad.toString());
+            Check.that("mp4FailureThrows", false, "");
+        } catch (java.io.IOException e) {
+            Check.that("mp4FailureSays", e.getMessage().contains("Invalid data"), e.getMessage());
+        }
+        Check.that("mp4FailureKeepsOriginal", Files.exists(webm) && !Files.exists(in.resolve("b.mp4")), "");
+        Check.eq("mp4NoFfmpeg", webm, Fetch.toPlayableMp4(webm, null));
+
+        Path slow = script(dir, "ffmpeg-slow", "for a; do last=$a; done\nprintf half > \"$last\"\necho \"PID $$\"\nexec sleep 1000\n");
+        Path c = Files.writeString(in.resolve("c.gif"), "gif");
+        Path out = in.resolve("c.mp4");
+        AtomicReference<Throwable> thrown = new AtomicReference<>();
+        AtomicBoolean stillInterrupted = new AtomicBoolean();
+        Thread caller = new Thread(() -> {
+            try {
+                Fetch.toPlayableMp4(c, slow.toString());
+            } catch (Throwable e) {
+                thrown.set(e);
+            }
+            stillInterrupted.set(Thread.currentThread().isInterrupted());
+        });
+        caller.start();
+        long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (!Files.exists(out) && System.nanoTime() < end) Thread.sleep(10);
+        caller.interrupt();
+        caller.join();
+        Check.that("mp4CancelThrows", thrown.get() instanceof java.io.InterruptedIOException, String.valueOf(thrown.get()));
+        Check.that("mp4CancelInterruptKept", stillInterrupted.get(), "");
+        Check.that("mp4CancelDeletesOutput", !Files.exists(out) && Files.exists(c), "");
     }
 
     static Path script(Path dir, String name, String body) throws Exception {

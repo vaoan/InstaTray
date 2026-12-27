@@ -1,4 +1,4 @@
-//! Light and dark Liquid Glass colours (ported from Theme.java). The palettes live here, where they are tested, and go
+//! Light and dark Liquid Glass colours. The palettes live here, where they are tested, and go
 //! into every window's `Theme` global; Ajustes → Tema ("appearance": system/light/dark) picks one, and with
 //! "system" the window follows the system's appearance by itself (winit tells Slint when it switches).
 
@@ -6,8 +6,10 @@ use crate::{Colors, Theme, ThemeMode};
 use instatray_shared::prefs::Appearance;
 use slint::Color;
 
+/// The colours of one appearance. Plain ones are 0xRRGGBB; the glass shades laid over what is under them are
+/// 0xAARRGGBB (their alpha in the top byte), as theme.slint's Glass paints them.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Palette {
+struct Palette {
     pub window: u32,
     pub row: u32,
     pub text: u32,
@@ -16,40 +18,69 @@ pub struct Palette {
     pub accent: u32,
     /// A primary button under the pointer: darker, so white text keeps its contrast.
     pub accent_hover: u32,
+    /// Text on the accent: primary buttons, the chip that is on, a menu's highlight.
     pub accent_text: u32,
     pub ok: u32,
     pub bad: u32,
     pub button: u32,
     pub button_border: u32,
     pub button_text: u32,
-    pub chip_on_text: u32,
+    /// A chip that is off (ARGB).
+    pub chip_off: u32,
+    /// A text field's body (ARGB).
+    pub field: u32,
+    /// A text field's edge and an off switch's (ARGB).
+    pub field_rim: u32,
+    /// A selected row's tint (ARGB).
+    pub selection: u32,
+    /// The keyboard focus ring (ARGB).
+    pub focus: u32,
+    /// A progress bar's empty track (ARGB).
+    pub track: u32,
+    /// The progress fill's end.
+    pub bar: u32,
 }
 
 // The accent fills carry white text (primary buttons, the chip that is on, a menu's highlight): a step deeper than
 // the system blues (#007AFF / #0A84FF: 4.0 and 3.7 to 1 with white) so they reach WCAG AA's 4.5 (test below).
-pub const ACCENT_LIGHT: u32 = 0x0071E3;
-pub const ACCENT_DARK: u32 = 0x0A6FE0;
+const ACCENT_LIGHT: u32 = 0x0071E3;
+const ACCENT_DARK: u32 = 0x0A6FE0;
+/// On dark, the progress fill and the focus ring: a lighter blue than the accent, 3:1 against the dark surfaces.
+const BRIGHT_BLUE: u32 = 0x3D9BFF;
+const WHITE: u32 = 0xFFFFFF;
+const BLACK: u32 = 0x000000;
+
+/// `rgb` at `alpha` (0..255), as 0xAARRGGBB.
+const fn with_alpha(rgb: u32, alpha: u32) -> u32 {
+    (alpha << 24) | (rgb & 0xFF_FFFF)
+}
 
 /// Liquid Glass light: system greys, white rows, accent blue.
-pub const LIGHT: Palette = Palette {
+const LIGHT: Palette = Palette {
     window: 0xF2F2F7,
-    row: 0xFFFFFF,
+    row: WHITE,
     text: 0x1D1D1F,
     secondary: 0x636366,
     separator: 0xE5E5EA,
     accent: ACCENT_LIGHT,
     accent_hover: 0x0066CC,
-    accent_text: 0xFFFFFF,
+    accent_text: WHITE,
     ok: 0x1F7A35,
     bad: 0xD70015,
     button: 0xE9E9EE,
     button_border: 0xD1D1D6,
     button_text: 0x1D1D1F,
-    chip_on_text: 0xFFFFFF,
+    chip_off: with_alpha(BLACK, 0x0D),
+    field: with_alpha(WHITE, 0xFF),
+    field_rim: with_alpha(BLACK, 0x70),
+    selection: with_alpha(ACCENT_LIGHT, 30),
+    focus: with_alpha(ACCENT_LIGHT, 0xE0),
+    track: with_alpha(BLACK, 0x12),
+    bar: ACCENT_LIGHT,
 };
 
 /// Liquid Glass dark: near-black greys, the brighter dark-mode accent.
-pub const DARK: Palette = Palette {
+const DARK: Palette = Palette {
     window: 0x1A1A1C,
     row: 0x1C1C1E,
     text: 0xF5F5F7,
@@ -57,17 +88,29 @@ pub const DARK: Palette = Palette {
     separator: 0x2C2C2E,
     accent: ACCENT_DARK,
     accent_hover: 0x0062D1,
-    accent_text: 0xFFFFFF,
+    accent_text: WHITE,
     ok: 0x32D74B,
     bad: 0xFF6961,
     button: 0x2C2C2E,
     button_border: 0x3A3A3C,
     button_text: 0xF5F5F7,
-    chip_on_text: 0xFFFFFF,
+    chip_off: with_alpha(WHITE, 0x14),
+    field: with_alpha(WHITE, 0x12),
+    field_rim: with_alpha(WHITE, 0x5C),
+    selection: with_alpha(ACCENT_DARK, 56),
+    focus: with_alpha(BRIGHT_BLUE, 0xE0),
+    track: with_alpha(WHITE, 0x1A),
+    bar: BRIGHT_BLUE,
 };
 
+/// An opaque colour.
 fn c(rgb: u32) -> Color {
     Color::from_argb_encoded(0xFF00_0000 | rgb)
+}
+
+/// A glass shade, with its own alpha.
+fn glass(argb: u32) -> Color {
+    Color::from_argb_encoded(argb)
 }
 
 fn colors(p: &Palette) -> Colors {
@@ -85,7 +128,13 @@ fn colors(p: &Palette) -> Colors {
         button: c(p.button),
         button_border: c(p.button_border),
         button_text: c(p.button_text),
-        chip_on_text: c(p.chip_on_text),
+        chip_off: glass(p.chip_off),
+        field: glass(p.field),
+        field_rim: glass(p.field_rim),
+        selection: glass(p.selection),
+        focus: glass(p.focus),
+        track: glass(p.track),
+        bar: c(p.bar),
     }
 }
 
@@ -137,17 +186,18 @@ mod tests {
         assert!(luminance(DARK.window) < luminance(LIGHT.window), "dark is dark");
     }
 
-    /// `fg` at `alpha` (0..255) over `bg`, as the glass surfaces are painted.
-    fn over(fg: u32, alpha: u32, bg: u32) -> u32 {
+    /// A glass shade (0xAARRGGBB) over `bg`, as the window paints it.
+    fn over(argb: u32, bg: u32) -> u32 {
+        let alpha = argb >> 24;
         let mix = |sh: u32| {
-            let (f, b) = ((fg >> sh) & 0xFF, (bg >> sh) & 0xFF);
+            let (f, b) = ((argb >> sh) & 0xFF, (bg >> sh) & 0xFF);
             ((f * alpha + b * (255 - alpha) + 127) / 255) << sh
         };
         mix(16) | mix(8) | mix(0)
     }
 
-    /// WCAG 2.1 AA: 4.5:1 for text, 3:1 for the parts that show a control (1.4.11). The glass shades below are
-    /// theme.slint's Glass (band, chip-off, selection, field rim, focus ring): keep them in step.
+    /// WCAG 2.1 AA: 4.5:1 for text, 3:1 for the parts that show a control (1.4.11). The glass shades are the
+    /// palettes' own, the ones theme.slint's Glass paints.
     #[test]
     fn wcag_aa_contrast() {
         let mut bad = Vec::new();
@@ -157,14 +207,11 @@ mod tests {
                 bad.push(format!("{what}: {c:.2} < {min} ({fg:06X} on {bg:06X})"));
             }
         };
-        for (name, p, dark) in [("light", LIGHT, false), ("dark", DARK, true)] {
-            let (white, black) = (0xFFFFFF, 0x000000);
-            let band = p.window; // Glass.band
-            let chip_off = if dark { over(white, 0x14, band) } else { over(black, 0x0d, band) };
-            let field = if dark { over(white, 0x12, band) } else { white };
-            let selection = over(p.accent, if dark { 56 } else { 30 }, p.row);
-            let focus = if dark { over(0x3D9BFF, 0xE0, p.row) } else { over(0x0071E3, 0xE0, p.row) };
-            let rim = if dark { over(white, 0x5c, field) } else { over(black, 0x70, field) };
+        for (name, p) in [("light", LIGHT), ("dark", DARK)] {
+            let band = p.window; // the band under the toolbar
+            let chip_off = over(p.chip_off, band);
+            let field = over(p.field, band);
+            let selection = over(p.selection, p.row);
             for (surface, bg) in [("row", p.row), ("window", p.window), ("band", band), ("selected row", selection)] {
                 need(&format!("{name} text on {surface}"), p.text, bg, 4.5);
                 need(&format!("{name} grey text on {surface}"), p.secondary, bg, 4.5);
@@ -176,22 +223,12 @@ mod tests {
             need(&format!("{name} placeholder"), p.secondary, field, 4.5);
             need(&format!("{name} white on accent"), p.accent_text, p.accent, 4.5);
             need(&format!("{name} white on accent hover"), p.accent_text, p.accent_hover, 4.5);
-            need(&format!("{name} chip on"), p.chip_on_text, p.accent, 4.5); // Glass.accent
             need(&format!("{name} button text"), p.button_text, p.row, 4.5);
-            need(&format!("{name} field / off switch edge"), rim, field, 3.0);
-            need(&format!("{name} focus ring on rows"), focus, p.row, 3.0);
-            need(
-                &format!("{name} focus ring on band"),
-                if dark { over(0x3D9BFF, 0xE0, band) } else { over(0x0071E3, 0xE0, band) },
-                band,
-                3.0,
-            );
-            need(
-                &format!("{name} progress"),
-                if dark { 0x3D9BFF } else { p.accent },
-                over(if dark { white } else { black }, if dark { 0x1a } else { 0x12 }, p.row),
-                3.0,
-            );
+            need(&format!("{name} field / off switch edge"), over(p.field_rim, field), field, 3.0);
+            for (surface, bg) in [("rows", p.row), ("band", band)] {
+                need(&format!("{name} focus ring on {surface}"), over(p.focus, bg), bg, 3.0);
+            }
+            need(&format!("{name} progress"), p.bar, over(p.track, p.row), 3.0);
         }
         assert!(bad.is_empty(), "\n  {}", bad.join("\n  "));
     }

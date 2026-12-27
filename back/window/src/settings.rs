@@ -1,9 +1,9 @@
-//! "Ajustes" (ported from SettingsDialog.java): the options set once (folder, clipboard, retries, notifications,
+//! "Ajustes": the options set once (folder, clipboard, retries, notifications,
 //! quality, language, theme, login), the cookie files per site and the machine's upkeep (leftovers, tools). Every
 //! control saves what the user picks as a "set" at once; what looks at the machine is asked of the back and
 //! answers later. What it says is `settings_view.rs`; settings.slint paints it.
 
-use crate::frame::{self, Answer, Sheet};
+use crate::frame::{self, update, Sheet};
 use crate::remote::Remote;
 use crate::settings_view::{self as sv, APPEARANCES, DELAYS, LANGUAGES, RETRIES};
 use crate::view::{entry, quality_text};
@@ -14,8 +14,7 @@ use instatray_shared::lang::{self, t};
 use instatray_shared::message::Message;
 use instatray_shared::names;
 use instatray_shared::prefs::Prefs;
-use instatray_shared::replies::AutostartStatus as Status;
-use instatray_shared::replies::{CookieRow, Residue};
+use instatray_shared::replies::{AutostartStatus as Status, CookieRow, Residue};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -41,14 +40,19 @@ pub struct Settings {
     sheet: Sheet<Settings>,
     language: frame::Language,
     /// What closing does (the owner lets it go).
-    pub on_close: RefCell<Rc<dyn Fn()>>,
+    on_close: Rc<dyn Fn()>,
 }
 
 window_slot!(Settings);
 
 impl Settings {
-    /// Builds the window (not shown). sites: the Calidad tab's (the yt-dlp sites; the previews pass a few).
-    pub fn new(remote: &Arc<Remote>, sites: Vec<Site>) -> Result<Rc<Settings>, slint::PlatformError> {
+    /// Builds the window (not shown). sites: the Calidad tab's (the yt-dlp sites; the previews pass a few);
+    /// `on_close`: what closing it does.
+    pub fn new(
+        remote: &Arc<Remote>,
+        sites: Vec<Site>,
+        on_close: Rc<dyn Fn()>,
+    ) -> Result<Rc<Settings>, slint::PlatformError> {
         let ui = SettingsWindow::new()?;
         frame::dress(&ui, remote.prefs());
         let s = Rc::new(Settings {
@@ -64,7 +68,7 @@ impl Settings {
             }),
             sheet: Sheet::default(),
             language: frame::Language::default(),
-            on_close: RefCell::new(Rc::new(|| {})),
+            on_close,
         });
         s.wire();
         keep(&s);
@@ -97,27 +101,12 @@ impl Settings {
         on!(self, on_startup_toggled, |s| s.flip_autostart());
         on!(self, on_clean, |s| s.clean());
         on!(self, on_install, |s| s.install());
-        on!(self, on_cookie_remove, |s, i| {
-            if let Some(site) = s.cookie_site(i) {
-                s.remote.prefs().set_chosen_cookies(site, None);
-                s.refresh_cookies();
-            }
-        });
+        on!(self, on_cookie_remove, |s, i| s.change_cookies(i, |p, row| p.set_chosen_cookies(row.site, None)));
         on!(self, on_cookie_choose, |s, i| {
-            let row = s.st.borrow().cookie_rows.get(i as usize).cloned();
-            if let Some(row) = row {
-                // the system's picker, starting by the file the site uses now (the back said which)
-                pickers::choose_cookie_file(s.remote.prefs(), row.site, row.file.as_deref());
-                s.refresh_cookies();
-            }
+            // the system's picker, starting by the file the site uses now (the back said which)
+            s.change_cookies(i, |p, row| pickers::choose_cookie_file(p, row.site, row.file.as_deref()));
         });
-        on!(self, on_cookie_toggled, |s, i| {
-            let row = s.st.borrow().cookie_rows.get(i as usize).cloned();
-            if let Some(row) = row {
-                s.remote.prefs().set_site_on(row.site, !row.on);
-                s.refresh_cookies();
-            }
-        });
+        on!(self, on_cookie_toggled, |s, i| s.change_cookies(i, |p, row| p.set_site_on(row.site, !row.on)));
         on!(self, on_confirm_answered, |s, yes| s.sheet.answered(&s.ui, &s, yes));
         on!(self, on_refit, |s| s.fit());
         close_with!(self, CloseRequestResponse::HideWindow);
@@ -128,7 +117,7 @@ impl Settings {
         self.load();
         self.ask_machine();
         self.ask_autostart();
-        if !frame::show(&self.ui, "Ajustes") {
+        if !frame::show(&self.ui, "the Ajustes window") {
             return;
         }
         self.ui.invoke_focus_keys();
@@ -179,14 +168,18 @@ impl Settings {
         let ui = &self.ui;
         let (appearance, language) = (p.appearance(), p.language());
         ui.set_theme_text(sv::appearance_text(appearance).into());
-        ui.set_theme_options(menu(APPEARANCES.iter().map(|a| (sv::appearance_text(*a), *a == appearance))));
+        let themes = menu(APPEARANCES.iter().map(|a| (sv::appearance_text(*a), *a == appearance)));
+        update(&ui.get_theme_options(), themes, |m| ui.set_theme_options(m));
         ui.set_language_text(sv::language_text(language).into());
-        ui.set_language_options(menu(LANGUAGES.iter().map(|c| (sv::language_text(*c), *c == language))));
+        let languages = menu(LANGUAGES.iter().map(|c| (sv::language_text(*c), *c == language)));
+        update(&ui.get_language_options(), languages, |m| ui.set_language_options(m));
         let (retries, delay) = (p.max_retries(), p.retry_delay_sec());
         ui.set_retries_text(sv::retries_text(retries).into());
-        ui.set_retries_options(menu(RETRIES.iter().map(|n| (sv::retries_text(*n), *n == retries))));
+        let retry_menu = menu(RETRIES.iter().map(|n| (sv::retries_text(*n), *n == retries)));
+        update(&ui.get_retries_options(), retry_menu, |m| ui.set_retries_options(m));
         ui.set_delay_text(sv::delay_text(delay).into());
-        ui.set_delay_options(menu(DELAYS.iter().map(|n| (sv::delay_text(*n), *n == delay))));
+        let delays = menu(DELAYS.iter().map(|n| (sv::delay_text(*n), *n == delay)));
+        update(&ui.get_delay_options(), delays, |m| ui.set_delay_options(m));
         ui.set_folder_text(sv::videos_folder_label(p).into());
         ui.set_subfolders(p.subfolders());
         ui.set_watching(p.is_watching());
@@ -196,7 +189,8 @@ impl Settings {
         ui.set_notify(p.notifications());
         let general = p.quality();
         ui.set_quality_text(quality_text(general).into());
-        ui.set_quality_options(menu(Quality::values().iter().map(|q| (quality_text(*q), *q == general))));
+        let qualities = menu(Quality::values().iter().map(|q| (quality_text(*q), *q == general)));
+        update(&ui.get_quality_options(), qualities, |m| ui.set_quality_options(m));
         ui.set_tools_help(sv::tools_help(cfg!(windows)).into());
         ui.set_version_text(lang::f("Versión %s", &[&env!("CARGO_PKG_VERSION")]).into());
         self.load_picks(general);
@@ -213,7 +207,7 @@ impl Settings {
             .iter()
             .map(|site| {
                 let own = p.site_quality(*site);
-                (t(names::folder_name(*site)), sv::site_pick_text(own, general), own)
+                (names::display(*site), sv::site_pick_text(own, general), own)
             })
             .collect();
         let texts: Vec<String> = shown.iter().flat_map(|(name, text, _)| [name.clone(), text.clone()]).collect();
@@ -226,7 +220,9 @@ impl Settings {
             .map(|(name, text, own)| PickRow {
                 name: name.into(),
                 text: text.into(),
-                options: menu(picks.iter().map(|q| (sv::site_pick_text(*q, general), *q == own))),
+                options: ModelRc::new(VecModel::from(menu(
+                    picks.iter().map(|q| (sv::site_pick_text(*q, general), *q == own)),
+                ))),
             })
             .collect();
         self.ui.set_site_qualities(ModelRc::new(VecModel::from(rows)));
@@ -276,8 +272,13 @@ impl Settings {
 
     // ---------------------------------------------------------------- Cookies
 
-    fn cookie_site(&self, row: i32) -> Option<Site> {
-        self.st.borrow().cookie_rows.get(row as usize).map(|r| r.site)
+    /// A change to the cookie row at `i` (as the back last listed it), then the rows again.
+    fn change_cookies(&self, i: i32, change: impl FnOnce(&Prefs, &CookieRow)) {
+        let row = self.st.borrow().cookie_rows.get(i as usize).cloned();
+        if let Some(row) = row {
+            change(self.remote.prefs(), &row);
+            self.refresh_cookies();
+        }
     }
 
     /// The Cookies tab's rows and the General tab's line, again.
@@ -314,29 +315,26 @@ impl Settings {
     fn residue_found(&self, r: Residue) {
         let note = sv::unreadable_note(&r);
         let Some(question) = sv::residue_question(&r) else {
-            self.ui.set_clean_help(format!("{}{note}", t("No hay residuos.")).into());
-            self.ui.set_clean_enabled(true);
-            self.fit();
+            self.clean_done(format!("{}{note}", t("No hay residuos.")));
             return;
         };
-        self.confirm(
-            question,
-            false,
-            Box::new(move |s: &Settings, yes| {
-                if !yes {
-                    s.ui.set_clean_help(sv::clean_help().into());
-                    s.ui.set_clean_enabled(true);
-                    return;
-                }
-                s.remote.delete_residue(&r, move |freed| {
-                    with(|s| {
-                        s.ui.set_clean_help(format!("{}{note}", sv::freed_text(freed)).into());
-                        s.ui.set_clean_enabled(true);
-                        s.fit();
-                    });
-                });
-            }),
-        );
+        let answer: frame::Answer<Settings> = Box::new(move |s: &Settings, yes| {
+            if !yes {
+                s.clean_done(sv::clean_help());
+                return;
+            }
+            s.remote.delete_residue(&r, move |freed| {
+                with(|s| s.clean_done(format!("{}{note}", sv::freed_text(freed))));
+            });
+        });
+        self.sheet.ask(&self.ui, question, false, answer); // deletes files: Enter answers No
+    }
+
+    /// "Limpiar residuos" can be pressed again; its help says what happened.
+    fn clean_done(&self, help: String) {
+        self.ui.set_clean_help(help.into());
+        self.ui.set_clean_enabled(true);
+        self.fit();
     }
 
     fn install(&self) {
@@ -359,17 +357,17 @@ impl Settings {
         );
     }
 
-    /// The yes/no sheet; `yes_default` false = Enter answers No (questions that delete files).
-    fn confirm(&self, question: crate::Question, yes_default: bool, answer: Answer<Settings>) {
-        self.sheet.ask(&self.ui, question, yes_default, answer);
-    }
-
     /// As tall as its content, never taller than the screen (the General tab then scrolls).
-    pub fn fit(&self) {
-        placement::fit_shown(&self.ui, self.ui.get_fit_height(), 640.0, SettingsWindow::set_height_cap);
+    fn fit(&self) {
+        placement::fit_shown(
+            &self.ui,
+            self.ui.get_fit_height(),
+            self.ui.get_fit_width(),
+            SettingsWindow::set_height_cap,
+        );
     }
 }
 
-fn menu(items: impl Iterator<Item = (String, bool)>) -> ModelRc<MenuEntry> {
-    ModelRc::new(VecModel::from(items.map(|(label, checked)| entry(&label, checked)).collect::<Vec<_>>()))
+fn menu(items: impl Iterator<Item = (String, bool)>) -> Vec<MenuEntry> {
+    items.map(|(label, checked)| entry(&label, checked)).collect()
 }

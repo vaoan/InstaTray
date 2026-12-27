@@ -1,5 +1,5 @@
-//! Clock helpers: epoch milliseconds (what jobs.tsv and the channel use) and local dates (the back's stamps are in
-//! the app's time.rs).
+//! Clock helpers: epoch milliseconds (what jobs.tsv and the channel use), local dates and local formatting (the
+//! back's two stamps are the app's time.rs, built with `format_local`).
 //! Local = the system's time zone (`jiff`: the zone database of macOS, a bundled copy on Windows).
 
 use jiff::civil::Date;
@@ -24,9 +24,11 @@ pub fn date_in(ms: i64, zone: &TimeZone) -> Date {
     Timestamp::from_millisecond(ms).map_or(EPOCH_DAY, |t| t.to_zoned_datetime(zone.clone()).date())
 }
 
-/// The local date of an epoch-ms instant.
-pub fn local_date(ms: i64) -> Date {
-    date_in(ms, &local_zone())
+/// An epoch-ms instant in local time, formatted with strftime's `fmt` ("" when out of range): the back's log and
+/// settings stamps, the window's dates.
+pub fn format_local(ms: i64, fmt: &str) -> String {
+    Timestamp::from_millisecond(ms)
+        .map_or_else(|_| String::new(), |t| t.to_zoned_datetime(local_zone()).strftime(fmt).to_string())
 }
 
 /// Epoch ms of the first instant of `day` in `zone`: its midnight, or the end of a summer-time gap that skips it.
@@ -92,6 +94,8 @@ mod tests {
 
     #[test]
     fn today_is_after_this_was_written() {
-        assert!(local_date(now_ms()) > date(2026, 1, 1));
+        assert!(date_in(now_ms(), &local_zone()) > date(2026, 1, 1));
+        assert_eq!(format_local(now_ms(), "%Y").len(), 4);
+        assert_eq!(format_local(i64::MAX, "%Y"), "", "out of range");
     }
 }

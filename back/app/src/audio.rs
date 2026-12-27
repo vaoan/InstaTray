@@ -4,21 +4,27 @@
 //! without loss (PCM, FLAC, ALAC…) is encoded with every lossless encoder ffmpeg has and the smallest file stays.
 //! Never a lossy encoder; never overwrites. (Port of AudioExtract.java.)
 
-use crate::hosts::{AudioOutcome, AudioResult};
 use crate::names;
 use crate::proc;
+use crate::replies::{AudioOutcome, AudioResult};
+use instatray_engine::fetch;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-pub const COPY: &str = "copy";
+const COPY: &str = "copy";
+
+/// The longest one encoder may run.
+const ENCODE_LIMIT: Duration = Duration::from_mins(30);
+/// How often a running encoder is checked.
+const ENCODE_POLL: Duration = Duration::from_millis(100);
 
 /// One way of writing the sound: name to show, file extension, ffmpeg's codec arguments.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Candidate {
-    pub name: &'static str,
-    pub extension: &'static str,
-    pub codec_args: Vec<&'static str>,
+struct Candidate {
+    name: &'static str,
+    extension: &'static str,
+    codec_args: Vec<&'static str>,
 }
 
 /// The file format that holds each codec on its own. Anything else is copied into Matroska audio (.mka).
@@ -41,13 +47,13 @@ const LOSSLESS: [&str; 10] =
     ["flac", "alac", "wavpack", "tta", "ape", "truehd", "mlp", "tak", "shorten", "wmalossless"];
 
 /// No quality was thrown away when this sound was stored: re-encoding it without loss gives the same sound.
-pub fn lossless(codec: &str) -> bool {
+fn lossless(codec: &str) -> bool {
     let c = codec.to_lowercase();
     c.starts_with("pcm_") || LOSSLESS.contains(&c.as_str())
 }
 
 /// The ways worth trying for a codec; the smallest result is kept. Always at least one.
-pub fn candidates(codec: &str) -> Vec<Candidate> {
+fn candidates(codec: &str) -> Vec<Candidate> {
     let c = codec.to_lowercase();
     let copy = Candidate { name: COPY, extension: own_format(&c).unwrap_or("mka"), codec_args: vec!["-c:a", "copy"] };
     if !lossless(&c) {
@@ -76,7 +82,7 @@ pub fn candidates(codec: &str) -> Vec<Candidate> {
 }
 
 /// "video.mp4" + "m4a" → "video.m4a", next to the video.
-pub fn target(video: &Path, extension: &str) -> PathBuf {
+fn target(video: &Path, extension: &str) -> PathBuf {
     let name = names::file_name(video);
     let (mut base, ext) = match name.rfind('.') {
         Some(d) if d > 0 => (name[..d].to_string(), name[d + 1..].to_string()),
@@ -89,7 +95,7 @@ pub fn target(video: &Path, extension: &str) -> PathBuf {
 }
 
 /// ffmpeg's arguments to write one candidate (first audio track only; no video, subtitles or data).
-pub fn command(ffmpeg: &str, video: &Path, c: &Candidate, out: &Path) -> Vec<String> {
+fn command(ffmpeg: &str, video: &Path, c: &Candidate, out: &Path) -> Vec<String> {
     let mut cmd: Vec<String> =
         [ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-i"].map(String::from).to_vec();
     cmd.push(video.to_string_lossy().into_owned());
@@ -99,16 +105,14 @@ pub fn command(ffmpeg: &str, video: &Path, c: &Candidate, out: &Path) -> Vec<Str
     cmd
 }
 
-/// ffprobe lives next to ffmpeg.
-pub fn ffprobe(ffmpeg: Option<&str>) -> Option<PathBuf> {
-    let ff = Path::new(ffmpeg?);
-    let name = ff.file_name()?.to_string_lossy().replace("ffmpeg", "ffprobe");
-    let probe = ff.with_file_name(name);
+/// ffprobe next to ffmpeg, when it is there.
+fn ffprobe(ffmpeg: Option<&str>) -> Option<PathBuf> {
+    let probe = fetch::ffprobe_for(Path::new(ffmpeg?));
     probe.is_file().then_some(probe)
 }
 
 /// Index of the smallest size; None when none is above zero (failed encoders count as -1).
-pub fn smallest(sizes: &[i64]) -> Option<usize> {
+fn smallest(sizes: &[i64]) -> Option<usize> {
     let mut best: Option<usize> = None;
     for (i, &s) in sizes.iter().enumerate() {
         if s > 0 && best.is_none_or(|b| s < sizes[b]) {
@@ -150,7 +154,7 @@ pub fn run(video: Option<&Path>, ffmpeg: Option<&str>, env: &[(String, String)])
             let out = target(video, candidates[best].extension);
             match std::fs::rename(&temps[best], &out) {
                 Ok(()) => answer(AudioOutcome::SAVED, Some(out), candidates[best].name, tried),
-                Err(_) => AudioResult::of(AudioOutcome::FAILED),
+                Err(_) => answer(AudioOutcome::FAILED, None, "", tried),
             }
         }
     };
@@ -181,7 +185,7 @@ fn sound_codec(probe: &Path, video: &Path, env: &[(String, String)]) -> Option<S
     one_word.then_some(codec)
 }
 
-/// Writes the sound into temp with one candidate (at most 30 minutes): the file's size, -1 when it failed.
+/// Writes the sound into temp with one candidate (at most `ENCODE_LIMIT`): the file's size, -1 when it failed.
 fn encode(ffmpeg: &str, video: &Path, c: &Candidate, temp: &Path, env: &[(String, String)]) -> i64 {
     let mut p = proc::command(&command(ffmpeg, video, c, temp), env);
     p.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -190,12 +194,12 @@ fn encode(ffmpeg: &str, video: &Path, c: &Candidate, temp: &Path, env: &[(String
     let ok = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s.success(),
-            Ok(None) if started.elapsed() > Duration::from_mins(30) => {
+            Ok(None) if started.elapsed() > ENCODE_LIMIT => {
                 let _ = child.kill();
                 let _ = child.wait();
                 break false;
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Ok(None) => std::thread::sleep(ENCODE_POLL),
             Err(_) => break false,
         }
     };

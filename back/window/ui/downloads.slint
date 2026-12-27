@@ -1,4 +1,4 @@
-// The app's only list window (DownloadsWindow.java): a link field, status chips, search and menus, the notice
+// The app's only list window: a link field, status chips, search and menus, the notice
 // card, one painted row per download with its buttons in a fixed column, the collapsible "Detalles" and a footer
 // whose actions depend on the chip. Everything it shows is set by downloads.rs; every click is a callback there.
 
@@ -15,12 +15,11 @@ import {
     MenuEntry,
     Ring,
     Shortcut,
-    WindowKeys,
     PressKeys,
 } from "widgets.slint";
 import { JobRow, RowData, RowButton } from "rows.slint";
 import { NoticeCard } from "notice.slint";
-import { ConfirmSheet, Question } from "confirm.slint";
+import { WindowFrame, Question } from "confirm.slint";
 
 export struct ChipData {
     label: string,
@@ -48,7 +47,6 @@ component FooterLink inherits Text {
     }
 
     keys := PressKeys {
-        accessible-role: button;
         accessible-label: root.text;
         pressed => { root.clicked(); }
     }
@@ -60,6 +58,12 @@ component FooterLink inherits Text {
         bottom: 1px;
         radius: 5px;
     }
+}
+
+// A 1 px line across the top of a bar (lower with y): its highlight or its hairline.
+component Edge inherits Rectangle {
+    y: 0;
+    height: 1px;
 }
 
 // The grey " · " between the footer's items.
@@ -107,8 +111,12 @@ export component DownloadsWindow inherits Window {
     in property <bool> details-open;
     in property <string> details-text;
     in-out property <length> details-scroll;
-    out property <length> details-content-height: details-input.preferred-height;
     out property <length> details-view-height: 150px;
+    // the text's margins in its view
+    property <length> details-pad-x: 8px;
+    property <length> details-pad-y: 6px;
+    // the scroll position that shows the end of the text (downloads.rs keeps it there while it streams)
+    out property <length> details-end: min(0px, details-view-height - details-input.preferred-height - 2 * details-pad-y);
     // footer
     in property <bool> watching;
     in property <string> watch-text;
@@ -157,14 +165,17 @@ export component DownloadsWindow inherits Window {
     callback close-window();
 
     public function show-menu() { menu-popup.show(); }
-    // the context menu of row i opened from the keyboard: under the row's title
+    // the context menu of row i opened from the keyboard: at the row's title (the text's x in the row), its top a
+    // little above the row's bottom
     public function menu-for-row(i: int) {
-        root.row-menu(i, 54px,
+        root.row-menu(i, Grid.inset + Grid.tile + 12px,
             list-keys.absolute-position.y - root.absolute-position.y + scroll.viewport-y + (i + 1) * Grid.row-h - 8px);
     }
     public function focus-list() { list-keys.focus(); }
     // the window's shortcuts work at once; no text cursor (its blink would repaint twice a second)
-    public function focus-window() { window-keys.focus(); }
+    public function focus-window() { frame.focus-keys(); }
+    // Home / End: a move past either end of any list
+    property <int> list-far: 1000000;
     // keeps row i in view (arrow keys)
     public function scroll-to-row(i: int) {
         if i * Grid.row-h + scroll.viewport-y < 0 {
@@ -174,7 +185,12 @@ export component DownloadsWindow inherits Window {
         }
     }
 
-    window-keys := WindowKeys {
+    frame := WindowFrame {
+        sheet-open: root.confirm-open;
+        question: root.confirm-question;
+        yes-default: root.confirm-yes-default;
+        icon: root.app-icon;
+        answered(yes) => { root.confirm-answered(yes); }
         close => { root.close-window(); }
         more-keys(e) => {
             if Shortcut.command(e, ",") {
@@ -205,27 +221,24 @@ export component DownloadsWindow inherits Window {
             Rectangle {
                 background: Glass.chrome;
 
-                Rectangle {
-                    y: 0;
-                    height: 1px;
+                Edge {
                     background: Glass.chrome-top;
                 }
 
-                Rectangle {
+                Edge {
                     y: parent.height - 1px;
-                    height: 1px;
                     background: Glass.hairline;
                 }
 
                 HorizontalLayout {
                     padding-top: 12px;
-                    padding-left: 14px;
+                    padding-left: Grid.inset;
                     padding-bottom: 11px;
                     padding-right: Grid.right-inset;
                     spacing: 12px;
 
                     link := Field {
-                        height: 28px;
+                        height: Grid.control-h;
                         placeholder: @tr("Pega un enlace…");
                         text <=> root.link-text;
                         accepted => { root.submit(); }
@@ -236,7 +249,7 @@ export component DownloadsWindow inherits Window {
 
                         PillButton {
                             width: Grid.button-w;
-                            height: 28px;
+                            height: Grid.control-h;
                             text: @tr("Descargar");
                             primary: true;
                             clicked => { root.submit(); }
@@ -244,7 +257,7 @@ export component DownloadsWindow inherits Window {
 
                         PillButton {
                             width: Grid.button-w;
-                            height: 28px;
+                            height: Grid.control-h;
                             text: @tr("Ajustes");
                             glyph: GlyphKind.gear;
                             clicked => { root.open-settings(); }
@@ -255,13 +268,13 @@ export component DownloadsWindow inherits Window {
 
             // ------------------------------------------------ band: messages, notice, chips, search and menus
             Rectangle {
-                background: Glass.band;
+                background: Theme.c.window;
                 vertical-stretch: 0;
 
                 VerticalLayout {
                     padding-top: 9px;
-                    padding-left: 14px;
-                    padding-right: 14px;
+                    padding-left: Grid.inset;
+                    padding-right: Grid.inset;
                     padding-bottom: 9px;
                     if field-message != "": HorizontalLayout {
                         vertical-stretch: 0;
@@ -316,7 +329,7 @@ export component DownloadsWindow inherits Window {
                         spacing: 8px;
 
                         search := Field {
-                            height: 26px;
+                            height: Grid.small-h;
                             min-width: 80px;
                             horizontal-stretch: 1;
                             font-size: Fonts.small;
@@ -329,8 +342,8 @@ export component DownloadsWindow inherits Window {
                         }
 
                         Choice {
-                            width: 150px;
-                            height: 26px;
+                            width: Grid.site-menu-w;
+                            height: Grid.small-h;
                             text: site-text;
                             options: site-options;
                             tip: @tr("Solo un sitio");
@@ -338,8 +351,8 @@ export component DownloadsWindow inherits Window {
                         }
 
                         Choice {
-                            width: 160px;
-                            height: 26px;
+                            width: Grid.author-menu-w;
+                            height: Grid.small-h;
                             text: author-text;
                             options: author-options;
                             tip: @tr("Solo un autor (quien subió el video)");
@@ -347,8 +360,8 @@ export component DownloadsWindow inherits Window {
                         }
 
                         Choice {
-                            width: 170px;
-                            height: 26px;
+                            width: Grid.sort-menu-w;
+                            height: Grid.small-h;
                             text: sort-text;
                             options: sort-options;
                             tip: @tr("Orden de la lista");
@@ -411,11 +424,11 @@ export component DownloadsWindow inherits Window {
                             return accept;
                         }
                         if e.text == Key.Home {
-                            root.list-move(-1000000, e.modifiers.shift);
+                            root.list-move(-root.list-far, e.modifiers.shift);
                             return accept;
                         }
                         if e.text == Key.End {
-                            root.list-move(1000000, e.modifiers.shift);
+                            root.list-move(root.list-far, e.modifiers.shift);
                             return accept;
                         }
                         if Shortcut.command(e, "a") {
@@ -427,10 +440,11 @@ export component DownloadsWindow inherits Window {
 
                     scroll := GlassScroll {
                         content-height: rows.length * Grid.row-h;
+                        thumb-background: Theme.c.row;
                         for row[i] in rows: JobRow {
                             x: 0;
                             y: i * Grid.row-h;
-                            width: scroll.content-width;
+                            width: scroll.content-width - (scroll.overflows ? scroll.thumb-w : 0px);
                             data: row;
                             index: i;
                             count: rows.length;
@@ -473,22 +487,20 @@ export component DownloadsWindow inherits Window {
                 background: Theme.c.row;
                 height: details-open ? 1px + root.details-view-height + bar.preferred-height : 0px;
 
-                Rectangle {
-                    y: 0;
-                    height: 1px;
+                Edge {
                     background: Theme.c.separator;
                 }
 
                 details-flick := Flickable {
                     y: 1px;
                     height: root.details-view-height;
-                    content-height: max(details-input.preferred-height + 12px, self.height);
-                    content-width: max(details-input.preferred-width + 16px, self.width);
+                    content-height: max(details-input.preferred-height + 2 * root.details-pad-y, self.height);
+                    content-width: max(details-input.preferred-width + 2 * root.details-pad-x, self.width);
                     content-y <=> root.details-scroll;
 
                     details-input := TextInput {
-                        x: 8px;
-                        y: 6px;
+                        x: root.details-pad-x;
+                        y: root.details-pad-y;
                         accessible-label: @tr("Detalles");
                         text: details-text;
                         read-only: true;
@@ -525,30 +537,26 @@ export component DownloadsWindow inherits Window {
             Rectangle {
                 background: Glass.footer;
 
-                Rectangle {
-                    y: 0;
-                    height: 1px;
+                Edge {
                     background: Glass.hairline;
                 }
 
-                Rectangle {
+                Edge {
                     y: 1px;
-                    height: 1px;
                     background: Glass.footer-light;
                 }
 
                 HorizontalLayout {
                     padding-top: 8px;
-                    padding-left: 14px;
+                    padding-left: Grid.inset;
                     padding-bottom: 9px;
-                    padding-right: 14px;
+                    padding-right: Grid.inset;
                     spacing: 0px;
 
                     VerticalLayout {
                         alignment: center;
 
                         Switch {
-                            label: @tr("Vigilar portapapeles");
                             on: watching;
                             tip: @tr("Vigilar portapapeles");
                             toggled => { root.toggle-watch(); }
@@ -621,12 +629,5 @@ export component DownloadsWindow inherits Window {
             picked(i) => { root.menu-picked(i); menu-popup.close(); }
             cancelled => { menu-popup.close(); }
         }
-    }
-
-    if confirm-open: ConfirmSheet {
-        question: confirm-question;
-        yes-default: confirm-yes-default;
-        icon: app-icon;
-        answered(yes) => { root.confirm-answered(yes); }
     }
 }

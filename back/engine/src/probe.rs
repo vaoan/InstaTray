@@ -6,10 +6,10 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufReader, Read};
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 use std::time::Duration;
 
-use crate::cancel::Cancel;
+use crate::cancel::{lock, Cancel};
 use crate::jre;
 use crate::link::Link;
 use crate::links;
@@ -78,6 +78,8 @@ for url in sys.argv[2:]:
 
 /// Longest a probe may take.
 const PROBE_LIMIT: Duration = Duration::from_secs(20);
+/// Answers kept before the cache starts over.
+const MAX_CACHED: usize = 1000;
 
 type PythonFor = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 type Log = Box<dyn Fn(&str) + Send + Sync>;
@@ -90,10 +92,6 @@ pub struct Probe {
     cache: Mutex<HashMap<String, Option<Link>>>,
     /// Unsupported URLs only yt-dlp's Generic extractor would try: EMBED links when asked for.
     generic_urls: Mutex<HashSet<String>>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Probe {
@@ -116,57 +114,75 @@ impl Probe {
 
     /// Catch-all links for the URLs: first whatever yt-dlp takes, then creator-platform posts gallery-dl takes; with
     /// `with_embeds`, also EMBED links for what only yt-dlp's Generic extractor would try. Blocks while the probes run
-    /// (at most 20 s each); a cancel stops them (nothing is cached then).
+    /// (at most 20 s each); a cancel stops them (answers received before it stay cached).
     pub fn links(&self, urls: &[String], with_embeds: bool, cancel: &Cancel) -> Vec<Link> {
         let todo: Vec<String> = {
             let cache = lock(&self.cache);
             urls.iter().filter(|u| !cache.contains_key(*u)).cloned().collect()
         };
         if !todo.is_empty() {
-            {
-                let mut cache = lock(&self.cache);
-                if cache.len() > 1000 {
-                    cache.clear();
-                    lock(&self.generic_urls).clear();
+            self.trim_cache();
+            let (yt_dlp_answered, rest) = self.ask_yt_dlp(&todo, cancel);
+            self.ask_gallery_dl(&rest, yt_dlp_answered, cancel);
+        }
+        self.answer(urls, with_embeds)
+    }
+
+    /// Starts over when the cache has grown past `MAX_CACHED`.
+    fn trim_cache(&self) {
+        let mut cache = lock(&self.cache);
+        if cache.len() > MAX_CACHED {
+            cache.clear();
+            lock(&self.generic_urls).clear();
+        }
+    }
+
+    /// Caches what yt-dlp takes; returns whether it answered, and the URLs it doesn't take (for gallery-dl).
+    fn ask_yt_dlp(&self, todo: &[String], cancel: &Cancel) -> (bool, Vec<String>) {
+        let ytdl = self.run("yt-dlp", YT_DLP_PROBE, &[], todo, cancel);
+        let mut rest = Vec::new();
+        for (i, url) in todo.iter().enumerate() {
+            let r = ytdl.as_ref().map_or("-", |y| y[i].as_str());
+            if r == "-" || r == "*" {
+                if r == "*" {
+                    lock(&self.generic_urls).insert(url.clone());
                 }
+                rest.push(url.clone());
+                continue;
             }
-            let ytdl = self.run("yt-dlp", YT_DLP_PROBE, &[], &todo, cancel);
-            let mut rest = Vec::new();
-            for (i, url) in todo.iter().enumerate() {
-                let r = ytdl.as_ref().map_or("-", |y| y[i].as_str());
-                if r == "-" || r == "*" {
-                    if r == "*" {
-                        lock(&self.generic_urls).insert(url.clone());
-                    }
-                    rest.push(url.clone());
-                    continue;
-                }
-                let f: Vec<&str> = r.splitn(2, '\t').collect();
-                let id = match f.get(1) {
-                    Some(id) if !jre::is_blank(id) => id.to_string(),
-                    _ => jre::hex_hash(url),
-                };
-                let link = Link::new(Site::OTHER, format!("ytdl:{}:{id}", f[0]), url.clone());
-                lock(&self.cache).insert(url.clone(), Some(link));
-            }
-            let gdl = if rest.is_empty() {
-                Some(Vec::new())
-            } else {
-                self.run("gallery-dl", GALLERY_DL_PROBE, &[CREATOR_PLATFORMS.join(",")], &rest, cancel)
+            let f: Vec<&str> = r.splitn(2, '\t').collect();
+            let id = match f.get(1) {
+                Some(id) if !jre::is_blank(id) => id.to_string(),
+                _ => jre::hex_hash(url),
             };
-            if let Some(gdl) = &gdl {
-                let mut cache = lock(&self.cache);
-                for (url, r) in rest.iter().zip(gdl) {
-                    if r != "-" {
-                        let link = Link::new(Site::OTHER_GALLERY, format!("gdl:{r}:{url}"), url.clone());
-                        cache.insert(url.clone(), Some(link));
-                    } else if ytdl.is_some() {
-                        // a "no" only counts when both answered: if yt-dlp couldn't, the URL is asked again later
-                        cache.insert(url.clone(), None);
-                    }
-                }
+            let link = Link::new(Site::OTHER, format!("ytdl:{}:{id}", f[0]), url.clone());
+            lock(&self.cache).insert(url.clone(), Some(link));
+        }
+        (ytdl.is_some(), rest)
+    }
+
+    /// Caches the creator-platform posts gallery-dl takes, and the URLs neither library takes.
+    fn ask_gallery_dl(&self, rest: &[String], yt_dlp_answered: bool, cancel: &Cancel) {
+        if rest.is_empty() {
+            return;
+        }
+        let Some(gdl) = self.run("gallery-dl", GALLERY_DL_PROBE, &[CREATOR_PLATFORMS.join(",")], rest, cancel) else {
+            return;
+        };
+        let mut cache = lock(&self.cache);
+        for (url, r) in rest.iter().zip(&gdl) {
+            if r != "-" {
+                let link = Link::new(Site::OTHER_GALLERY, format!("gdl:{r}:{url}"), url.clone());
+                cache.insert(url.clone(), Some(link));
+            } else if yt_dlp_answered {
+                // a "no" only counts when both answered: if yt-dlp couldn't, the URL is asked again later
+                cache.insert(url.clone(), None);
             }
         }
+    }
+
+    /// The cached links of the URLs (and EMBED links when asked for).
+    fn answer(&self, urls: &[String], with_embeds: bool) -> Vec<Link> {
         let cache = lock(&self.cache);
         let generic = lock(&self.generic_urls);
         let mut out = Vec::new();
@@ -200,9 +216,9 @@ impl Probe {
         let w = processes::watch(child, stdout, Some(PROBE_LIMIT), cancel, |o| {
             let mut r = BufReader::new(o);
             let mut lines = Vec::new();
-            // readLine: "\n", "\r" or "\r\n" ends a line (an empty piece after "\r" is the "\n" of "\r\n")
-            let mut after_cr = false;
-            while let Some(l) = next_line(&mut r, &mut after_cr) {
+            // readLine: "\n", "\r" or "\r\n" ends a line; a read error ends the answers
+            let mut pieces = jre::Pieces::new(true);
+            while let Ok(Some(l)) = pieces.next(&mut r) {
                 lines.push(jre::strip(&l).to_string());
             }
             lines
@@ -213,33 +229,6 @@ impl Probe {
         }
         (self.log)(&format!("Probe {tool} failed (exit {exit}, {} answers)", w.value.len()));
         None
-    }
-}
-
-/// `BufferedReader.readLine` over the probe's output.
-fn next_line(r: &mut BufReader<&mut impl Read>, after_cr: &mut bool) -> Option<String> {
-    use std::io::BufRead;
-    let mut bytes = Vec::new();
-    loop {
-        let buf = r.fill_buf().ok()?;
-        if buf.is_empty() {
-            return (!bytes.is_empty()).then(|| String::from_utf8_lossy(&bytes).into_owned());
-        }
-        if *after_cr && bytes.is_empty() && buf[0] == b'\n' {
-            r.consume(1);
-            *after_cr = false;
-            continue;
-        }
-        *after_cr = false;
-        if let Some(i) = buf.iter().position(|&b| b == b'\n' || b == b'\r') {
-            bytes.extend_from_slice(&buf[..i]);
-            *after_cr = buf[i] == b'\r';
-            r.consume(i + 1);
-            return Some(String::from_utf8_lossy(&bytes).into_owned());
-        }
-        let n = buf.len();
-        bytes.extend_from_slice(buf);
-        r.consume(n);
     }
 }
 

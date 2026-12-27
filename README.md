@@ -396,11 +396,12 @@ En `~/Library/Application Support/InstaTray/`:
 | `jobs.tsv` | Descargas de la ventana (últimas 200, con título) |
 | `downloaded.txt` | Claves ya descargadas: un enlace repetido no se vuelve a bajar solo |
 | `instatray.log` | Registro detallado (menú de la esfera → *Ver registro*) |
+| `front.log` | Errores de la interfaz (la ventana), si los hay |
+| `setup.log` | Lo que el lanzador instaló con Homebrew al abrir la app |
 
 **Cookies:**
 - Por cada sitio se usa el `*cookie*.txt` más reciente de Descargas cuyo nombre menciona el sitio. Si no hay, se usa un export general que tenga cookies de ese sitio.
 - yt-dlp siempre recibe una **copia filtrada** con solo las cookies de ese sitio (un archivo temporal que se borra al terminar la descarga), y el original no se modifica.
-- *Ajustes* muestra para qué sitios hay cookies en Descargas.
 - *Ajustes → Cookies* tiene una fila por red social: muestra qué archivo se usa y, con **Elegir…**, deja indicar otro que esté en cualquier carpeta (**Quitar** vuelve al de Descargas). El archivo elegido gana sobre el de Descargas.
 - Cada fila tiene además un interruptor para **apagar esa red social**, tenga o no cookies: sus enlaces copiados se
   ignoran (en silencio, solo queda en el registro). Pegar el enlace en el campo de la ventana lo baja igual, porque
@@ -437,10 +438,8 @@ cd ~/Documents/GitHub/InstaTray
 `build.sh` hace todo (no necesita Java):
 
 1. Compila en Rust (`back/`, con `cargo build --release`; hace falta [rustup](https://rustup.rs)) el fondo
-   (`instatray-back`), la ventana (`instatray-window`) y el dibujante de íconos (`instatray-icon`) para macOS y, para
-   el zip de Windows, `InstaTray.exe` e `InstaTrayWindow.exe` (`x86_64-pc-windows-gnu`, con `brew install mingw-w64`).
-2. Dibuja el ícono con `instatray-icon iconset`, lo empaqueta con `iconutil` en `.icns` y deja `icon.png`; el `.ico`
-   de Windows sale de `instatray-icon ico`.
+   (`instatray-back`), la ventana (`instatray-window`) y el dibujante de íconos (`instatray-icon`) para macOS.
+2. Dibuja el ícono con `instatray-icon iconset` y lo empaqueta con `iconutil` en `.icns`.
 3. Arma `InstaTray.app`: en `Contents/MacOS` el lanzador `src/launcher.sh` (revisa e instala requisitos),
    `instatray-back` e `instatray-window`; en `Resources` el ayudante `InstaTrayBar` (compilado con `swiftc`),
    `setup.command` (instalador de Homebrew) y el ícono; `Info.plist` con `LSUIElement` (sin ícono en el Dock) e id
@@ -450,10 +449,22 @@ cd ~/Documents/GitHub/InstaTray
 5. Copia la app a `~/Applications/InstaTray.app` y crea o actualiza el enlace `~/Documents/InstaTray.app` hacia esa
    copia. No se ejecuta desde el repositorio: macOS no deja que una app guardada dentro de Documentos cree enlaces a
    archivos de Documentos, y sin eso *Ver* no abre en QuickTime.
+6. Al final, el zip de Windows (`dist/InstaTray-Windows.zip`): `InstaTray.exe` e `InstaTrayWindow.exe` compilados
+   para `x86_64-pc-windows-gnu` (`rustup target add x86_64-pc-windows-gnu` y `brew install mingw-w64`), el `.ico`
+   de `instatray-icon ico` y los dos `.cmd`. Sin esas dos herramientas lo salta (`SKIP`) y la app de macOS queda
+   igual de lista.
 
-**Pruebas:** `./test.sh` corre las de Rust (`cargo test --workspace`: motor, fondo, íconos y ventana), compila el
-fondo falso del canal (`fake_back`) y, con Java 21 (solo para desarrollar), las del motor en Java (`core/test/`) y
-`LangTest` (que cada texto tenga su traducción). Imágenes de la ventana sin abrirla:
+**Pruebas:** `./test.sh` revisa todo de una vez y termina con «ALL OK» o dice qué falló (`FAIL …`):
+- Rust: el formato (`cargo fmt`, y `slint-lsp format` para los `.slint`), clippy estricto (modo *pedantic*, los avisos
+  cuentan como error) para macOS y Windows, y las pruebas (`cargo test --workspace`: motor, parte compartida, fondo,
+  íconos y ventana) medidas con `cargo llvm-cov`, que exige un mínimo de líneas cubiertas;
+- compila el fondo falso del canal (`fake_back`);
+- dependencias: ninguna declarada sin usar (`cargo machete`) y licencias, avisos de seguridad y orígenes
+  (`cargo deny`, `back/deny.toml`);
+- con Java 21 (solo para desarrollar): las pruebas del motor en Java (`core/test/`), que la tabla de paridad del motor
+  en Rust coincida con lo que responde el de Java, y `LangTest` (que cada texto tenga su traducción, una sola vez).
+
+Lo que falte (una herramienta, el JDK, el destino de Windows) se salta con `SKIP` y el resto corre igual. Imágenes de la ventana sin abrirla:
 `back/target/debug/instatray-window --preview <carpeta>`. Para probar la ventana sin el fondo real:
 `back/target/debug/examples/fake_back 0` dice su puerto, y luego `instatray-window --port <puerto> --show`.
 
@@ -464,24 +475,28 @@ Si el programa está abierto, ciérralo antes de recompilar (*Salir del todo*, o
 ```
 InstaTray/
 ├── build.sh               # compila y arma la .app + acceso directo, y dist/InstaTray-Windows.zip
-├── test.sh                # corre las pruebas de back/ (cargo test), core/test/ y test/LangTest.java
+├── test.sh                # formato, clippy, pruebas y cobertura de back/, dependencias, core/test/ y LangTest
+├── PROTOCOL.md            # el canal entre el fondo y la interfaz
 ├── back/                  # todo el programa, en Rust (cargo workspace)
+│   ├── cargo-env.sh       # encuentra cargo (lo usan build.sh y test.sh)
 │   ├── engine/            # el motor, igual al de core/ (pruebas de paridad contra Java en tests/)
+│   ├── shared/            # lo que leen el fondo y la interfaz: el canal, las filas, la búsqueda, los ajustes, los textos
 │   ├── app/               # el fondo: cola, portapapeles, ícono, canal, herramientas (src/main.rs arma las piezas)
+│   │   └── examples/fake_back.rs # fondo falso para probar la ventana a mano
 │   ├── window/            # la interfaz (instatray-window): la ventana, Ajustes y Acciones, con Slint
 │   │   ├── src/           # comportamiento: front.rs (proceso), remote.rs + mirror.rs (canal), view.rs (qué dice
 │   │   │                  #   cada fila, con pruebas), downloads.rs, settings.rs, actions.rs, preview.rs (--preview)
 │   │   └── ui/            # el dibujo (.slint): theme (Liquid Glass), widgets, rows, downloads, settings, actions…
 │   └── icon/              # los íconos (barra, app, .ico, baldosas de la ventana); bin instatray-icon
 ├── core/                  # el motor de descargas como biblioteca (paquete instatray.core, solo el JDK)
-│   ├── src/instatray/core/ # Site, Links, Cookies, Probe, Fetch, Progress, Tools
+│   ├── src/instatray/core/ # Site, Link(s), Cookies, Probe, Fetch, Quality, Progress, Tools (y sus piezas internas)
 │   └── test/instatray/core/ # sus pruebas (herramientas falsas en carpetas temporales)
 ├── pom.xml + jitpack.yml  # publican solo el motor en JitPack
 ├── src/
 │   ├── InstaTrayBar.swift # ayudante nativo: el ícono y su menú en la barra (build.sh lo compila con swiftc)
 │   ├── launcher.sh        # lanzador del .app: instala lo que falte y arranca el fondo
+│   ├── common.sh          # lo que comparten el lanzador y setup.command (idioma, Homebrew, la lista de requisitos)
 │   └── setup.command      # instalador de Homebrew + requisitos (se abre en Terminal)
-├── icon.png               # ícono de la app 1024 px (generado)
 ├── icon-states.png        # vista previa de estados (generada con el antiguo AeroIcon.java)
 ├── icon-palettes.png      # color de cada sitio (ídem)
 ├── lang/en/               # los textos en inglés (español<TAB>inglés), para el fondo y la ventana
@@ -503,7 +518,7 @@ Lo que reconoce enlaces, elige cookies y baja **un** video con yt-dlp o gallery-
 <dependency>
   <groupId>com.github.vaoan</groupId>
   <artifactId>InstaTray</artifactId>
-  <version>core-1.0.3</version>
+  <version>core-1.0.6</version>
 </dependency>
 ```
 

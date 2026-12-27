@@ -1,4 +1,4 @@
-//! What Acciones says about a download (its pure half, ported from ActionsDialog.java): the file line, the three qualities,
+//! What Acciones says about a download (its pure half): the file line, the three qualities,
 //! why "Volver a bajar" is or isn't offered, and the sound's line. Tested; actions.rs only shows them.
 
 use crate::view::{height_text, keep_end, quality_text};
@@ -24,7 +24,9 @@ pub fn can_redownload(i: &Inspection) -> bool {
 }
 
 /// The path line keeps its end (the file name) within the window's width.
-pub const PATH_CHARS: usize = 64;
+const PATH_CHARS: usize = 64;
+/// The most of the sound file's name its line shows.
+const SOUND_NAME_CHARS: usize = 40;
 
 /// The Archivo card: its title, the path under it (its tooltip is the whole path), and whether it reads as gone.
 pub struct FileView {
@@ -115,7 +117,7 @@ pub fn redownload_reason(i: Option<&Inspection>, finished: bool) -> String {
 /// The grey line under "Extraer sonido": what it does, then what it did.
 pub fn sound_text(r: Option<&AudioResult>) -> String {
     let Some(r) = r else { return t("Guarda solo el sonido junto al video, con la calidad con que se bajó.") };
-    let name = keep_end(&r.file.as_deref().map(names::file_name).unwrap_or_default(), 40);
+    let name = keep_end(&r.file.as_deref().map(names::file_name).unwrap_or_default(), SOUND_NAME_CHARS);
     match r.outcome {
         AudioOutcome::SAVED if r.encoder == "copy" => {
             lang::f("Guardado %s: %s tal como se bajó, sin recomprimir.", &[&name, &r.codec.to_uppercase()])

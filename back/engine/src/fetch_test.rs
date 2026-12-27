@@ -185,7 +185,7 @@ fn low_space() {
     assert_eq!(leftovers::usable_space(&tmp.path().join("nope")), None);
 }
 
-/// What "Limpiar residuos" may delete: only what the tools leave while working.
+/// What a cleanup may delete: only what the tools leave while working.
 #[test]
 fn leftovers() {
     for yes in
@@ -229,18 +229,6 @@ fn published_dates() {
             && details[details.len() - 1] == l.url,
         "{details:?}"
     );
-    let cmd = fetch::published_date_command(
-        &req(l.clone(), Path::new("/tmp")),
-        &tools(Some("yt-dlp"), None, None, &[]),
-        None,
-    );
-    assert!(
-        cmd.contains(&"--skip-download".to_string())
-            && cmd.contains(&"%(upload_date)s".to_string())
-            && cmd[cmd.len() - 1] == l.url
-            && cmd[cmd.len() - 2] == "--",
-        "{cmd:?}"
-    );
 }
 
 #[test]
@@ -255,7 +243,9 @@ fn query_commands() {
     assert!(!cmd.contains(&"--no-simulate".to_string()), "{cmd:?}");
     assert_eq!(cmd[cmd.len() - 2], "--");
     assert_eq!(fetch::planned_height(&req(pixiv(), tmp.path()), &fake, &Cancel::new()), Ok(0), "plannedGallery");
-    assert_eq!(fetch::video_height(&tmp.path().join("v.mp4"), None), 0, "videoHeightNoFfmpeg");
+    assert_eq!(fetch::video_height(&tmp.path().join("v.mp4"), None, &Cancel::new()), Ok(0), "videoHeightNoFfmpeg");
+    assert_eq!(fetch::ffprobe_for(Path::new("/opt/x/ffmpeg")), Path::new("/opt/x/ffprobe"));
+    assert_eq!(fetch::ffprobe_for(Path::new("ffmpeg.exe")), Path::new("ffprobe.exe"));
 }
 
 #[test]
@@ -557,7 +547,7 @@ wait
         assert_eq!(res.reason, fetch::TIMED_OUT);
     }
 
-    /// plannedHeight / videoHeight / publishedDate: what yt-dlp would download, and what a file is.
+    /// plannedHeight / details / videoHeight: what yt-dlp would download, and what a file is.
     #[test]
     fn queries() {
         let tmp = TempDir::new("instatray-fetch-q");
@@ -568,9 +558,6 @@ wait
             fetch::planned_height(&Request { quality: Quality::P480, ..req(yt(), dir) }, &t, &Cancel::new()),
             Ok(480)
         );
-        let date_tool = script(dir, "yt-dlp-date", "echo NA\necho 20261220\n");
-        let d = tools(Some(&s(&date_tool)), None, None, &[]);
-        assert_eq!(fetch::published_date(&req(yt(), dir), &d, &Cancel::new()), Ok(Some("20261220".into())));
         let details = |body: &str, name: &str| {
             let t = script(dir, name, body);
             fetch::details(&req(yt(), dir), &tools(Some(&s(&t)), None, None, &[]), &Cancel::new()).unwrap()
@@ -583,7 +570,7 @@ wait
         let none = fetch::Details { published: None, author: None };
         assert_eq!(details("printf 'NA\\tNA\\n'\n", "yt-dlp-details-na"), Some(none));
         assert_eq!(details("echo 'ERROR: gone'\nexit 1\n", "yt-dlp-details-err"), None);
-        assert_eq!(fetch::details(&req(pixiv(), dir), &d, &Cancel::new()), Ok(None));
+        assert_eq!(fetch::details(&req(pixiv(), dir), &t, &Cancel::new()), Ok(None));
         // a question past its limit is unknown, not an error
         let slow = script(dir, "yt-dlp-slow", "exec sleep 1000\n");
         let quick = Request { limit: Some(Duration::from_millis(100)), ..req(yt(), dir) };
@@ -599,9 +586,12 @@ wait
         script(dir, "ffprobe", "echo 1080\n");
         let video = dir.join("v.mp4");
         std::fs::write(&video, "x").unwrap();
-        assert_eq!(fetch::video_height(&video, Some(&s(&ffmpeg))), 1080);
-        assert_eq!(fetch::video_height(&dir.join("gone.mp4"), Some(&s(&ffmpeg))), 0);
-        assert_eq!(fetch::video_height(&video, None), 0);
+        let c = Cancel::new();
+        assert_eq!(fetch::video_height(&video, Some(&s(&ffmpeg)), &c), Ok(1080));
+        assert_eq!(fetch::video_height(&dir.join("gone.mp4"), Some(&s(&ffmpeg)), &c), Ok(0));
+        assert_eq!(fetch::video_height(&video, None, &c), Ok(0));
+        script(dir, "ffprobe", "exec sleep 1000\n");
+        assert_eq!(fetch::video_height(&video, Some(&s(&ffmpeg)), &cancelled), Err(crate::Cancelled));
     }
 
     /// gallery-dl's gifs and webm become mp4 (the original goes); a failing ffmpeg says why.
@@ -622,5 +612,28 @@ wait
         let err = fetch::to_playable_mp4(&webm, Some(&s(&bad)), &Cancel::new()).unwrap_err();
         assert_eq!(err.to_string(), "Invalid data found");
         assert_eq!(fetch::to_playable_mp4(&webm, None, &Cancel::new()).unwrap(), webm);
+    }
+
+    /// A cancel while ffmpeg converts kills it and deletes its half-written output; the original stays.
+    #[test]
+    fn playable_mp4_cancelled() {
+        let tmp = TempDir::new("instatray-fetch-mp4-cancel");
+        let dir = tmp.path();
+        let slow = script(dir, "ffmpeg-slow", "for a; do last=$a; done\nprintf half > \"$last\"\nexec sleep 1000\n");
+        let gif = dir.join("a.gif");
+        std::fs::write(&gif, "gif").unwrap();
+        let cancel = Cancel::new();
+        let out = dir.join("a.mp4");
+        let err = std::thread::scope(|sc| {
+            sc.spawn(|| {
+                while !out.exists() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                cancel.cancel();
+            });
+            fetch::to_playable_mp4(&gif, Some(&s(&slow)), &cancel).unwrap_err()
+        });
+        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+        assert!(!out.exists() && gif.exists());
     }
 }

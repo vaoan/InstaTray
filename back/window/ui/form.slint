@@ -1,23 +1,23 @@
-// The layout of Ajustes and Acciones (Form.java), after macOS System Settings: a grey caps header over a rounded
+// The layout of Ajustes and Acciones, after macOS System Settings: a grey caps header over a rounded
 // card per section, one row per option (title + grey help on the left, the control on the right), pages that
 // scroll with the thin glass bar, and the tabs as pills.
 
-import { Theme, Glass, Fonts, FocusTrack } from "theme.slint";
+import { Theme, Glass, Fonts, Grid } from "theme.slint";
 import {
     PillButton,
     HoverTip,
-    WindowKeys,
     Switch,
-    ScrollThumb,
+    GlassScroll,
     Choice,
     MenuEntry,
 } from "widgets.slint";
-import { ConfirmSheet, Question } from "confirm.slint";
 
 // Form.pad: the rows' side padding. Form.control-w: what menus and plain buttons share, so controls form a column.
 export global Form {
     out property <length> pad: 14px;
     out property <length> control-w: 120px;
+    // the Calidad tab's site menus: "Predeterminada (1080p)" must fit
+    out property <length> wide-control-w: 190px;
     // the page's side margins; the scroll bar lives in the right one, so the cards never change width
     out property <length> side: 20px;
 }
@@ -186,50 +186,23 @@ export component Tab inherits PillButton {
     primary: on;
     tab-stop: false;
     width: self.preferred-width + 8px;
-    height: 28px;
+    height: Grid.control-h;
     accessible-role: tab;
     accessible-label: self.text;
     accessible-item-selectable: true;
     accessible-item-selected: on;
 }
 
-// A page that scrolls when it doesn't fit: the content keeps its width, the thin capsule sits in the right margin.
-export component FormScroll inherits Rectangle {
-    in property <length> content-height;
-    in-out property <length> viewport-y <=> flick.content-y;
-    out property <length> content-width: root.width - 2 * Form.side;
-    property <bool> overflows: content-height > flick.height + 0.5px;
-    // a control reached with Tab out of view: scrolled in, with a margin
-    property <int> focus-serial: FocusTrack.serial;
-    changed focus-serial => {
-        if !overflows { return; }
-        let top = FocusTrack.y - root.absolute-position.y;
-        if top < 8px {
-            flick.content-y = min(0px, flick.content-y - top + 8px);
-        } else if top + FocusTrack.h > root.height - 8px {
-            flick.content-y = max(root.height - content-height, flick.content-y - (top + FocusTrack.h - root.height + 8px));
-        }
-    }
-
-    flick := Flickable {
-        content-height: max(content-height, self.height);
-        @children
-    }
-
-    if overflows: ScrollThumb {
-        x: root.width - Form.side + (Form.side - self.width) / 2;
-        content-height: root.content-height;
-        viewport-y <=> flick.content-y;
-    }
-}
-
 // A tab's page (or Acciones' only one): the sections one under the other, inside the side margins, scrolling
-// when they don't fit. fit-height is what they need, for sizing the window to them.
+// when they don't fit (a control reached with Tab is scrolled into view). fit-height is what they need, for sizing
+// the window to them.
 export component FormPage inherits Rectangle {
     out property <length> fit-height: page.preferred-height;
 
-    scroll := FormScroll {
+    scroll := GlassScroll {
         content-height: page.preferred-height;
+        margin: Form.side;
+        follow-focus: true;
 
         page := VerticalLayout {
             x: Form.side;
@@ -239,33 +212,5 @@ export component FormPage inherits Rectangle {
             padding-bottom: 20px;
             @children
         }
-    }
-}
-
-// The frame of Ajustes and Acciones, filling the window: the window's keys (Esc and ⌘W close it, then its own
-// `more-keys`, rejected by default), the content (the children) inside them, and the yes/no sheet over everything.
-export component FormFrame inherits Rectangle {
-    in property <bool> sheet-open;
-    in property <Question> question;
-    in property <bool> yes-default;
-    in property <image> icon;
-    callback answered(bool);
-    callback close();
-    callback more-keys(KeyEvent) -> EventResult;
-    public function focus-keys() { keys.focus(); }
-
-    keys := WindowKeys {
-        escape-closes: true;
-        close => { root.close(); }
-        more-keys(e) => { root.more-keys(e) }
-
-        @children
-    }
-
-    if sheet-open: ConfirmSheet {
-        question: root.question;
-        yes-default: root.yes-default;
-        icon: root.icon;
-        answered(yes) => { root.answered(yes); }
     }
 }

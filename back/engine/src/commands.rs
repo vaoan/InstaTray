@@ -25,10 +25,15 @@ pub(crate) fn download(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Pat
     if !gallery {
         cmd.extend(yt_dlp_extras(r, tools));
     }
+    ending_with_url(with_cookies(cmd, cookies_copy), r)
+}
+
+/// The cookie copy (if any) for the tool.
+fn with_cookies(mut cmd: Vec<String>, cookies_copy: Option<&Path>) -> Vec<String> {
     if let Some(c) = cookies_copy {
         cmd.extend([s("--cookies"), path(c)]);
     }
-    ending_with_url(cmd, r)
+    cmd
 }
 
 /// Java's `List.of(tools.galleryDl(), …)` would throw for a missing tool; here it is "" (callers check first).
@@ -125,7 +130,7 @@ fn yt_dlp_extras(r: &Request, tools: &dyn Tools) -> Vec<String> {
         extras.extend([s("--concurrent-fragments"), r.fragments.to_string()]);
     }
     // a catch-all extractor may hand back a list (album, episode with parts): cap it
-    if catch_all(site) {
+    if yt_dlp_catch_all(site) {
         extras.extend([s("--playlist-items"), format!("1:{}", fetch::CATCH_ALL_MAX_ITEMS)]);
     }
     // what the Generic extractor found: extractor, format, protocol, size
@@ -142,7 +147,8 @@ fn yt_dlp_extras(r: &Request, tools: &dyn Tools) -> Vec<String> {
     extras
 }
 
-fn catch_all(site: Site) -> bool {
+/// The catch-alls yt-dlp downloads (`OTHER_GALLERY` is gallery-dl's).
+fn yt_dlp_catch_all(site: Site) -> bool {
     site == Site::OTHER || site == Site::EMBED
 }
 
@@ -153,16 +159,15 @@ fn ending_with_url(mut cmd: Vec<String>, r: &Request) -> Vec<String> {
     cmd
 }
 
-/// The end of the questions asked without downloading (height, details, date): a catch-all's first item only,
+/// A question asked without downloading (height, details): yt-dlp, the options, then a catch-all's first item only,
 /// the cookies, the URL.
-fn question_tail(mut cmd: Vec<String>, r: &Request, cookies_copy: Option<&Path>) -> Vec<String> {
-    if catch_all(r.link.site) {
+fn question(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path>, options: &[String]) -> Vec<String> {
+    let mut cmd = vec![tool(tools.yt_dlp()), s("--no-warnings"), s("--no-playlist")];
+    cmd.extend_from_slice(options);
+    if yt_dlp_catch_all(r.link.site) {
         cmd.extend([s("--playlist-items"), s("1")]);
     }
-    if let Some(c) = cookies_copy {
-        cmd.extend([s("--cookies"), path(c)]);
-    }
-    ending_with_url(cmd, r)
+    ending_with_url(with_cookies(cmd, cookies_copy), r)
 }
 
 /// The same sort in the download and in the question about its height, or the answer would be another format.
@@ -170,44 +175,14 @@ const CODEC_ORDER: &str = "vcodec:h264,res,acodec:aac";
 
 /// The command line of `fetch::planned_height`: the download's format choice, printing only the height.
 pub(crate) fn planned_height(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path>) -> Vec<String> {
-    let cmd = vec![
-        tool(tools.yt_dlp()),
-        s("--no-warnings"),
-        s("--no-playlist"),
-        s("-f"),
-        r.quality.yt_dlp_format(),
-        s("-S"),
-        s(CODEC_ORDER),
-        s("--print"),
-        s("%(height)s"),
-    ];
-    question_tail(cmd, r, cookies_copy)
+    let options = [s("-f"), r.quality.yt_dlp_format(), s("-S"), s(CODEC_ORDER), s("--print"), s("%(height)s")];
+    question(r, tools, cookies_copy, &options)
 }
 
 /// The command line of `fetch::details`: "date TAB author" on one line, nothing downloaded.
 pub(crate) fn details(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path>) -> Vec<String> {
-    let cmd = vec![
-        tool(tools.yt_dlp()),
-        s("--no-warnings"),
-        s("--no-playlist"),
-        s("--skip-download"),
-        s("--print"),
-        format!("%(upload_date)s\t{}", fetch::AUTHOR_FIELDS),
-    ];
-    question_tail(cmd, r, cookies_copy)
-}
-
-/// The command line of `fetch::published_date`: only the upload date, nothing downloaded.
-pub(crate) fn published_date(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path>) -> Vec<String> {
-    let cmd = vec![
-        tool(tools.yt_dlp()),
-        s("--no-warnings"),
-        s("--no-playlist"),
-        s("--skip-download"),
-        s("--print"),
-        s("%(upload_date)s"),
-    ];
-    question_tail(cmd, r, cookies_copy)
+    let options = [s("--skip-download"), s("--print"), format!("%(upload_date)s\t{}", fetch::AUTHOR_FIELDS)];
+    question(r, tools, cookies_copy, &options)
 }
 
 /// "name.%(ext)s" → "name [tag].%(ext)s".
@@ -219,6 +194,6 @@ fn with_tag(template: &str, extension: &str, tag: &str) -> String {
 }
 
 /// The tag with characters file names can't hold (on any system) replaced by "_".
-pub(crate) fn safe_tag(tag: &str) -> String {
+fn safe_tag(tag: &str) -> String {
     tag.chars().map(|c| if "\\/:*?\"<>|".contains(c) || c < ' ' || c == '\x7F' { '_' } else { c }).collect()
 }

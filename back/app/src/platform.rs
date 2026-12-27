@@ -5,11 +5,15 @@
 //! macOS: tools from Homebrew. Windows: Python, ffmpeg and deno from winget; yt-dlp and gallery-dl in the
 //! app's own Python venv (the catch-all probes import their Python packages).
 
+use crate::toolsetup::{DENO, FFMPEG, GALLERY_DL, YT_DLP};
 use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
 
-pub use instatray_shared::paths::{default_videos_dir, default_videos_dir_for, home, WINDOWS};
+pub use instatray_shared::paths::{home, WINDOWS};
+
+/// The app's name: its folders, the tray's first tooltip, the title of its notifications.
+pub const APP_NAME: &str = "InstaTray";
 
 pub fn env_map() -> HashMap<String, String> {
     env::vars().collect()
@@ -23,11 +27,11 @@ pub fn bundle_resource(name: &str) -> Option<PathBuf> {
 // ---------------------------------------------------------------- folders
 
 /// Settings, history, log: ~/Library/Application Support/InstaTray or %APPDATA%\InstaTray.
-pub fn state_dir_for(windows: bool, home: &Path, env: &HashMap<String, String>) -> PathBuf {
+fn state_dir_for(windows: bool, home: &Path, env: &HashMap<String, String>) -> PathBuf {
     if !windows {
-        return home.join("Library/Application Support/InstaTray");
+        return home.join("Library").join("Application Support").join(APP_NAME);
     }
-    env.get("APPDATA").map_or_else(|| home.join("AppData").join("Roaming"), PathBuf::from).join("InstaTray")
+    env.get("APPDATA").map_or_else(|| home.join("AppData").join("Roaming"), PathBuf::from).join(APP_NAME)
 }
 
 pub fn state_dir() -> PathBuf {
@@ -40,12 +44,12 @@ fn local_app_data(home: &Path, env: &HashMap<String, String>) -> PathBuf {
 }
 
 /// Windows only: %LOCALAPPDATA%\InstaTray (the tools venv lives in "tools").
-pub fn local_dir(windows: bool, home: &Path, env: &HashMap<String, String>) -> Option<PathBuf> {
-    windows.then(|| local_app_data(home, env).join("InstaTray"))
+fn local_dir(windows: bool, home: &Path, env: &HashMap<String, String>) -> Option<PathBuf> {
+    windows.then(|| local_app_data(home, env).join(APP_NAME))
 }
 
 /// The venv holding yt-dlp and gallery-dl on Windows; None on macOS.
-pub fn venv_for(windows: bool, home: &Path, env: &HashMap<String, String>) -> Option<PathBuf> {
+fn venv_for(windows: bool, home: &Path, env: &HashMap<String, String>) -> Option<PathBuf> {
     local_dir(windows, home, env).map(|l| l.join("tools"))
 }
 
@@ -54,7 +58,7 @@ pub fn venv() -> Option<PathBuf> {
 }
 
 /// The registry value that holds the Downloads folder (Windows lets the user move it to another drive).
-pub fn downloads_query() -> Vec<String> {
+fn downloads_query() -> Vec<String> {
     strings(&[
         "reg",
         "query",
@@ -66,7 +70,7 @@ pub fn downloads_query() -> Vec<String> {
 
 /// `reg query` prints "{374DE290-…}    `REG_EXPAND_SZ`    %USERPROFILE%\Downloads" (or a full path). The folder
 /// with its %VARIABLES% replaced; None when the value isn't there.
-pub fn parse_windows_downloads(reg_output: &str, env: &HashMap<String, String>) -> Option<String> {
+fn parse_windows_downloads(reg_output: &str, env: &HashMap<String, String>) -> Option<String> {
     for line in reg_output.lines() {
         let (pos, skip) = match line.find("REG_EXPAND_SZ") {
             Some(p) => (p, "REG_EXPAND_SZ".len()),
@@ -124,11 +128,15 @@ pub fn downloads_dir() -> PathBuf {
 
 // ---------------------------------------------------------------- finding the tools
 
-const MAC_BIN_DIRS: [&str; 4] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+/// Homebrew's bin folder on Apple Silicon (its own prefix: installs from it refuse a Rosetta process).
+pub const ARM_BREW_BIN: &str = "/opt/homebrew/bin";
+/// Homebrew's two homes, Apple Silicon first, then Intel.
+pub const BREW_BIN_DIRS: [&str; 2] = [ARM_BREW_BIN, "/usr/local/bin"];
+const MAC_BIN_DIRS: [&str; 4] = [BREW_BIN_DIRS[0], BREW_BIN_DIRS[1], "/usr/bin", "/bin"];
 
 /// Where to look for a tool, in order. A .app started from Finder has a minimal PATH, so macOS lists them
 /// explicitly; Windows checks the venv, winget's links, scoop, then PATH.
-pub fn bin_dirs_for(windows: bool, home: &Path, env: &HashMap<String, String>) -> Vec<PathBuf> {
+fn bin_dirs_for(windows: bool, home: &Path, env: &HashMap<String, String>) -> Vec<PathBuf> {
     if !windows {
         return MAC_BIN_DIRS.iter().map(PathBuf::from).collect();
     }
@@ -157,7 +165,7 @@ pub fn bin_dirs() -> Vec<PathBuf> {
 
 /// The folders of winget's portable packages (ffmpeg, deno) that hold a program: winget adds each to the user's
 /// PATH when it may not link them, which a program already running doesn't see.
-pub fn winget_package_dirs(packages: &Path) -> Vec<PathBuf> {
+fn winget_package_dirs(packages: &Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     walk_exe_dirs(packages, 4, &mut dirs);
     dirs.sort();
@@ -228,9 +236,109 @@ pub fn apple_script_text(s: &str) -> String {
 }
 
 /// Opens a file, a folder or a web address with its default app, macOS (Windows uses `ShellExecute`: see
-/// opener.rs).
+/// `shell_open`).
 pub fn open_command(target: &str) -> Vec<String> {
     strings(&["open", target])
+}
+
+/// A file, a folder or a web address, opened with its default app.
+#[cfg(not(windows))]
+pub fn shell_open(target: &str) {
+    crate::proc::start(&open_command(target), &[]);
+}
+
+/// Windows: a file or folder opens with its default app, anything else goes to the browser (`ShellExecute`:
+/// "cmd /c start" would read & in a web address as a command separator).
+#[cfg(windows)]
+pub fn shell_open(target: &str) {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let (verb, file) = (wide("open"), wide(target));
+    let r = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (r as isize) <= 32 {
+        crate::log::write(format!("ERROR opening {target}: {}", r as isize));
+    }
+}
+
+/// A NUL-terminated UTF-16 string for the Windows API.
+#[cfg(windows)]
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// macOS: runs an AppleScript.
+pub fn osascript(script: &str) -> Vec<String> {
+    strings(&["osascript", "-e", script])
+}
+
+/// macOS: a system notification.
+pub fn notification_command(title: &str, text: &str) -> Vec<String> {
+    osascript(&format!(
+        "display notification \"{}\" with title \"{}\"",
+        apple_script_text(text),
+        apple_script_text(title)
+    ))
+}
+
+/// macOS: a Terminal window running a command after an `echo` of its title (the Pixiv login). The title goes
+/// inside '…' in a shell line inside an AppleScript string: no quotes in it.
+pub fn terminal_command(title: &str, command: &[&str]) -> Vec<String> {
+    osascript(&format!(
+        "tell application \"Terminal\"\n activate\n do script \"clear; echo '{title}'; {}\"\nend tell",
+        command.join(" ")
+    ))
+}
+
+/// macOS: opens a .command file in Terminal.
+pub fn open_in_terminal(file: &str) -> Vec<String> {
+    strings(&["open", "-a", "Terminal", file])
+}
+
+/// macOS: installs a .pkg with the administrator password asked in the system's own dialog.
+pub fn install_pkg_as_admin(pkg: &str) -> Vec<String> {
+    osascript(&format!(
+        "do shell script \"/usr/sbin/installer -pkg \" & quoted form of \"{}\" & \" -target /\" with administrator privileges",
+        apple_script_text(pkg)
+    ))
+}
+
+/// What AppleScript answers when the user cancels its dialog (e.g. the password one).
+pub const APPLE_SCRIPT_CANCELLED: &str = "-128";
+
+/// macOS: curl, failing on HTTP errors, quiet, with these arguments.
+pub fn curl(args: &[&str]) -> Vec<String> {
+    let mut cmd = strings(&["/usr/bin/curl", "-fsSL", "--connect-timeout", "20"]);
+    cmd.extend(args.iter().map(ToString::to_string));
+    cmd
+}
+
+/// macOS: where the login items of a user's own `LaunchAgents` live.
+pub fn launch_agents_dir(home: &Path) -> PathBuf {
+    home.join("Library").join("LaunchAgents")
+}
+
+/// How many names (hard links) a file has; 1 where the system doesn't say (Windows: no "Ver" links are made
+/// there).
+pub fn link_count(m: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        m.nlink()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = m;
+        1
+    }
 }
 
 /// A visible console running a command and staying open (the Pixiv login), Windows.
@@ -245,8 +353,8 @@ pub fn console_command(title: &str, command: &[&str]) -> Vec<String> {
 /// winget package of each tool that winget installs (yt-dlp and gallery-dl go in the venv with pip).
 pub fn winget_id(tool: &str) -> Option<&'static str> {
     match tool {
-        "ffmpeg" => Some("Gyan.FFmpeg"),
-        "deno" => Some("DenoLand.Deno"),
+        FFMPEG => Some("Gyan.FFmpeg"),
+        DENO => Some("DenoLand.Deno"),
         "python" => Some("Python.Python.3.12"),
         _ => None,
     }
@@ -254,7 +362,7 @@ pub fn winget_id(tool: &str) -> Option<&'static str> {
 
 /// Tools that live in the venv on Windows.
 pub fn in_venv(tool: &str) -> bool {
-    tool == "yt-dlp" || tool == "gallery-dl"
+    tool == YT_DLP || tool == GALLERY_DL
 }
 
 pub fn winget_install(winget: &str, id: &str) -> Vec<String> {
@@ -294,7 +402,7 @@ pub fn pip_install(venv: &Path, upgrade: bool, packages: &[&str]) -> Vec<String>
         cmd.push("--upgrade".into());
     }
     for p in packages {
-        cmd.push(if *p == "yt-dlp" { "yt-dlp[default]".into() } else { p.to_string() });
+        cmd.push(if *p == YT_DLP { format!("{YT_DLP}[default]") } else { p.to_string() });
     }
     cmd
 }
@@ -316,7 +424,7 @@ mod tests {
         let home = Path::new("/Users/me");
         assert_eq!(
             state_dir_for(false, home, &env(&[])),
-            PathBuf::from("/Users/me/Library/Application Support/InstaTray")
+            home.join("Library").join("Application Support").join("InstaTray")
         );
         assert_eq!(state_dir_for(true, home, &env(&[("APPDATA", "C:/R")])), PathBuf::from("C:/R").join("InstaTray"));
         assert!(venv_for(false, home, &env(&[])).is_none());
@@ -345,14 +453,23 @@ mod tests {
         let pip = pip_install(Path::new("v"), true, &["yt-dlp", "gallery-dl"]);
         assert!(pip.contains(&"yt-dlp[default]".to_string()) && pip.contains(&"--upgrade".to_string()));
         assert_eq!(apple_script_text("a\"b\\"), "a\\\"b\\\\");
+        assert_eq!(curl(&["-o", "f"])[4..], strings(&["-o", "f"]));
+        assert!(install_pkg_as_admin("/t/H\"b.pkg")[2].contains("quoted form of \"/t/H\\\"b.pkg\""));
+        assert!(notification_command("T", "x")
+            .last()
+            .unwrap()
+            .starts_with("display notification \"x\" with title \"T\""));
+        assert!(terminal_command("Hola", &["/b/gdl", "oauth:pixiv"])[2]
+            .contains("do script \"clear; echo 'Hola'; /b/gdl oauth:pixiv\""));
+        assert_eq!(open_in_terminal("/a.command"), strings(&["open", "-a", "Terminal", "/a.command"]));
+        assert_eq!(launch_agents_dir(Path::new("/h")), Path::new("/h").join("Library").join("LaunchAgents"));
     }
 
     /// Ported from `PlatformTest` (the Java back's tool lookup and installs).
     #[test]
     fn windows_tools() {
         // winget without symbolic links: the tools are only in their package folders
-        let packages = env::temp_dir().join(format!("instatray-winget-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&packages);
+        let packages = crate::testkit::temp_dir("winget");
         let ffmpeg_bin = packages.join("Gyan.FFmpeg_x").join("ffmpeg-9-full_build").join("bin");
         let deno_dir = packages.join("DenoLand.Deno_x");
         std::fs::create_dir_all(&ffmpeg_bin).unwrap();

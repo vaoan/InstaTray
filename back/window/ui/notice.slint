@@ -1,9 +1,9 @@
-// The notice of links the watcher skipped, as a card (NoticeBanner.java): the site's tile, a bold line over a grey
+// The notice of links the watcher skipped, as a card: the site's tile, a bold line over a grey
 // one (the earlier download's title when known), the action as a real button and a quiet ✕.
 
-import { Theme, Fonts } from "theme.slint";
+import { Theme, Fonts, Grid } from "theme.slint";
 import { GlyphKind } from "glyph.slint";
-import { PillButton, IconButton, HoverTip } from "widgets.slint";
+import { PillButton, IconButton, HoverTip, SiteTile } from "widgets.slint";
 
 export component NoticeCard inherits Rectangle {
     in property <image> tile;
@@ -22,21 +22,20 @@ export component NoticeCard inherits Rectangle {
     border-width: 1px;
     border-color: Theme.c.separator;
 
-    property <length> text-x: 12px + 28px + 12px;
+    // the card's inner margin, left and right, and between its parts
+    property <length> pad: 12px;
+    property <length> text-x: pad + Grid.tile + pad;
 
-    Image {
-        x: 12px;
-        y: (parent.height - 28px) / 2;
-        width: 28px;
-        height: 28px;
-        source: tile;
-        image-rendering: smooth;
+    SiteTile {
+        x: root.pad;
+        y: (parent.height - self.height) / 2;
+        source: root.tile;
     }
 
     Text {
         x: text-x;
         y: parent.height / 2 - 16px;
-        width: button.x - 12px - text-x;
+        width: button.x - root.pad - text-x;
         text: headline;
         font-size: Fonts.headline;
         font-weight: 700;
@@ -47,7 +46,7 @@ export component NoticeCard inherits Rectangle {
     Text {
         x: text-x;
         y: parent.height / 2 - 1px;
-        width: button.x - 12px - text-x;
+        width: button.x - root.pad - text-x;
         text: detail;
         font-size: Fonts.small;
         color: Theme.c.secondary;
@@ -55,21 +54,19 @@ export component NoticeCard inherits Rectangle {
     }
 
     close := IconButton {
-        x: parent.width - 12px - 24px;
-        y: (parent.height - 24px) / 2;
-        width: 24px;
-        height: 24px;
+        x: parent.width - root.pad - self.width;
+        y: (parent.height - self.height) / 2;
+        width: Grid.target;
         glyph: GlyphKind.cross;
-        hover-ink: Theme.c.text;
         tip: dismiss-tip;
         clicked => { root.dismiss(); }
     }
 
     button := PillButton {
         x: close.x - 8px - self.width;
-        y: (parent.height - 28px) / 2;
+        y: (parent.height - self.height) / 2;
         width: self.preferred-width;
-        height: 28px;
+        height: Grid.control-h;
         text: action;
         clicked => { root.accept(); }
     }

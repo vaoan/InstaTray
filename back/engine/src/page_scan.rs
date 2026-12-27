@@ -10,6 +10,11 @@ use regex::{Captures, NoExpand, Regex};
 use crate::jre;
 use crate::links::{self, PageVideos};
 
+/// What ends a URL in a page's text (as a class's members): white space, quotes, angle brackets, parentheses.
+const DELIMITERS: &str = r#"\s<>"'`()"#;
+/// The extension of a video file or stream manifest, with its dot.
+const VIDEO_FILE: &str = r"\.(?:mp4|m4v|mov|webm|m3u8|mpd)";
+
 macro_rules! pattern {
     ($name:ident, $f:ident, $p:expr) => {
         static $name: LazyLock<Regex> = LazyLock::new(|| jre::$f($p));
@@ -23,14 +28,14 @@ pattern!(HTML_ATTR, re, r#"([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#
 pattern!(
     MEDIA_URL,
     re_i,
-    r#"((?:https?:)?//[^\s<>"'`()]+?\.(?:mp4|m4v|mov|webm|m3u8|mpd)(?:\?[^\s<>"'`()]*)?)(?:[\s<>"'`()]|$)"#
+    &format!(r"((?:https?:)?//[^{DELIMITERS}]+?{VIDEO_FILE}(?:\?[^{DELIMITERS}]*)?)(?:[{DELIMITERS}]|$)")
 );
 pattern!(JSON_VIDEO, re, r#""(contentUrl|embedUrl)"\s*:\s*"([^"]+)""#);
 // Media paths relative to the page: "/media/clip.mp4", './v/index.m3u8'. Java's "/(?!/)[^D]+?" is "/[^D/][^D]*?".
 pattern!(
     RELATIVE_MEDIA,
     re_i,
-    r#"["'](\.{0,2}/[^\s<>"'`()/][^\s<>"'`()]*?\.(?:mp4|m4v|mov|webm|m3u8|mpd)(?:\?[^\s<>"'`()]*)?)["']"#
+    &format!(r#"["'](\.{{0,2}}/[^{DELIMITERS}/][^{DELIMITERS}]*?{VIDEO_FILE}(?:\?[^{DELIMITERS}]*)?)["']"#)
 );
 // Video attributes of any element: data-video="…", data-hls-src="…", data-mp4="…".
 pattern!(
@@ -66,7 +71,7 @@ pattern!(
 );
 pattern!(MANIFEST, full, r"(?i).*\.(?:m3u8|mpd)(?:\?.*)?");
 pattern!(OG_VIDEO, full, r"og:video(?::url|:secure_url)?|twitter:player:stream");
-pattern!(PROTOCOL_RELATIVE, full, r"(?i)(?:https?:)?//.+");
+pattern!(FULL_URL, full, r"(?i)(?:https?:)?//.+");
 pattern!(ESCAPED_SLASH, re, r"(?i)\\u002f");
 pattern!(ESCAPED_AMP, re, r"(?i)\\u0026");
 
@@ -245,7 +250,7 @@ impl PageScan {
         }
         let provider = a.get("provider").map(|p| p.to_lowercase()).unwrap_or_default();
         let Some(id) = a.get("embed-id").cloned() else { return };
-        if PROTOCOL_RELATIVE.is_match(&id) {
+        if FULL_URL.is_match(&id) {
             self.player(id);
         } else if provider == "youtube" {
             self.player(format!("https://www.youtube.com/watch?v={id}"));
@@ -275,10 +280,7 @@ impl PageScan {
             keep_best(list, base_url.as_deref(), &mut best, &mut worse);
         }
         worse.remove_all(&best);
-        let mut media = Ordered::default();
-        for b in &best.items {
-            media.add(b.clone());
-        }
+        let mut media = best;
         let mut players = Ordered::default();
         for f in &self.found {
             let Some(url) = links::resolve_url(base_url.as_deref(), Some(&f.raw)) else {

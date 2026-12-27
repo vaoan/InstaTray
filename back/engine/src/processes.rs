@@ -138,15 +138,30 @@ impl Drop for Done<'_> {
     }
 }
 
-fn wait_for(flag: &AtomicBool, limit: Duration) -> bool {
+/// How long a stopping tool gets after each signal before the next, stronger one.
+const GRACE: Duration = Duration::from_secs(3);
+/// How long the killed children may take to be gone.
+#[cfg(unix)]
+const LAST_GRACE: Duration = Duration::from_secs(1);
+/// How often a stop looks again whether the tool is gone.
+const POLL: Duration = Duration::from_millis(10);
+
+/// Waits until `done()` (true) or past `limit` (false), looking every `POLL`.
+fn poll_until(limit: Duration, done: impl Fn() -> bool) -> bool {
     let end = Instant::now() + limit;
-    while !flag.load(Ordering::SeqCst) {
+    loop {
+        if done() {
+            return true;
+        }
         if Instant::now() >= end {
             return false;
         }
-        thread::sleep(Duration::from_millis(10));
+        thread::sleep(POLL);
     }
-    true
+}
+
+fn wait_for(flag: &AtomicBool, limit: Duration) -> bool {
+    poll_until(limit, || flag.load(Ordering::SeqCst))
 }
 
 /// Stops the tool and its children and waits until they are really gone: a dying yt-dlp can still reopen its .part
@@ -156,14 +171,14 @@ fn wait_for(flag: &AtomicBool, limit: Duration) -> bool {
 fn kill_and_wait(pid: u32, reaped: &AtomicBool) {
     let group = pid as libc::pid_t;
     signal_group(group, libc::SIGTERM);
-    if !wait_for(reaped, Duration::from_secs(3)) {
+    if !wait_for(reaped, GRACE) {
         signal_group(group, libc::SIGKILL);
-        wait_for(reaped, Duration::from_secs(3));
+        wait_for(reaped, GRACE);
     }
     // the children: same group
-    if !wait_group_gone(group, Duration::from_secs(3)) {
+    if !wait_group_gone(group, GRACE) {
         signal_group(group, libc::SIGKILL);
-        wait_group_gone(group, Duration::from_secs(1));
+        wait_group_gone(group, LAST_GRACE);
     }
 }
 
@@ -177,19 +192,14 @@ fn signal_group(group: libc::pid_t, signal: libc::c_int) {
 
 #[cfg(unix)]
 fn wait_group_gone(group: libc::pid_t, limit: Duration) -> bool {
-    let end = Instant::now() + limit;
-    loop {
-        // SAFETY: signal 0 only checks that the group exists
-        let alive =
-            unsafe { libc::kill(-group, 0) } == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
-        if !alive {
-            return true;
-        }
-        if Instant::now() >= end {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
+    poll_until(limit, || !group_alive(group))
+}
+
+/// True while a process of the group exists (EPERM: it exists, under another user).
+#[cfg(unix)]
+fn group_alive(group: libc::pid_t) -> bool {
+    // SAFETY: signal 0 only checks that the group exists
+    (unsafe { libc::kill(-group, 0) }) == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 #[cfg(windows)]
@@ -198,12 +208,12 @@ fn kill_and_wait(pid: u32, reaped: &AtomicBool) {
     let mut c = command(&["taskkill", "/T", "/F", "/PID", &pid], &[]);
     c.stdout(Stdio::null()).stderr(Stdio::null());
     let _ = c.status();
-    wait_for(reaped, Duration::from_secs(3));
+    wait_for(reaped, GRACE);
 }
 
 #[cfg(not(any(unix, windows)))]
 fn kill_and_wait(_pid: u32, reaped: &AtomicBool) {
-    wait_for(reaped, Duration::from_secs(3));
+    wait_for(reaped, GRACE);
 }
 
 /// True if a process with this id is running (tests).

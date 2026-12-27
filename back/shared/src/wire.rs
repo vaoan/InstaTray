@@ -1,10 +1,12 @@
 //! The JSON shapes of the back/front channel (PROTOCOL.md), each written and read here, side by side: the back
 //! writes a shape with `x(…)`, the front reads it with `read_x(…)` (and the other way round for what the front
-//! sends: `filter`, `hello`). Keep the field names in step with the document; each shape has a round-trip test.
+//! sends: `hello`, the requests and their fields). No field name is spelled anywhere else. Keep them in step with
+//! the document; each shape has a round-trip test.
 
 use crate::job::{Filter, JobState, Notice, NoticeKind, Row, Status};
 use crate::message::{Arg, Message};
-use crate::ops::Event;
+use crate::ops::{Event, Op};
+use crate::prefs::Props;
 use crate::query::{Menus, QueryResult, Request, Sort};
 use crate::replies::{
     AudioOutcome, AudioResult, AutostartState, AutostartStatus, CookieRow, Freed, Inspection, Residue,
@@ -54,6 +56,245 @@ pub fn event(e: Event) -> Value {
 /// Some(event) for an event line (None inside: one this front doesn't know, ignored), None for a reply.
 pub fn read_event(m: &Obj) -> Option<Option<Event>> {
     str_of(m, "ev").map(Event::parse)
+}
+
+// ---------------------------------------------------------------- requests and replies
+
+/// A request: `{"id":N,"op":…}` and the op's fields (the writers below).
+pub fn request(id: i64, op: Op, fields: Obj) -> Value {
+    let mut m = obj(json!({"id": id, "op": op.name()}));
+    m.extend(fields);
+    Value::Object(m)
+}
+
+/// A request's id and op name (the back answers an unknown name with `error`).
+pub fn read_request(m: &Obj) -> (i64, &str) {
+    (read_id(m), str_or(m, "op", ""))
+}
+
+/// A reply: `{"id":N}` and its body.
+pub fn reply(id: i64, body: Obj) -> Value {
+    let mut m = obj(json!({"id": id}));
+    m.extend(body);
+    Value::Object(m)
+}
+
+/// The id of a request or a reply (0: none, an event).
+pub fn read_id(m: &Obj) -> i64 {
+    num(m, "id", 0)
+}
+
+/// `{"job":id}`: the row a request is about.
+pub fn job_ref(job: u64) -> Obj {
+    obj(json!({"job": job}))
+}
+
+pub fn read_job_ref(m: &Obj) -> Option<u64> {
+    u64::try_from(num(m, "job", -1)).ok()
+}
+
+/// "move" to the top: `{"job":id,"delta":"top"}`.
+pub fn move_to_top(job: u64) -> Obj {
+    let mut m = job_ref(job);
+    m.insert("delta".into(), "top".into());
+    m
+}
+
+/// A move's delta: -1 up, 1 down, `i32::MIN` for "top".
+pub fn read_delta(m: &Obj) -> i32 {
+    if str_of(m, "delta") == Some("top") {
+        i32::MIN
+    } else {
+        i32::try_from(num(m, "delta", 0)).unwrap_or(0)
+    }
+}
+
+/// `{"text":…}`: what "submit" and "copy" send, what "output" answers.
+pub fn text(t: &str) -> Obj {
+    obj(json!({"text": t}))
+}
+
+pub fn read_text(m: &Obj) -> String {
+    str_or(m, "text", "").into()
+}
+
+/// A "set": `{"key","value"}`, value None = null (back to the default).
+pub fn setting(key: &str, value: Option<&str>) -> Obj {
+    obj(json!({"key": key, "value": value}))
+}
+
+/// (key, value as settings.properties keeps it; None = remove it).
+pub fn read_setting(m: &Obj) -> (String, Option<String>) {
+    (str_or(m, "key", "").into(), m.get("value").and_then(setting_text))
+}
+
+/// `{"path":…}`: the file "reveal" shows.
+pub fn path(p: &Path) -> Obj {
+    obj(json!({"path": path_text(p)}))
+}
+
+pub fn read_path(m: &Obj) -> PathBuf {
+    PathBuf::from(str_or(m, "path", ""))
+}
+
+/// `{"url":…}`: what "open" opens (a web address or a file).
+pub fn url(u: &str) -> Obj {
+    obj(json!({"url": u}))
+}
+
+pub fn read_url(m: &Obj) -> String {
+    str_or(m, "url", "").into()
+}
+
+/// `{"jobs":[ids]}`: the rows "removeFinished" takes out.
+pub fn job_ids(ids: &[u64]) -> Obj {
+    obj(json!({"jobs": ids}))
+}
+
+pub fn read_job_ids(m: &Obj) -> Vec<u64> {
+    ids(m.get("jobs"))
+}
+
+/// `{"files":[paths]}`: what "deleteResidue" deletes.
+pub fn files(files: &[PathBuf]) -> Obj {
+    obj(json!({"files": files.iter().map(|p| path_text(p)).collect::<Vec<_>>()}))
+}
+
+pub fn read_files(m: &Obj) -> Vec<PathBuf> {
+    strings(m, "files").into_iter().map(PathBuf::from).collect()
+}
+
+/// `{"on":…}`: "setAutostart".
+pub fn on(on: bool) -> Obj {
+    obj(json!({"on": on}))
+}
+
+pub fn read_on(m: &Obj) -> bool {
+    boolean(m, "on", false)
+}
+
+/// `{"filter":…}`: a "state" request with the window's choices.
+pub fn with_filter(r: &Request) -> Obj {
+    obj(json!({"filter": filter(r)}))
+}
+
+/// None: a state asked for without a filter (no "filtered" in the answer).
+pub fn read_with_filter(m: &Obj) -> Option<Request> {
+    m.get("filter").and_then(Value::as_object).map(read_filter)
+}
+
+/// "submit"'s answer: whether a supported link was found.
+pub fn found(found: bool) -> Obj {
+    obj(json!({"found": found}))
+}
+
+pub fn read_found(m: &Obj) -> bool {
+    boolean(m, "found", true)
+}
+
+/// "missingTools"'s answer.
+pub fn tools(tools: &[String]) -> Obj {
+    obj(json!({"tools": tools}))
+}
+
+pub fn read_tools(m: &Obj) -> Vec<String> {
+    strings(m, "tools")
+}
+
+/// One of "installTools"' answers: a progress message.
+pub fn progress(m: &Message) -> Obj {
+    obj(json!({"progress": message(m)}))
+}
+
+pub fn read_progress(m: &Obj) -> Message {
+    read_message(m.get("progress"))
+}
+
+/// The last answer of a multi op (alone, or added to the last body).
+pub fn end() -> Obj {
+    obj(json!({"end": true}))
+}
+
+pub fn is_end(m: &Obj) -> bool {
+    boolean(m, "end", false)
+}
+
+/// An answer that failed (an unknown op): ends the request, whatever it was.
+pub fn error(text: &str) -> Obj {
+    obj(json!({"error": text}))
+}
+
+pub fn read_error(m: &Obj) -> Option<&str> {
+    str_of(m, "error")
+}
+
+// ---------------------------------------------------------------- the state
+
+/// A "state" answer: everything the window shows. `jobs`: only the rows that changed since the last state on the
+/// connection (each a `job`), read in place by the front; `filtered`: only when the request had a filter.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    pub paused: bool,
+    pub tools_busy: bool,
+    pub notice: Option<Notice>,
+    /// Every choice in settings.properties form (defaults included), plus "watching".
+    pub prefs: Props,
+    /// Downloading first, then waiting, in order.
+    pub queue: Vec<u64>,
+    /// Newest first.
+    pub finished: Vec<u64>,
+    pub jobs: Vec<Obj>,
+    pub filtered: Option<QueryResult>,
+}
+
+pub fn state(s: &State) -> Obj {
+    let mut m = obj(json!({
+        "paused": s.paused,
+        "toolsBusy": s.tools_busy,
+        "notice": notice(s.notice.as_ref()),
+        "prefs": s.prefs,
+        "queue": s.queue,
+        "finished": s.finished,
+        "jobs": s.jobs,
+    }));
+    if let Some(f) = &s.filtered {
+        m.insert("filtered".into(), filtered(f));
+    }
+    m
+}
+
+/// Anything missing is empty (an offline preview's state, a back that says less).
+pub fn read_state(m: &Obj) -> State {
+    State {
+        paused: boolean(m, "paused", false),
+        tools_busy: boolean(m, "toolsBusy", false),
+        notice: read_notice(m.get("notice")),
+        prefs: object(m.get("prefs")).into_iter().filter_map(|(k, v)| Some((k, setting_text(&v)?))).collect(),
+        queue: ids(m.get("queue")),
+        finished: ids(m.get("finished")),
+        jobs: objects(m.get("jobs")).collect(),
+        filtered: m.get("filtered").and_then(Value::as_object).map(read_filtered),
+    }
+}
+
+// ---------------------------------------------------------------- notes in a row's tool output ("Detalles")
+
+/// What starts a line InstaTray adds to a row's tool output (the "output" op's text). After it, the note as a
+/// message's JSON: the front words it in its own language (`read_note`).
+pub const NOTE_PREFIX: &str = "[InstaTray] ";
+
+/// A note for the tool output: one line, `NOTE_PREFIX` + the message's JSON.
+pub fn note(m: &Message) -> String {
+    format!("{NOTE_PREFIX}{}", Value::Object(message_obj(m)))
+}
+
+/// The message of a note line; None for any other line (the tool's own).
+pub fn read_note(line: &str) -> Option<Message> {
+    let json = line.strip_prefix(NOTE_PREFIX)?;
+    match serde_json::from_str::<Value>(json) {
+        Ok(Value::Object(o)) => Some(read_message(Some(&Value::Object(o)))),
+        _ => None,
+    }
 }
 
 // ---------------------------------------------------------------- rows
@@ -175,7 +416,7 @@ pub fn link(l: &Link) -> Value {
     json!({"site": l.site.name(), "key": l.key, "url": l.url})
 }
 
-pub fn read_link(m: &Obj) -> Option<Link> {
+fn read_link(m: &Obj) -> Option<Link> {
     Some(Link::new(site(m)?, str_or(m, "key", "").into(), str_or(m, "url", "").into()))
 }
 
@@ -285,16 +526,17 @@ pub fn read_audio(m: &Obj) -> AudioResult {
 }
 
 pub fn residue(r: &Residue) -> Obj {
-    obj(json!({
-        "files": r.files.iter().map(|p| path_text(p)).collect::<Vec<_>>(),
+    let mut m = files(&r.files);
+    m.extend(obj(json!({
         "bytes": r.bytes,
         "folderUnreadable": r.folder_unreadable,
-    }))
+    })));
+    m
 }
 
 pub fn read_residue(m: &Obj) -> Residue {
     Residue {
-        files: strings(m, "files").into_iter().map(PathBuf::from).collect(),
+        files: read_files(m),
         bytes: count(m, "bytes") as u64,
         folder_unreadable: boolean(m, "folderUnreadable", false),
     }
@@ -342,7 +584,7 @@ pub fn read_autostart(m: &Obj) -> AutostartStatus {
 
 // ---------------------------------------------------------------- field readers
 
-pub fn str_of<'a>(m: &'a Obj, key: &str) -> Option<&'a str> {
+fn str_of<'a>(m: &'a Obj, key: &str) -> Option<&'a str> {
     m.get(key).and_then(Value::as_str)
 }
 
@@ -418,6 +660,80 @@ mod tests {
     /// What the writer wrote, as it arrives: one line of text.
     fn sent(v: &Value) -> Obj {
         obj(serde_json::from_str(&line(v)).unwrap())
+    }
+
+    fn sent_obj(o: Obj) -> Obj {
+        sent(&Value::Object(o))
+    }
+
+    #[test]
+    fn requests_and_replies_round_trip() {
+        let r = sent(&request(7, Op::Move, move_to_top(3)));
+        assert_eq!(read_request(&r), (7, "move"));
+        assert_eq!((read_job_ref(&r), read_delta(&r)), (Some(3), i32::MIN));
+        assert_eq!(read_delta(&obj(json!({"delta": -1}))), -1);
+        assert_eq!((read_job_ref(&Obj::new()), read_delta(&Obj::new())), (None, 0));
+        let answer = sent(&reply(7, text("a\nb")));
+        assert_eq!((read_id(&answer), read_text(&answer)), (7, "a\nb".to_string()));
+        assert_eq!(read_setting(&sent_obj(setting("sort", Some("TITLE")))), ("sort".into(), Some("TITLE".into())));
+        assert_eq!(read_setting(&sent_obj(setting("quality.X", None))), ("quality.X".into(), None));
+        assert_eq!(read_setting(&obj(json!({"key": "maxRetries", "value": 4}))).1.as_deref(), Some("4"));
+        assert_eq!(read_path(&sent_obj(path(Path::new("/v/a.mp4")))), PathBuf::from("/v/a.mp4"));
+        assert_eq!(read_url(&sent_obj(url("https://x"))), "https://x");
+        assert_eq!(read_job_ids(&sent_obj(job_ids(&[4, 5]))), [4, 5]);
+        let fs = vec![PathBuf::from("/a.part")];
+        assert_eq!(read_files(&sent_obj(files(&fs))), fs);
+        assert!(read_on(&sent_obj(on(true))) && !read_on(&Obj::new()));
+        let q = Request { text: "x".into(), ..Request::default() };
+        assert_eq!(read_with_filter(&sent_obj(with_filter(&q))), Some(q));
+        assert_eq!(read_with_filter(&Obj::new()), None);
+        assert!(!read_found(&sent_obj(found(false))) && read_found(&sent_obj(found(true))));
+        let t = vec!["ffmpeg".to_string()];
+        assert_eq!(read_tools(&sent_obj(tools(&t))), t);
+        let m = Message::new("Instalando %s").arg("deno");
+        assert_eq!(read_progress(&sent_obj(progress(&m))), m);
+        assert!(is_end(&sent_obj(end())) && !is_end(&Obj::new()));
+        assert_eq!(read_error(&sent_obj(error("unknown op x"))), Some("unknown op x"));
+        assert_eq!(read_error(&Obj::new()), None);
+    }
+
+    #[test]
+    fn states_round_trip() {
+        let mut prefs = Props::new();
+        prefs.insert("quality".into(), "P720".into());
+        let row =
+            Row { id: 2, link: Link::new(Site::X, "x:1".into(), "u".into()), created: 1, state: JobState::default() };
+        let s = State {
+            paused: true,
+            tools_busy: true,
+            notice: Some(Notice { kind: NoticeKind::COPIED_BEFORE, links: vec![row.link.clone()] }),
+            prefs,
+            queue: vec![1],
+            finished: vec![2, 3],
+            jobs: vec![obj(job(&row))],
+            filtered: Some(QueryResult {
+                shown: vec![2],
+                counts: Filter::VALUES.iter().map(|f| (*f, 1)).collect(),
+                sites: vec![(Site::X, 1)],
+                authors: Vec::new(),
+            }),
+        };
+        assert_eq!(read_state(&sent_obj(state(&s))), s);
+        assert_eq!(read_state(&sent_obj(state(&State::default()))), State::default());
+        assert_eq!(read_state(&Obj::new()), State::default());
+        let odd = read_state(&obj(json!({"prefs": {"maxRetries": 4, "x": null}})));
+        assert_eq!(odd.prefs.get("maxRetries").map(String::as_str), Some("4"));
+        assert!(!odd.prefs.contains_key("x"));
+    }
+
+    #[test]
+    fn notes_round_trip() {
+        let m = Message::new("convertido a mp4: %s").arg("/v/x.mp4");
+        let line = note(&m);
+        assert!(line.starts_with(NOTE_PREFIX) && !line.contains('\n'));
+        assert_eq!(read_note(&line), Some(m));
+        assert_eq!(read_note("[download] 45%"), None);
+        assert_eq!(read_note("[InstaTray] convertido a mp4: x"), None, "an older plain note");
     }
 
     #[test]

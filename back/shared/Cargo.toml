@@ -12,14 +12,11 @@ path = "src/lib.rs"
 
 [dependencies]
 instatray-engine = { path = "../engine" }
-serde_json = { version = "1", features = ["preserve_order"] }
-# local time (time.rs): the system's zone (tz-system: /etc/localtime on macOS, the Windows zone mapped to its IANA
-# name) looked up in the system's zone database (tzdb-zoneinfo: /usr/share/zoneinfo), or a bundled copy where the
-# system has none (tzdb-bundle-platform: Windows only, ~200 KB).
-# Left out: tz-fat (faster lookups, more memory), perf-inline (size), tzdb-concatenated (Android's format).
-jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+serde_json.workspace = true
+# local time (time.rs; features: back/Cargo.toml)
+jiff.workspace = true
 sys-locale = "0.3"
-regex = "1"
+regex.workspace = true
 unicode-normalization = "0.1"
 
 [lints]

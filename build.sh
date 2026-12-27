@@ -8,15 +8,14 @@ mkdir -p build
 
 # Rust (back/): the back (menu-bar item, clipboard, queue, downloads), the window (the front) and the icon renderer.
 # No Java: the engine's Java library (core/) is only published for Unichat (pom.xml, JitPack), test.sh tests it.
-CARGO="$(command -v cargo || echo /opt/homebrew/opt/rustup/bin/cargo)"
-export PATH="$(dirname "$CARGO"):$PATH" # rustup's cargo finds rustc next to it
+. back/cargo-env.sh # CARGO, PATH, windows_target
+[ -n "$CARGO" ] || { echo "No cargo: install rustup (https://rustup.rs)"; exit 1; }
 (cd back && "$CARGO" build -q --release -p instatray -p instatray-window -p instatray-icon)
 REL=back/target/release
 
 # Icon: render PNGs (instatray-icon), pack with iconutil
 "$REL/instatray-icon" iconset build/InstaTray.iconset
 iconutil -c icns build/InstaTray.iconset -o build/InstaTray.icns
-cp build/InstaTray.iconset/icon_512x512@2x.png icon.png
 
 APP=InstaTray.app/Contents
 mkdir -p "$APP/MacOS" "$APP/Resources"
@@ -37,6 +36,8 @@ cp src/setup.command "$APP/Resources/setup.command"
 cp src/common.sh "$APP/Resources/common.sh" # sourced by both
 chmod +x "$APP/MacOS/InstaTray" "$APP/Resources/setup.command"
 
+# The bundle's version is the back's (back/app/Cargo.toml)
+VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' back/app/Cargo.toml | head -1)
 cat > "$APP/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -45,8 +46,8 @@ cat > "$APP/Info.plist" <<EOF
   <key>CFBundleName</key><string>InstaTray</string>
   <key>CFBundleDisplayName</key><string>InstaTray</string>
   <key>CFBundleIdentifier</key><string>local.instatray</string>
-  <key>CFBundleVersion</key><string>1.0</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>InstaTray</string>
   <key>CFBundleIconFile</key><string>InstaTray</string>
@@ -58,25 +59,6 @@ cat > "$APP/Info.plist" <<EOF
 EOF
 
 echo "Built $(pwd)/InstaTray.app"
-
-# Windows package, zipped. At the top only "Install InstaTray.cmd" (user asked: obvious what to click, and no
-# .ps1 files, which nobody knows how to open); the two programs, the .ico and the uninstaller go in files/. Names in English (user asked).
-# Each .cmd = windows/header.cmd + windows/common.ps1 (shared by both) + its PowerShell script, with CRLF line ends
-# (cmd needs them).
-WIN=dist/InstaTray-Windows
-rm -rf dist
-mkdir -p "$WIN/files"
-windows_cmd() { cat windows/header.cmd windows/common.ps1 "$1" | awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' > "$2"; }
-windows_cmd windows/install.ps1 "$WIN/Install InstaTray.cmd"
-windows_cmd windows/uninstall.ps1 "$WIN/files/Uninstall InstaTray.cmd"
-# the back and the window for Windows, cross-built (mingw-w64 from Homebrew links them); names as install.ps1 expects
-(cd back && "$CARGO" build -q --release -p instatray -p instatray-window --target x86_64-pc-windows-gnu)
-WREL=back/target/x86_64-pc-windows-gnu/release
-cp "$WREL/instatray-back.exe" "$WIN/files/InstaTray.exe"
-cp "$WREL/instatray-window.exe" "$WIN/files/InstaTrayWindow.exe" # frontlink.rs WINDOW_EXE_WINDOWS
-"$REL/instatray-icon" ico "$WIN/files/InstaTray.ico"
-(cd dist && zip -qr InstaTray-Windows.zip InstaTray-Windows)
-echo "Built $(pwd)/dist/InstaTray-Windows.zip"
 
 # Signed with the local "InstaTray Local Signing" certificate when the login keychain has it (self-signed, made once;
 # see CLAUDE.md): macOS then keeps the Downloads/Documents permissions across builds, since they are tied to the
@@ -100,3 +82,27 @@ if [ -L "$LINK" ] || [ ! -e "$LINK" ]; then
   echo "Shortcut: $LINK"
 fi
 touch InstaTray.app # refresh Finder icon cache
+
+# Windows package, zipped. At the top only "Install InstaTray.cmd" (user asked: obvious what to click, and no
+# .ps1 files, which nobody knows how to open); the two programs, the .ico and the uninstaller go in files/. Names in English (user asked).
+# Each .cmd = windows/header.cmd + windows/common.ps1 (shared by both) + its PowerShell script, with CRLF line ends
+# (cmd needs them).
+# Last, so that a Mac without the Windows toolchain still gets its app built, signed and installed.
+rm -rf dist
+if ! windows_target || ! command -v x86_64-w64-mingw32-gcc >/dev/null; then
+  echo "SKIP Windows zip: needs \`rustup target add x86_64-pc-windows-gnu\` and \`brew install mingw-w64\`"
+  exit 0
+fi
+WIN=dist/InstaTray-Windows
+mkdir -p "$WIN/files"
+windows_cmd() { cat windows/header.cmd windows/common.ps1 "$1" | awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' > "$2"; }
+windows_cmd windows/install.ps1 "$WIN/Install InstaTray.cmd"
+windows_cmd windows/uninstall.ps1 "$WIN/files/Uninstall InstaTray.cmd"
+# the back and the window for Windows, cross-built (mingw-w64 from Homebrew links them); names as install.ps1 expects
+(cd back && "$CARGO" build -q --release -p instatray -p instatray-window --target x86_64-pc-windows-gnu)
+WREL=back/target/x86_64-pc-windows-gnu/release
+cp "$WREL/instatray-back.exe" "$WIN/files/InstaTray.exe"
+cp "$WREL/instatray-window.exe" "$WIN/files/InstaTrayWindow.exe" # frontlink.rs WINDOW_EXE_WINDOWS
+"$REL/instatray-icon" ico "$WIN/files/InstaTray.ico"
+(cd dist && zip -qr InstaTray-Windows.zip InstaTray-Windows)
+echo "Built $(pwd)/dist/InstaTray-Windows.zip"

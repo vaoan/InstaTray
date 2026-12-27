@@ -77,7 +77,6 @@ fn main() {
         tools,
         front: front.clone(),
     });
-    let _ = std::fs::create_dir_all(app.prefs.videos_dir());
     app.queue.load();
 
     let clip_tx = intake.watch();

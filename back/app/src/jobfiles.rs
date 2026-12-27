@@ -3,15 +3,20 @@
 
 use crate::audio;
 use crate::cookiefiles::CookieFiles;
-use crate::hosts::{answer, ActionsHost, AudioResult, Inspection, Many, Once};
+use crate::hosts::{answer, ActionsHost, Many, Once};
 use crate::job::JobRef;
+use crate::names;
 use crate::prefs::{BackPrefs, Prefs};
+use crate::replies::{AudioResult, Inspection};
 use crate::toolsetup;
 use instatray_engine::fetch;
 use instatray_engine::Cancel;
 use instatray_engine::Engine;
 use std::sync::Arc;
 use std::time::Duration;
+
+/// The longest the site may take to say what a download today would get.
+const PLANNED_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub struct JobFiles {
     prefs: Arc<Prefs>,
@@ -38,7 +43,9 @@ impl ActionsHost for JobFiles {
                 let setting = prefs.quality_for(site);
                 let own_setting = prefs.site_quality(site).is_some();
                 let file_height = match (&file, exists) {
-                    (Some(f), true) => fetch::video_height(f, paths.ffmpeg.as_deref()) as i32,
+                    (Some(f), true) => {
+                        fetch::video_height(f, paths.ffmpeg.as_deref(), &Cancel::new()).map_or(0, |h| h as i32)
+                    }
                     _ => 0,
                 };
                 let first = Inspection {
@@ -55,7 +62,7 @@ impl ActionsHost for JobFiles {
                     return;
                 }
                 // what a download today would get: asks the site (cookies too, or private videos answer nothing)
-                let req = cookies.probe_request(&job.link, Duration::from_secs(60), setting);
+                let req = cookies.probe_request(&job.link, PLANNED_TIMEOUT, setting);
                 let planned = fetch::planned_height(&req, &paths, &Cancel::new()).map_or(0, |h| h as i32);
                 crate::log::write(format!(
                     "Inspect {}: file {file_height}p, setting {}, today {planned}p",
@@ -73,7 +80,7 @@ impl ActionsHost for JobFiles {
             move || {
                 let result = audio::run(
                     job.first_file().as_deref(),
-                    toolsetup::find_bin("ffmpeg").as_deref(),
+                    toolsetup::locate().ffmpeg.as_deref(),
                     &toolsetup::tool_environment(),
                 );
                 crate::log::write(format!(
@@ -81,11 +88,7 @@ impl ActionsHost for JobFiles {
                     job.link.key,
                     result.outcome.name(),
                     result.codec,
-                    result
-                        .file
-                        .as_ref()
-                        .and_then(|f| f.file_name())
-                        .map_or("-".into(), |n| n.to_string_lossy().into_owned()),
+                    result.file.as_deref().map_or_else(|| "-".into(), names::file_name),
                     result.encoder,
                     result.tried
                 ));

@@ -4,9 +4,12 @@
 
 use regex::Regex;
 use std::fmt::Write as _;
+use std::io::{self, BufRead};
 
-/// Java's `.` outside a class: anything but a line terminator.
-const DOT: &str = r"[^\n\r\x{85}\x{2028}\x{2029}]";
+/// Java's line terminators (`.` stops at them, `$` matches before a final one).
+const LINE_TERMINATORS: &[char] = &['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
+/// The same, as a class's members.
+const LINE_TERMINATOR_CLASS: &str = r"\n\r\x{85}\x{2028}\x{2029}";
 /// Java's `\s` (without `UNICODE_CHARACTER_CLASS`), as class members.
 const SPACE: &str = r"\t\n\x0B\x0C\r ";
 const DIGIT: &str = "0-9";
@@ -58,9 +61,9 @@ pub(crate) fn translate(p: &str) -> String {
                 in_class = false;
                 out.push(']');
             }
-            '.' if !in_class => out.push_str(DOT),
+            '.' if !in_class => _ = write!(out, "[^{LINE_TERMINATOR_CLASS}]"),
             // Java's `$` (no MULTILINE) also matches before a line terminator that ends the text
-            '$' if !in_class => out.push_str(r"(?:\r\n|[\n\r\x{85}\x{2028}\x{2029}])?$"),
+            '$' if !in_class => _ = write!(out, r"(?:\r\n|[{LINE_TERMINATOR_CLASS}])?$"),
             '&' if in_class => out.push_str(r"\&"), // "&&" is an operator in both; a lone "&" is literal in Java
             '~' if in_class => out.push_str(r"\~"),
             _ => out.push(c),
@@ -142,7 +145,8 @@ pub(crate) fn split_r(s: &str) -> Vec<&str> {
     let mut start = 0;
     let mut it = s.char_indices().peekable();
     while let Some((i, c)) = it.next() {
-        if matches!(c, '\n' | '\x0B' | '\x0C' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}') {
+        // \R: the line terminators, and also vertical tab and form feed
+        if is_line_terminator(c) || matches!(c, '\x0B' | '\x0C') {
             out.push(&s[start..i]);
             let mut end = i + c.len_utf8();
             if c == '\r' && it.peek().map(|&(_, n)| n) == Some('\n') {
@@ -205,10 +209,8 @@ pub(crate) fn format_fixed(x: f64, decimals: usize) -> String {
     }
     let int_digits = digits.len() - decimals;
     let mut s = String::new();
-    if negative && digits.iter().any(|&d| d != 0) {
-        s.push('-');
-    } else if negative {
-        s.push('-'); // Java keeps the sign of a negative number that rounds to zero
+    if negative {
+        s.push('-'); // also for a negative number that rounds to zero, as Java does
     }
     s.extend(digits[..int_digits].iter().map(|d| (b'0' + d) as char));
     if decimals > 0 {
@@ -220,7 +222,52 @@ pub(crate) fn format_fixed(x: f64, decimals: usize) -> String {
 
 /// A Java line terminator (what `.` doesn't match).
 pub(crate) fn is_line_terminator(c: char) -> bool {
-    matches!(c, '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
+    LINE_TERMINATORS.contains(&c)
+}
+
+/// The output of a tool as Java reads it, one piece at a time: a piece ends at "\n" or "\r". With `fold_crlf`
+/// (`BufferedReader.readLine`) "\r\n" ends one piece; without (a reader going char by char) the "\n" after a "\r"
+/// ends an empty one. UTF-8 never has these bytes inside a character, so splitting the bytes first and decoding each
+/// piece is the same as decoding first.
+pub(crate) struct Pieces {
+    fold_crlf: bool,
+    after_cr: bool,
+}
+
+impl Pieces {
+    pub(crate) fn new(fold_crlf: bool) -> Pieces {
+        Pieces { fold_crlf, after_cr: false }
+    }
+
+    /// The next piece, without its line end; None at the end of the stream.
+    pub(crate) fn next(&mut self, r: &mut dyn BufRead) -> io::Result<Option<String>> {
+        let mut bytes = Vec::new();
+        loop {
+            let buf = match r.fill_buf() {
+                Ok(b) => b,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
+            if buf.is_empty() {
+                return Ok((!bytes.is_empty()).then(|| String::from_utf8_lossy(&bytes).into_owned()));
+            }
+            if self.after_cr && bytes.is_empty() && buf[0] == b'\n' {
+                r.consume(1);
+                self.after_cr = false;
+                continue;
+            }
+            self.after_cr = false;
+            if let Some(i) = buf.iter().position(|&b| b == b'\n' || b == b'\r') {
+                bytes.extend_from_slice(&buf[..i]);
+                self.after_cr = self.fold_crlf && buf[i] == b'\r';
+                r.consume(i + 1);
+                return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
+            }
+            let n = buf.len();
+            bytes.extend_from_slice(buf);
+            r.consume(n);
+        }
+    }
 }
 
 /// Where Java's `$` (no MULTILINE) matches: the end, and before a line terminator that ends the text ("\r\n" too).
@@ -289,8 +336,8 @@ fn in_set(c: char, set: &str) -> bool {
     c.is_ascii_alphanumeric() || set.contains(c)
 }
 
-const MARK: &str = "-_.!~*'()";
-const UNRESERVED: &str = MARK;
+/// `java.net.URI`'s unreserved chars besides letters and digits (its "mark" set).
+const UNRESERVED: &str = "-_.!~*'()";
 const RESERVED: &str = ";/?:@&=+$,[]";
 
 fn uric_set() -> String {
@@ -328,7 +375,7 @@ fn scan_escaped(s: &[char], start: usize, end: usize, set: &str) -> Result<usize
     Ok(p)
 }
 
-fn check(s: &[char], start: usize, end: usize, set: &str) -> Result<(), ()> {
+fn all_in_set(s: &[char], start: usize, end: usize, set: &str) -> Result<(), ()> {
     if scan_escaped(s, start, end, set)? < end {
         Err(())
     } else {
@@ -375,7 +422,7 @@ impl Uri {
                 if q <= p {
                     return None;
                 }
-                check(&s, p, q, &uric_set()).ok()?;
+                all_in_set(&s, p, q, &uric_set()).ok()?;
                 u.opaque = Some(sub(&s, p, q));
                 p = q;
             }
@@ -383,7 +430,7 @@ impl Uri {
             p = u.hierarchical(&s, 0)?;
         }
         if p < n && s[p] == '#' {
-            check(&s, p + 1, n, &uric_set()).ok()?;
+            all_in_set(&s, p + 1, n, &uric_set()).ok()?;
             u.fragment = Some(sub(&s, p + 1, n));
             p = n;
         }
@@ -404,13 +451,13 @@ impl Uri {
             }
         }
         let q = find_stop(s, p, n, "?#");
-        check(s, p, q, &path_set()).ok()?;
+        all_in_set(s, p, q, &path_set()).ok()?;
         self.path = sub(s, p, q);
         p = q;
         if p < n && s[p] == '?' {
             p += 1;
             let q = find_stop(s, p, n, "#");
-            check(s, p, q, &uric_set()).ok()?;
+            all_in_set(s, p, q, &uric_set()).ok()?;
             self.query = Some(sub(s, p, q));
             p = q;
         }

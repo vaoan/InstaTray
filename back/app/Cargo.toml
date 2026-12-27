@@ -17,13 +17,12 @@ path = "src/main.rs"
 [dependencies]
 instatray-engine = { path = "../engine" }
 instatray-shared = { path = "../shared" }
-serde_json = { version = "1", features = ["preserve_order"] }
-regex = "1"
-jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+serde_json.workspace = true
+regex.workspace = true
 instatray-icon = { path = "../icon" }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.60", features = [
+windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_DataExchange",

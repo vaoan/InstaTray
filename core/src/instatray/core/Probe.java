@@ -67,6 +67,11 @@ public final class Probe {
                 print(ex.category if ok else '-', flush=True)
             """;
 
+    /** Longest a probe may take, in seconds. */
+    private static final int PROBE_LIMIT_SECONDS = 20;
+    /** Answers kept before the cache starts over. */
+    private static final int MAX_CACHED = 1000;
+
     private final Function<String, String> python;
     private final Map<String, String> environment;
     private final Consumer<String> log;
@@ -108,37 +113,58 @@ public final class Probe {
     public List<Link> links(List<String> urls, boolean withEmbeds) {
         List<String> todo = urls.stream().filter(u -> !cache.containsKey(u)).toList();
         if (!todo.isEmpty()) {
-            if (cache.size() > 1000) {
-                cache.clear();
-                genericUrls.clear();
-            }
-            List<String> ytdl = run("yt-dlp", YT_DLP_PROBE, List.of(), todo);
+            trimCache();
             List<String> rest = new ArrayList<>();
-            for (int i = 0; i < todo.size(); i++) {
-                String url = todo.get(i);
-                String r = ytdl == null ? "-" : ytdl.get(i);
-                if (r.equals("-") || r.equals("*")) {
-                    if (r.equals("*")) genericUrls.add(url);
-                    rest.add(url);
-                    continue;
-                }
-                String[] f = r.split("\t", 2);
-                String id = f.length > 1 && !f[1].isBlank() ? f[1] : hash(url);
-                cache.put(url, Optional.of(new Link(Site.OTHER, "ytdl:" + f[0] + ":" + id, url)));
+            boolean ytDlpAnswered = askYtDlp(todo, rest);
+            askGalleryDl(rest, ytDlpAnswered);
+        }
+        return answer(urls, withEmbeds);
+    }
+
+    /** Starts over when the cache has grown past {@link #MAX_CACHED}. */
+    private void trimCache() {
+        if (cache.size() > MAX_CACHED) {
+            cache.clear();
+            genericUrls.clear();
+        }
+    }
+
+    /** Caches what yt-dlp takes and adds the others to {@code rest} (for gallery-dl); false if it didn't answer. */
+    private boolean askYtDlp(List<String> todo, List<String> rest) {
+        List<String> ytdl = run("yt-dlp", YT_DLP_PROBE, List.of(), todo);
+        for (int i = 0; i < todo.size(); i++) {
+            String url = todo.get(i);
+            String r = ytdl == null ? "-" : ytdl.get(i);
+            if (r.equals("-") || r.equals("*")) {
+                if (r.equals("*")) genericUrls.add(url);
+                rest.add(url);
+                continue;
             }
-            List<String> gdl = rest.isEmpty() ? List.of()
-                    : run("gallery-dl", GALLERY_DL_PROBE, List.of(String.join(",", CREATOR_PLATFORMS)), rest);
-            for (int i = 0; gdl != null && i < rest.size(); i++) {
-                String url = rest.get(i);
-                String r = gdl.get(i);
-                if (!r.equals("-")) {
-                    cache.put(url, Optional.of(new Link(Site.OTHER_GALLERY, "gdl:" + r + ":" + url, url)));
-                } else if (ytdl != null) {
-                    // a "no" only counts when both answered: if yt-dlp couldn't, the URL is asked again later
-                    cache.put(url, Optional.empty());
-                }
+            String[] f = r.split("\t", 2);
+            String id = f.length > 1 && !f[1].isBlank() ? f[1] : hash(url);
+            cache.put(url, Optional.of(new Link(Site.OTHER, "ytdl:" + f[0] + ":" + id, url)));
+        }
+        return ytdl != null;
+    }
+
+    /** Caches the creator-platform posts gallery-dl takes, and the URLs neither library takes. */
+    private void askGalleryDl(List<String> rest, boolean ytDlpAnswered) {
+        if (rest.isEmpty()) return;
+        List<String> gdl = run("gallery-dl", GALLERY_DL_PROBE, List.of(String.join(",", CREATOR_PLATFORMS)), rest);
+        for (int i = 0; gdl != null && i < rest.size(); i++) {
+            String url = rest.get(i);
+            String r = gdl.get(i);
+            if (!r.equals("-")) {
+                cache.put(url, Optional.of(new Link(Site.OTHER_GALLERY, "gdl:" + r + ":" + url, url)));
+            } else if (ytDlpAnswered) {
+                // a "no" only counts when both answered: if yt-dlp couldn't, the URL is asked again later
+                cache.put(url, Optional.empty());
             }
         }
+    }
+
+    /** The cached links of the URLs (and EMBED links when asked for). */
+    private List<Link> answer(List<String> urls, boolean withEmbeds) {
         List<Link> links = new ArrayList<>();
         for (String u : urls) {
             Optional<Link> l = cache.get(u);
@@ -151,7 +177,7 @@ public final class Probe {
     }
 
     /** The id of a URL whose library gives none: its hash, in hex. */
-    private static String hash(String url) {
+    static String hash(String url) {
         return Integer.toHexString(url.hashCode());
     }
 
@@ -166,7 +192,7 @@ public final class Probe {
             ProcessBuilder pb = new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD);
             pb.environment().putAll(environment);
             Process p = pb.start();
-            CompletableFuture.delayedExecutor(20, TimeUnit.SECONDS).execute(p::destroyForcibly);
+            CompletableFuture.delayedExecutor(PROBE_LIMIT_SECONDS, TimeUnit.SECONDS).execute(p::destroyForcibly);
             List<String> out = new ArrayList<>();
             try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;

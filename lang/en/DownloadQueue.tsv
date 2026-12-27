@@ -1,5 +1,5 @@
 # English for DownloadQueue.java: spanish<TAB>english
-En cola: %s %s	Queued: %s %s
+En cola: %s	Queued: %s
 Cola en pausa (lo que se está bajando termina)	Queue paused (the current download finishes)
 convertido a mp4: %s	converted to mp4: %s
 no se pudo convertir %s: %s	could not convert %s: %s
@@ -22,7 +22,7 @@ Es una transmisión en vivo: no se graba	It's a live stream: it isn't recorded
 Ese post no tiene video	That post has no video
 Falló (%s). Reintento %d/%d en %s	Failed (%s). Retry %d/%d in %s
 reintento automático %d/%d en %d s	automatic retry %d/%d in %d s
-Reintentará %s en %d s	Will retry %s in %d s
+Reintentará %s en %s	Will retry %s in %s
 %s (tras 1 reintento)	%s (after 1 retry)
 %s (tras %d reintentos)	%s (after %d retries)
 Falló %s — mira Fallidas en la ventana	%s failed — see Failed in the window

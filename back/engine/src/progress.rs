@@ -11,6 +11,11 @@ use crate::jre;
 
 /// yt-dlp progress-template lines: "PROG `downloaded_bytes` `total_bytes` speed eta".
 pub const PREFIX: &str = "PROG ";
+/// yt-dlp's line for each file it starts writing: "[download] Destination: /path".
+pub(crate) const DESTINATION: &str = "[download] Destination:";
+/// Shares of the bar for the two files of a "video+audio" format: the video is by far the larger one.
+const VIDEO_SHARE: f64 = 0.9;
+const AUDIO_SHARE: f64 = 0.1;
 
 /// One reading: fraction 0..1 or -1 while unknown; speed and eta formatted for people, "" when unknown.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,9 +97,9 @@ impl Progress {
         let idx = self.part.max(0);
         let overall = if self.parts == 2 {
             if idx == 0 {
-                frac * 0.9
+                frac * VIDEO_SHARE
             } else {
-                0.9 + frac * 0.1
+                VIDEO_SHARE + frac * AUDIO_SHARE
             }
         } else {
             frac
@@ -108,7 +113,7 @@ impl Progress {
         if let Some(m) = FORMATS.captures(line) {
             self.parts = if m[1].contains('+') { 2 } else { 1 };
         }
-        if line.starts_with("[download] Destination:") {
+        if line.starts_with(DESTINATION) {
             self.part += 1;
             if self.parts == 1 {
                 self.best = -1.0; // the next item of a list starts from zero; a video's audio part continues
@@ -192,7 +197,7 @@ pub fn format_eta(seconds: i64) -> String {
     }
 }
 
-pub(crate) fn parse_or(s: &str, fallback: f64) -> f64 {
+fn parse_or(s: &str, fallback: f64) -> f64 {
     parse_double(s).unwrap_or(fallback)
 }
 

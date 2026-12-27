@@ -4,6 +4,7 @@
 
 use crate::job::{Job, JobRef, Status};
 use crate::message::Message;
+use crate::names::one_line as clean;
 use crate::wire;
 use instatray_engine::{Link, Site};
 use serde_json::Value;
@@ -66,10 +67,6 @@ fn read_message_cell(cell: &str) -> Message {
         Ok(v @ Value::Object(_)) if cell.starts_with('{') => wire::read_message(Some(&v)),
         _ => Message::new(cell),
     }
-}
-
-fn clean(s: &str) -> String {
-    s.replace(['\t', '\n', '\r'], " ")
 }
 
 #[cfg(test)]

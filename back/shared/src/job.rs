@@ -143,8 +143,9 @@ impl JobState {
         matches!(self.status, Status::DONE | Status::FAILED | Status::CANCELLED)
     }
 
+    /// A real publication date (not "" nor "-").
     pub fn has_published(&self) -> bool {
-        self.published.len() == 8
+        crate::time::parse_yyyymmdd(&self.published).is_some()
     }
 
     pub fn has_author(&self) -> bool {
@@ -168,6 +169,17 @@ impl JobState {
             s.push_str(&lang::f("quedan %s", &[&self.eta]));
         }
         s
+    }
+
+    /// "Descargando 45%", "Reintento en 12 s", "Listo"… (Detalles' second line, the control channel's queue).
+    pub fn status_text(&self, now: i64) -> String {
+        if self.status == Status::DOWNLOADING && self.percent >= 0 {
+            return format!("{} {}%", t(self.status.label()), self.percent);
+        }
+        if self.status == Status::QUEUED && self.not_before > now {
+            return lang::f("Reintento en %d s", &[&((self.not_before - now) / 1000).max(1)]);
+        }
+        t(self.status.label())
     }
 }
 
@@ -197,23 +209,6 @@ impl DerefMut for Row {
     }
 }
 
-impl Row {
-    /// "Descargando 45%", "Reintento en 12 s", "Listo"… (Detalles' second line, the control channel's queue).
-    pub fn status_text(&self, now: i64) -> String {
-        status_text(&self.state, now)
-    }
-}
-
-pub fn status_text(s: &JobState, now: i64) -> String {
-    if s.status == Status::DOWNLOADING && s.percent >= 0 {
-        return format!("{} {}%", t(s.status.label()), s.percent);
-    }
-    if s.status == Status::QUEUED && s.not_before > now {
-        return lang::f("Reintento en %d s", &[&((s.not_before - now) / 1000).max(1)]);
-    }
-    t(s.status.label())
-}
-
 // ---------------------------------------------------------------- the notice of skipped links
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,7 +235,7 @@ impl NoticeKind {
 }
 
 /// Links the clipboard watcher saw but did not download; a card in the window with a button to get them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
     pub kind: NoticeKind,
     pub links: Vec<Link>,
@@ -256,6 +251,23 @@ mod tests {
         assert!(!Filter::DONE.matches(Status::FAILED));
         assert_eq!(Filter::parse("done"), Filter::DONE);
         assert_eq!(Filter::parse("?"), Filter::ALL);
+    }
+
+    #[test]
+    fn published_dates_and_status_texts() {
+        let mut s = JobState { published: "20261220".into(), ..JobState::default() };
+        assert!(s.has_published());
+        for bad in ["", "-", "2026122x", "20261340"] {
+            s.published = bad.into();
+            assert!(!s.has_published(), "{bad}");
+        }
+        lang::force(false);
+        s.not_before = 5_000;
+        assert_eq!(s.status_text(0), "Reintento en 5 s");
+        assert_eq!(s.status_text(9_000), "En cola");
+        s.status = Status::DOWNLOADING;
+        s.percent = 45;
+        assert_eq!(s.status_text(0), "Descargando 45%");
     }
 
     #[test]

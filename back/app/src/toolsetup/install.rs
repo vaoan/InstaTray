@@ -2,7 +2,7 @@
 //! on Windows.
 
 use super::locate::{find_brew, find_python, find_winget};
-use super::{brew_command, find_bin, installing, missing_tools, names, ToolSetup, TOOLS};
+use super::{brew_command, find_bin, installing, missing_tools, owned, ToolSetup, INSTALLING, TOOLS, YT_DLP};
 use crate::hosts::{Many, Once};
 use crate::lang;
 use crate::message::Message;
@@ -24,14 +24,14 @@ impl ToolSetup {
         if missing.is_empty() {
             return true;
         }
-        let names = missing.join(", ");
+        let listed = missing.join(", ");
         let brew = if platform::WINDOWS { None } else { find_brew() };
         if !platform::WINDOWS && brew.is_none() {
             crate::log::write(format!("Missing {missing:?} and Homebrew is not installed"));
-            self.notify(&lang::f("Falta %s. Abre InstaTray de nuevo para instalarlo", &[&names]));
+            self.notify(&lang::f("Falta %s. Abre InstaTray de nuevo para instalarlo", &[&listed]));
             return false;
         }
-        self.ui.status("Instalando %s…", std::slice::from_ref(&names));
+        self.ui.status(INSTALLING, std::slice::from_ref(&listed));
         let ok = if platform::WINDOWS {
             self.windows_tools(&missing, false, &|_| {})
         } else {
@@ -40,10 +40,10 @@ impl ToolSetup {
         if ok {
             self.ui.status_idle();
         } else {
-            self.notify(&lang::f("No se pudo instalar %s (mira el registro)", &[&names]));
+            self.notify(&lang::f("No se pudo instalar %s (mira el registro)", &[&listed]));
             self.ui.status("Faltan herramientas — mira el registro", &[]);
         }
-        find_bin("yt-dlp").is_some()
+        find_bin(YT_DLP).is_some()
     }
 
     fn brew_install(&self, brew: &str, missing: &[String]) -> bool {
@@ -64,11 +64,11 @@ impl ToolSetup {
         std::thread::Builder::new()
             .name("install-tools".into())
             .spawn(move || {
-                let say = |m: Message| progress(m);
+                let say: &dyn Fn(Message) = &*progress;
                 let ok = if platform::WINDOWS {
-                    Some(me.windows_tools(&names(&TOOLS), true, &say))
+                    Some(me.windows_tools(&owned(&TOOLS), true, say))
                 } else {
-                    me.brew_tools(&say)
+                    me.brew_tools(say)
                 };
                 if let Some(ok) = ok {
                     // None: no Homebrew, brew_tools said why
@@ -109,7 +109,7 @@ impl ToolSetup {
             say(installing(false, &missing.join(", ")));
             ok = self.brew_install(&brew, &missing);
         }
-        Some(self.upgrade_tools(&brew, &names(&TOOLS), say) & ok)
+        Some(self.upgrade_tools(&brew, &owned(&TOOLS), say) & ok)
     }
 
     /// Windows: yt-dlp and gallery-dl go into the app's venv with pip (Python from winget if there is none);
@@ -158,7 +158,7 @@ impl ToolSetup {
     }
 
     /// yt-dlp and gallery-dl into the venv: the missing ones, or all of them when upgrading.
-    fn pip(&self, venv: &Path, tools: &[String], upgrade: bool, say: &dyn Fn(Message)) -> bool {
+    pub(super) fn pip(&self, venv: &Path, tools: &[String], upgrade: bool, say: &dyn Fn(Message)) -> bool {
         let need: Vec<&str> = tools.iter().filter(|t| upgrade || find_bin(t).is_none()).map(String::as_str).collect();
         if need.is_empty() {
             return true;
@@ -204,12 +204,7 @@ fn install_homebrew(say: &dyn Fn(Message)) -> (Option<String>, bool) {
     say(Message::new("Descargando Homebrew…"));
     let Some(pkg) = download_homebrew_pkg() else { return (None, false) };
     say(Message::new("Instalando Homebrew… macOS te pedirá tu contraseña."));
-    let pkg_s = pkg.to_string_lossy().into_owned();
-    let script = format!(
-        "do shell script \"/usr/sbin/installer -pkg \" & quoted form of \"{}\" & \" -target /\" with administrator privileges",
-        platform::apple_script_text(&pkg_s)
-    );
-    let r = proc::run(&platform::strings(&["osascript", "-e", &script]), &[]);
+    let r = proc::run(&platform::install_pkg_as_admin(&pkg.to_string_lossy()), &[]);
     let _ = std::fs::remove_file(&pkg);
     let (exit, out) = match r {
         Ok(o) => (o.exit, o.text.trim().to_string()),
@@ -219,17 +214,14 @@ fn install_homebrew(say: &dyn Fn(Message)) -> (Option<String>, bool) {
         "Homebrew .pkg install -> exit {exit}{}",
         if out.is_empty() { String::new() } else { format!(": {out}") }
     ));
-    let cancelled = exit != 0 && (out.contains("-128") || out.to_lowercase().contains("cancel"));
+    let cancelled =
+        exit != 0 && (out.contains(platform::APPLE_SCRIPT_CANCELLED) || out.to_lowercase().contains("cancel"));
     (find_brew(), cancelled)
 }
 
 /// The latest release's Homebrew.pkg in the temp folder; None (logged) when it could not be downloaded.
 fn download_homebrew_pkg() -> Option<std::path::PathBuf> {
-    let curl = |args: &[&str]| {
-        let mut cmd = platform::strings(&["/usr/bin/curl", "-fsSL", "--connect-timeout", "20"]);
-        cmd.extend(args.iter().map(ToString::to_string));
-        proc::run(&cmd, &[])
-    };
+    let curl = |args: &[&str]| proc::run(&platform::curl(args), &[]);
     let json = match curl(&["-H", "Accept: application/vnd.github+json", HOMEBREW_RELEASE]) {
         Ok(o) if o.ok() => o.text,
         other => {
@@ -252,7 +244,7 @@ fn download_homebrew_pkg() -> Option<std::path::PathBuf> {
 }
 
 /// The Homebrew.pkg asset of a GitHub release JSON; only github.com downloads are accepted.
-pub fn homebrew_pkg_url(release_json: &str) -> Option<String> {
+fn homebrew_pkg_url(release_json: &str) -> Option<String> {
     let re = regex::Regex::new(
         r#""browser_download_url"\s*:\s*"(https://github\.com/Homebrew/brew/releases/download/[^"]+\.pkg)""#,
     )
@@ -263,7 +255,7 @@ pub fn homebrew_pkg_url(release_json: &str) -> Option<String> {
 /// setup.command sits in the bundle's Resources; it installs Homebrew (asks for the password) in Terminal.
 fn open_setup_command() {
     let Some(setup) = platform::bundle_resource("setup.command") else { return };
-    let ok = proc::start(&platform::strings(&["open", "-a", "Terminal", &setup.to_string_lossy()]), &[]);
+    let ok = proc::start(&platform::open_in_terminal(&setup.to_string_lossy()), &[]);
     crate::log::write(format!("{}{}", if ok { "Opened " } else { "ERROR opening " }, setup.display()));
 }
 

@@ -2,13 +2,13 @@
 # Opened in Terminal by InstaTray when Homebrew is missing: installs Homebrew with its official installer
 # (it asks for the administrator password), then InstaTray's requirements, then opens InstaTray again.
 APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-# TOOLS, TOOLS_TEXT, msg, find_brew, brew_native (common.sh sits next to this file, in Contents/Resources)
+# TOOLS, TOOLS_TEXT, msg, join_list, find_brew, brew_native (common.sh sits next to this file, in Contents/Resources)
 . "$APP_DIR/Contents/Resources/common.sh"
 
 # fail "español" "English": says what went wrong, waits for Enter (Terminal would close the window) and exits
 fail() {
   msg "$1" "$2"; echo
-  read -r -p "$(msg "Presiona Enter para cerrar." "Press Enter to close.")"
+  read -r -p "$(msg "Pulsa Enter para cerrar." "Press Enter to close.")"
   exit 1
 }
 

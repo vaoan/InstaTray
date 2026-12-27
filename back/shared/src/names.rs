@@ -58,7 +58,7 @@ pub fn path(p: &Path) -> String {
     path_from(p, crate::paths::home(), crate::paths::WINDOWS)
 }
 
-pub fn path_from(p: &Path, home: &Path, windows: bool) -> String {
+fn path_from(p: &Path, home: &Path, windows: bool) -> String {
     let docs = home.join("Documents");
     if let Ok(rest) = p.strip_prefix(&docs) {
         return format!("{}/{}", t("Documentos"), rest.to_string_lossy());

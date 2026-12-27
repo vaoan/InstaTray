@@ -14,14 +14,14 @@
 
 use instatray::backlink::{Back, BackLink};
 use instatray::channel::{self, Handoff};
-use instatray::hosts::{
-    ActionsHost, AudioOutcome, AudioResult, CookieRow, Freed, Inspection, IntakeHost, Many, Once, QueueHost, Residue,
-    SetupHost,
-};
+use instatray::hosts::{ActionsHost, IntakeHost, Many, Once, QueueHost, SetupHost};
 use instatray::job::{Job, JobRef, Notice, Status};
 use instatray::ops::Event;
 use instatray::prefs::{key, Prefs};
-use instatray::{autostart, time, wire};
+use instatray::replies::{
+    AudioOutcome, AudioResult, AutostartState, AutostartStatus, CookieRow, Freed, Inspection, Residue,
+};
+use instatray::time;
 use instatray_engine::{Link, Quality, Site};
 use std::io::BufReader;
 use std::net::TcpStream;
@@ -94,11 +94,9 @@ impl QueueHost for Fake {
 }
 
 impl IntakeHost for Fake {
-    fn submit(&self, text: &str, on_nothing_found: Once<()>) {
+    fn submit(&self, text: &str) -> bool {
         self.call(format!("submit {text}"));
-        if text.trim().is_empty() {
-            on_nothing_found(());
-        }
+        !text.trim().is_empty()
     }
     fn notice(&self) -> Option<Notice> {
         None
@@ -148,11 +146,11 @@ impl SetupHost for Fake {
         answer(Residue { files: vec![], bytes: 0, folder_unreadable: false });
     }
     fn delete_residue(&self, _: Residue, _: Once<Freed>) {}
-    fn autostart(&self, answer: Once<autostart::Status>) {
-        answer(autostart::Status { state: autostart::State::ON, other: String::new() });
+    fn autostart(&self, answer: Once<AutostartStatus>) {
+        answer(AutostartStatus::of(AutostartState::ON));
     }
-    fn set_autostart(&self, _: bool, answer: Once<autostart::Status>) {
-        answer(autostart::Status { state: autostart::State::ON, other: String::new() });
+    fn set_autostart(&self, _: bool, answer: Once<AutostartStatus>) {
+        answer(AutostartStatus::of(AutostartState::ON));
     }
     fn missing_tools(&self) -> Vec<String> {
         vec![]
@@ -172,10 +170,7 @@ struct Handle(Arc<Front>);
 
 impl Handoff for Handle {
     fn take(&self, socket: TcpStream, input: BufReader<TcpStream>, hello: &str) -> bool {
-        if wire::read_hello(hello, wire::FRONT).is_none() {
-            return false;
-        }
-        let Ok(link) = BackLink::new(&socket, self.0.back.clone()) else { return false };
+        let Some((link, _)) = BackLink::accept(&socket, hello, self.0.back.clone()) else { return false };
         *self.0.link.lock().unwrap() = Some(link.clone());
         std::thread::spawn(move || link.serve(input, || {}));
         true
@@ -212,7 +207,7 @@ fn main() {
     f2.state().message = "Faltan las cookies de Instagram".into();
     *fake.finished.lock().unwrap() = vec![done, f1, f2];
 
-    let mut start = instatray::settings::Props::new();
+    let mut start = instatray::prefs::Props::new();
     start.insert(key::QUALITY.into(), Quality::P1080.name().into());
     start.insert(key::of(key::QUALITY, Site::YOUTUBE), Quality::P720.name().into());
     let prefs = Arc::new(Prefs::memory(start));

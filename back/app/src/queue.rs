@@ -1,6 +1,11 @@
 //! The downloads: the list the window shows (saved in jobs.tsv), the ordered queue of the ones that wait, and the
 //! one worker thread that runs them through fetch, retries the ones that fail for a passing reason and records the
-//! finished ones in the history (downloaded.txt). (Port of DownloadQueue.java.)
+//! finished ones in the history (downloaded.txt). (Port of DownloadQueue.java.) Its parts: `history` (the
+//! downloaded.txt keys), `details` (dates and authors looked up later), `reasons` (failures in the user's words).
+
+mod details;
+mod history;
+mod reasons;
 
 use crate::cookiefiles::CookieFiles;
 use crate::hosts::QueueHost;
@@ -12,27 +17,23 @@ use crate::opener;
 use crate::prefs::{BackPrefs, Prefs};
 use crate::residues::Running;
 use crate::time::now_ms;
-use crate::toolsetup::{self, Gate, ToolSetup};
+use crate::toolsetup::{self, Gate, ToolSetup, GALLERY_DL, YT_DLP};
 use crate::tray::{Source, Ui};
+use crate::wire;
+use history::History;
 use instatray_engine::fetch::{self, FetchResult, Listener, Outcome, Request};
 use instatray_engine::Cancel;
 use instatray_engine::{links, progress, Engine, Link, Quality, Site};
+use reasons::reason_text;
 use std::collections::{HashSet, VecDeque};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 const MAX_JOBS: usize = 200;
-/// The published-date lookups (`start_details`): first after the startup work, then this often while busy …
-const DETAILS_FIRST: Duration = Duration::from_secs(20);
-const DETAILS_RECHECK: Duration = Duration::from_secs(60);
-/// … one video at a time, this far apart (longer after no answer), each given this long.
-const DETAILS_GAP: Duration = Duration::from_secs(3);
-const DETAILS_GAP_NO_ANSWER: Duration = Duration::from_secs(5);
-const DETAILS_TIMEOUT: Duration = Duration::from_secs(45);
-
+/// The running download's start, set this much early: the cookie copy it makes may carry a stamp just before.
+const FETCH_START_MARGIN_MS: i64 = 1000;
 /// The waiting jobs in download order (includes automatic retries waiting for their delay) and the one running:
 /// one lock, so a job is never both or neither.
 #[derive(Default)]
@@ -43,7 +44,6 @@ struct Pending {
 
 pub struct DownloadQueue {
     jobs_file: PathBuf,
-    history_file: PathBuf,
     prefs: Arc<Prefs>,
     cookies: Arc<CookieFiles>,
     tools: OnceLock<Arc<ToolSetup>>,
@@ -59,8 +59,8 @@ pub struct DownloadQueue {
     paused: AtomicBool,
     /// True while tools are installed or upgraded: the queue waits so yt-dlp is never replaced mid-download.
     tools_busy: AtomicBool,
-    /// Keys of everything downloaded so far (the history file).
-    done: Mutex<HashSet<String>>,
+    /// Keys of everything downloaded so far (downloaded.txt).
+    history: History,
     /// Keys of what is downloading or waiting.
     queued: Mutex<HashSet<String>>,
     active_site: Mutex<Option<Site>>,
@@ -75,7 +75,7 @@ impl DownloadQueue {
     pub fn new(state_dir: &Path, prefs: Arc<Prefs>, cookies: Arc<CookieFiles>, ui: Arc<dyn Ui>) -> Arc<DownloadQueue> {
         let q = Arc::new(DownloadQueue {
             jobs_file: state_dir.join("jobs.tsv"),
-            history_file: state_dir.join("downloaded.txt"),
+
             prefs,
             cookies,
             tools: OnceLock::new(),
@@ -87,7 +87,7 @@ impl DownloadQueue {
             wakeup: Condvar::new(),
             paused: AtomicBool::new(false),
             tools_busy: AtomicBool::new(false),
-            done: Mutex::new(HashSet::new()),
+            history: History::new(state_dir.join("downloaded.txt")),
             queued: Mutex::new(HashSet::new()),
             active_site: Mutex::new(None),
             active_percent: AtomicI32::new(-1),
@@ -119,18 +119,15 @@ impl DownloadQueue {
 
     // ---------------------------------------------------------------- start
 
-    /// Reads the history and the saved list. Before `start()`.
+    /// Makes sure the videos folder exists, reads the history and the saved list. Before `start()`.
     pub fn load(&self) {
-        if let Ok(text) = std::fs::read_to_string(&self.history_file) {
-            self.done.lock().unwrap().extend(text.lines().map(String::from));
-        }
+        let _ = std::fs::create_dir_all(self.prefs.videos_dir());
+        self.history.load();
         let Ok(text) = std::fs::read_to_string(&self.jobs_file) else { return };
         let mut jobs = self.jobs.lock().unwrap();
         for line in text.lines() {
             let Some(j) = crate::jobline::from_line(line) else { continue };
-            if j.status() == Status::DONE && !j.state().files.is_empty() {
-                check_file(&j);
-            }
+            check_file(&j);
             jobs.push(j);
         }
     }
@@ -145,70 +142,6 @@ impl DownloadQueue {
                 self.enqueue(&j);
             }
         }
-    }
-
-    /// Finished downloads saved before dates and authors were recorded (or whose site didn't say during the
-    /// download): asks the site for both, one video at a time, only while nothing downloads and the tools aren't
-    /// being installed, a few seconds apart. What the site answered without is "-" (never asked again), and so is
-    /// everything on gallery-dl sites (it can't be asked); no answer is retried at the next start, since it may just
-    /// be the network.
-    pub fn start_details(self: &Arc<Self>) {
-        let me = self.clone();
-        std::thread::Builder::new()
-            .name("video-details".into())
-            .spawn(move || {
-                let mut asked = HashSet::new();
-                std::thread::sleep(DETAILS_FIRST);
-                loop {
-                    let Some(next) = me.next_without_details(&asked) else {
-                        std::thread::sleep(DETAILS_RECHECK);
-                        continue;
-                    };
-                    asked.insert(next.id);
-                    std::thread::sleep(if me.fill_details(&next) { DETAILS_GAP } else { DETAILS_GAP_NO_ANSWER });
-                }
-            })
-            .ok();
-    }
-
-    /// While idle (nothing downloading or waiting, no tools being installed): the first finished row without a
-    /// date or an author that wasn't asked about yet this session.
-    fn next_without_details(&self, asked: &HashSet<u64>) -> Option<JobRef> {
-        let idle = !self.downloading() && !self.tools_busy.load(Ordering::Relaxed) && self.queue_snapshot().is_empty();
-        if !idle {
-            return None;
-        }
-        self.jobs_snapshot().into_iter().find(|j| {
-            let s = j.state();
-            s.status == Status::DONE && (s.published.is_empty() || s.author.is_empty()) && !asked.contains(&j.id)
-        })
-    }
-
-    /// Asks the site for the job's date and author and saves them ("-" for what it answered without). False when
-    /// no answer came (left empty: asked again at the next start).
-    fn fill_details(&self, job: &JobRef) -> bool {
-        let found = if job.link.site.engine() == Engine::GALLERY_DL {
-            Some(fetch::Details { published: None, author: None })
-        } else {
-            let req = self.cookies.probe_request(&job.link, DETAILS_TIMEOUT, Quality::BEST);
-            fetch::details(&req, &self.locate(), &Cancel::new()).ok().flatten()
-        };
-        let Some(found) = found else {
-            crate::log::write(format!("Details of {}: no answer", job.link.key));
-            return false;
-        };
-        {
-            let mut s = job.state();
-            if s.published.is_empty() {
-                s.published = found.published.unwrap_or_else(|| "-".into());
-            }
-            if s.author.is_empty() {
-                s.author = found.author.unwrap_or_else(|| "-".into());
-            }
-            crate::log::write(format!("Details of {}: {} · {}", job.link.key, s.published, s.author));
-        }
-        self.save();
-        true
     }
 
     fn save(&self) {
@@ -233,7 +166,7 @@ impl DownloadQueue {
 
     /// The link was downloaded before (it is in the history).
     pub fn is_done(&self, key: &str) -> bool {
-        self.done.lock().unwrap().contains(key)
+        self.history.contains(key)
     }
 
     /// The link is downloading or waiting.
@@ -289,7 +222,7 @@ impl DownloadQueue {
         job.clear_output();
         self.active_site.lock().unwrap().get_or_insert(job.link.site);
         self.ui.refresh();
-        self.ui.status("En cola: %s %s", &[names::label(&job.link), links::short_key(&job.link.key)]);
+        self.ui.status("En cola: %s", &[names::job_name(&job.link)]);
         self.save();
         self.wake(Some(job.clone()));
     }
@@ -383,14 +316,14 @@ impl DownloadQueue {
             s.speed.clear();
             s.eta.clear();
         }
-        let tool = if gallery { "gallery-dl" } else { "yt-dlp" };
+        let tool = if gallery { GALLERY_DL } else { YT_DLP };
         let found = |at: &toolsetup::Located| if gallery { at.gallery_dl.is_some() } else { at.yt_dlp.is_some() };
-        if !found(&self.locate()) && (!self.tools().ensure_tools() || !found(&self.locate())) {
-            let msg = Message::new("Falta %s y no se pudo instalar (mira el registro)").arg(tool);
-            self.fail(job, &name, &msg, true, false);
-        } else {
+        let mut paths = self.locate();
+        if !found(&paths) && self.tools().ensure_tools() {
+            paths = self.locate(); // just installed
+        }
+        if found(&paths) {
             let out_dir = self.prefs.out_dir(link.site);
-            let paths = self.locate();
             let result = self.fetch(job, &name, &out_dir, &paths);
             match result.outcome {
                 Outcome::CANCELLED => {
@@ -422,6 +355,9 @@ impl DownloadQueue {
                     self.fail(job, &name, &msg, permanent, reason == fetch::NO_VIDEO_ON_PAGE);
                 }
             }
+        } else {
+            let msg = Message::new("Falta %s y no se pudo instalar (mira el registro)").arg(tool);
+            self.fail(job, &name, &msg, true, false);
         }
         if job.status() != Status::QUEUED {
             self.unqueue(job); // a retry keeps its place
@@ -464,7 +400,7 @@ impl DownloadQueue {
                 return FetchResult::new(Outcome::CANCELLED, fetch::CANCELLED.into(), Vec::new(), String::new());
             }
             *f = Some(cancel.clone());
-            self.fetch_started_at.store(now_ms() - 1000, Ordering::Relaxed);
+            self.fetch_started_at.store(now_ms() - FETCH_START_MARGIN_MS, Ordering::Relaxed);
         }
         let req = Request::new(
             link.clone(),
@@ -496,13 +432,7 @@ impl DownloadQueue {
         let convert = job.link.site.engine() == Engine::GALLERY_DL;
         let files: Vec<String> =
             saved.iter().map(|f| if convert { to_playable_mp4(f, ffmpeg, job) } else { f.clone() }).collect(); // QuickTime-friendly
-        self.done.lock().unwrap().insert(job.link.key.clone());
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.history_file)
-            .and_then(|mut h| h.write_all(format!("{}\n", job.link.key).as_bytes()))
-            .map_err(|e| Message::new(e.to_string()))?;
+        self.history.add(&job.link.key).map_err(|e| Message::new(e.to_string()))?;
         let wrote_nothing = job.destinations.lock().unwrap().is_empty();
         let mut s = job.state();
         s.bytes = file_size(Path::new(&files[0]));
@@ -539,15 +469,14 @@ impl DownloadQueue {
                     .nested(msg.clone())
                     .arg(attempt)
                     .arg(max)
-                    .arg(when);
+                    .arg(&when);
                 s.not_before = now_ms() + wait * 1000;
             }
-            job.add_output(&format!(
-                "--- {} ---",
-                lang::f("reintento automático %d/%d en %d s", &[&attempt, &max, &wait])
+            job.add_output(&wire::note(
+                &Message::new("reintento automático %d/%d en %d s").arg(attempt).arg(max).arg(wait),
             ));
             crate::log::write(format!("Auto-retry {attempt}/{max} in {wait}s: {}", job.link.url));
-            self.ui.status("Reintentará %s en %d s", &[name.to_string(), wait.to_string()]);
+            self.ui.status("Reintentará %s en %s", &[name.to_string(), when]);
             self.wake(Some(job.clone()));
             return;
         }
@@ -617,13 +546,8 @@ impl Listener for JobListener<'_> {
 
     fn line(&mut self, line: &str) {
         crate::log::write(format!("  {line}"));
-        if let Some(found) = line.strip_prefix(fetch::FOUND_PREFIX) {
-            for l in names::found(found).split('\n') {
-                self.job.add_output(l);
-            }
-        } else {
-            self.job.add_output(line);
-        }
+        // FOUND lines too: the window words them (Detalles)
+        self.job.add_output(line);
     }
 
     fn destination(&mut self, path: &str) {
@@ -641,59 +565,29 @@ fn to_playable_mp4(file: &str, ffmpeg: Option<&str>, job: &JobRef) -> String {
         Ok(out) => {
             let out = out.to_string_lossy().into_owned();
             if out != file {
-                job.add_output(&format!("[InstaTray] {}", lang::f("convertido a mp4: %s", &[&out])));
+                job.add_output(&wire::note(&Message::new("convertido a mp4: %s").arg(&out)));
             }
             out
         }
         Err(e) => {
-            job.add_output(&format!("[InstaTray] {}", lang::f("no se pudo convertir %s: %s", &[&file, &e])));
+            job.add_output(&wire::note(&Message::new("no se pudo convertir %s: %s").arg(file).arg(&e)));
             file.to_string()
         }
     }
 }
 
-/// The library's reason for a permanent failure, in the user's words.
-pub fn reason_text(reason: &str, link: &Link) -> Message {
-    match reason {
-        fetch::NO_VIDEO_IN_POST => Message::new("Ese post no tiene video ni animación (solo imágenes)"),
-        fetch::PIXIV_LOGIN => {
-            Message::new("Pixiv pide conectar tu cuenta (solo una vez): sigue los pasos en la Terminal y reintenta")
-        }
-        fetch::LOGIN_NEEDED => {
-            let m = Message::new("%s pide sesión: exporta cookies nuevas de %s a Descargas");
-            let m = match link.library_name() {
-                Some(extractor) => m.arg(extractor),
-                None => m.nested(Message::new(names::folder_name(link.site))),
-            };
-            if link.site.is_catch_all() {
-                m.arg(names::cookie_source(link))
-            } else {
-                m.nested(Message::new(names::folder_name(link.site)))
-            }
-        }
-        fetch::ANTI_BOT => Message::new("El sitio bloquea las descargas automáticas (Cloudflare)"),
-        fetch::JS_SOLVER => Message::new(
-            "A yt-dlp le falta su componente para YouTube: pulsa «Instalar o actualizar» en Ajustes y reintenta",
-        ),
-        // the server refuses anything but its own player: no workaround, the user can still open the page
-        fetch::PAGE_ONLY => {
-            Message::new("El sitio no deja bajar este video fuera de su página (403): usa «Abrir página»")
-        }
-        fetch::NO_VIDEO_ON_PAGE => Message::new("No se encontró ningún video en la página"),
-        fetch::NOT_FOUND => Message::new("No existe, se borró o es privado"),
-        fetch::LIVE => Message::new("Es una transmisión en vivo: no se graba"),
-        fetch::NO_VIDEO => Message::new("Ese post no tiene video"),
-        fetch::DISK_FULL => Message::new("El disco está lleno: libera espacio y reintenta"),
-        other => Message::new(other),
-    }
-}
-
-/// Whether the job's first file is still there, and its size (-1 when gone).
+/// A finished download with files: whether its first file is still there, and its size (-1 when gone). Any other
+/// row is never missing.
 fn check_file(j: &JobRef) {
-    let Some(file) = j.first_file() else { return };
+    let file = if j.status() == Status::DONE { j.first_file() } else { None };
     let mut s = j.state();
-    s.missing = !file.is_file();
-    s.bytes = if s.missing { -1 } else { file_size(&file) };
+    match file {
+        Some(file) => {
+            s.missing = !file.is_file();
+            s.bytes = if s.missing { -1 } else { file_size(&file) };
+        }
+        None => s.missing = false,
+    }
 }
 
 /// -1 when the file is gone (moved or deleted by the user).
@@ -711,9 +605,7 @@ fn delete_download_files(job: &JobRef, log_prefix: &str) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => crate::log::write(format!("ERROR deleting {f}: {e}")),
             Err(_) => {}
         }
-        if let Some(name) = file.file_name() {
-            let _ = std::fs::remove_file(opener::play_dir().join(name));
-        }
+        opener::forget_playable(&file);
     }
 }
 
@@ -832,12 +724,7 @@ impl QueueHost for DownloadQueue {
         let jobs = self.jobs_snapshot();
         std::thread::spawn(move || {
             for j in jobs {
-                let has_files = j.status() == Status::DONE && !j.state().files.is_empty();
-                if has_files {
-                    check_file(&j);
-                } else {
-                    j.state().missing = false;
-                }
+                check_file(&j);
             }
         });
     }
@@ -868,6 +755,14 @@ impl QueueHost for DownloadQueue {
 }
 
 impl Source for DownloadQueue {
+    fn is_paused(&self) -> bool {
+        QueueHost::is_paused(self)
+    }
+
+    fn tools_busy(&self) -> bool {
+        QueueHost::tools_busy(self)
+    }
+
     fn pending_count(&self) -> usize {
         self.queued.lock().unwrap().len()
     }
@@ -903,20 +798,12 @@ impl Gate for DownloadQueue {
 mod tests {
     use super::*;
     use crate::prefs::Prefs;
-
-    struct Quiet;
-    impl Ui for Quiet {
-        fn status(&self, _: &str, _: &[String]) {}
-        fn status_idle(&self) {}
-        fn notify(&self, _: &str, _: &str) {}
-        fn refresh(&self) {}
-        fn refresh_tooltip(&self) {}
-    }
+    use crate::testkit::{temp_dir, Said};
 
     fn queue(dir: &Path) -> Arc<DownloadQueue> {
-        let prefs = Arc::new(Prefs::memory(crate::settings::Props::new()));
+        let prefs = Arc::new(Prefs::memory(crate::prefs::Props::new()));
         let cookies = Arc::new(CookieFiles::new(prefs.clone(), dir.join("Downloads")));
-        DownloadQueue::new(dir, prefs, cookies, Arc::new(Quiet))
+        DownloadQueue::new(dir, prefs, cookies, Arc::new(Said::default()))
     }
 
     fn link(id: &str) -> Link {
@@ -924,10 +811,7 @@ mod tests {
     }
 
     fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("instatray-queue-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        temp_dir(&format!("queue-{name}"))
     }
 
     #[test]
@@ -992,24 +876,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Notifications and status lines, kept.
-    #[cfg(unix)]
-    #[derive(Default)]
-    struct Said(Mutex<Vec<String>>);
-
-    #[cfg(unix)]
-    impl Ui for Said {
-        fn status(&self, es: &str, args: &[String]) {
-            self.0.lock().unwrap().push(format!("status {es} {}", args.join(" ")));
-        }
-        fn status_idle(&self) {}
-        fn notify(&self, title: &str, text: &str) {
-            self.0.lock().unwrap().push(format!("notify {title}: {text}"));
-        }
-        fn refresh(&self) {}
-        fn refresh_tooltip(&self) {}
-    }
-
     /// A queue whose worker runs `script` (a shell script) as yt-dlp, saving into `dir`/Videos.
     #[cfg(unix)]
     fn working_queue(dir: &Path, script: &str) -> (Arc<DownloadQueue>, Arc<Said>) {
@@ -1019,7 +885,7 @@ mod tests {
         let tool = dir.join("yt-dlp");
         std::fs::write(&tool, format!("#!/bin/sh\nOUT='{}'\n{script}", videos.display())).unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut start = crate::settings::Props::new();
+        let mut start = crate::prefs::Props::new();
         start.insert("videosDir".into(), videos.to_string_lossy().into_owned());
         start.insert("retryDelaySec".into(), "10".into());
         let prefs = Arc::new(Prefs::memory(start));
@@ -1071,7 +937,7 @@ echo "$f"
         assert_eq!(s.bytes, 5);
         assert!(q.is_done("yt:ok") && !q.is_queued("yt:ok"));
         assert!(std::fs::read_to_string(dir.join("downloaded.txt")).unwrap().contains("yt:ok"));
-        assert!(!said.0.lock().unwrap().iter().any(|l| l.starts_with("notify")), "success never notifies");
+        assert!(!said.any("notify"), "success never notifies");
         assert_eq!(q.pending_count(), 0);
 
         // Borrar archivo: the file goes, the row stays as gone; then the check sees it gone
@@ -1091,7 +957,7 @@ echo "$f"
         let j = q.queue_snapshot()[0].clone();
         wait_for(&j, Status::FAILED);
         assert!(j.state().message.is("No existe, se borró o es privado"));
-        assert!(said.0.lock().unwrap().iter().any(|l| l.starts_with("notify")), "a final failure notifies");
+        assert!(said.any("notify"), "a final failure notifies");
         // Reintentar: back in the queue (and failing again)
         q.retry(&j);
         wait_for(&j, Status::FAILED);
@@ -1116,32 +982,5 @@ echo "$f"
         assert!(q.finished_snapshot().iter().all(|j| j.status() == Status::CANCELLED));
         q.set_paused(false);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn reasons_in_the_users_words() {
-        let l = link("x");
-        let said = |r: &str, l: &Link| reason_text(r, l).text_in(false);
-        assert_eq!(said(fetch::NOT_FOUND, &l), "No existe, se borró o es privado");
-        assert_eq!(said(fetch::LIVE, &l), "Es una transmisión en vivo: no se graba");
-        assert_eq!(said(fetch::LOGIN_NEEDED, &l), "YouTube pide sesión: exporta cookies nuevas de YouTube a Descargas");
-        assert_eq!(said("something else", &l), "something else");
-        let vimeo = Link::new(Site::OTHER, "ytdl:Vimeo:1".into(), "https://vimeo.com/1".into());
-        assert_eq!(
-            said(fetch::LOGIN_NEEDED, &vimeo),
-            "Vimeo pide sesión: exporta cookies nuevas de vimeo.com a Descargas"
-        );
-        for r in [
-            fetch::NO_VIDEO_IN_POST,
-            fetch::PIXIV_LOGIN,
-            fetch::ANTI_BOT,
-            fetch::JS_SOLVER,
-            fetch::PAGE_ONLY,
-            fetch::NO_VIDEO_ON_PAGE,
-            fetch::NO_VIDEO,
-            fetch::DISK_FULL,
-        ] {
-            assert_ne!(reason_text(r, &l).text_in(false), r, "{r} has words of its own");
-        }
     }
 }

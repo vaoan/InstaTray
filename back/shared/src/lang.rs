@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -38,8 +38,6 @@ impl Choice {
 
 static EN_TSV: &str = include_str!(concat!(env!("OUT_DIR"), "/en.tsv"));
 static ENGLISH: AtomicBool = AtomicBool::new(false);
-type Listener = Box<dyn Fn() + Send + Sync>;
-static LISTENERS: Mutex<Vec<Listener>> = Mutex::new(Vec::new());
 
 struct Tables {
     en: HashMap<String, String>,
@@ -71,23 +69,21 @@ pub fn system_language() -> String {
     sys_locale::get_locale().map(|l| l.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase()).unwrap_or_default()
 }
 
-/// Applies the Ajustes choice; listeners run if the language changed.
+/// Whether the Ajustes choice means English here: the system's language is read once per process (both sides
+/// apply the choice again on every change; the system's language is not watched).
+pub fn english_for_choice(c: Choice) -> bool {
+    static SYSTEM: OnceLock<String> = OnceLock::new();
+    english_for(c, SYSTEM.get_or_init(system_language))
+}
+
+/// Applies the Ajustes choice.
 pub fn set(c: Choice) {
-    force(english_for(c, &system_language()));
+    force(english_for_choice(c));
 }
 
-/// For tests.
+/// One language, whatever the choice (tests, previews; the window after its own checks).
 pub fn force(english: bool) {
-    if ENGLISH.swap(english, Ordering::Relaxed) == english {
-        return;
-    }
-    for l in LISTENERS.lock().unwrap().iter() {
-        l();
-    }
-}
-
-pub fn add_listener(l: impl Fn() + Send + Sync + 'static) {
-    LISTENERS.lock().unwrap().push(Box::new(l));
+    ENGLISH.store(english, Ordering::Relaxed);
 }
 
 /// Marks a Spanish key translated later, where it is shown (`LangTest` finds it).
@@ -139,30 +135,6 @@ pub fn format(template: &str, args: &[&dyn std::fmt::Display]) -> String {
     out
 }
 
-/// "1.º" / "1st".
-pub fn ordinal(n: i64) -> String {
-    ordinal_in(n, is_english())
-}
-
-/// `ordinal()` in a given language.
-pub fn ordinal_in(n: i64, english: bool) -> String {
-    if !english {
-        return format!("{n}.º");
-    }
-    let (m100, m10) = (n % 100, n % 10);
-    let suffix = if (11..=13).contains(&m100) {
-        "th"
-    } else {
-        match m10 {
-            1 => "st",
-            2 => "nd",
-            3 => "rd",
-            _ => "th",
-        }
-    };
-    format!("{n}{suffix}")
-}
-
 /// Spanish → English, one "spanish<TAB>english" line each; \n and \t escaped; # comments.
 pub fn parse(text: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
@@ -198,14 +170,6 @@ mod tests {
         assert_eq!(Choice::parse("EN"), Choice::En);
         assert_eq!(Choice::parse("whatever"), Choice::System);
         assert!(table().contains_key("Salir del todo"));
-    }
-
-    #[test]
-    fn ordinals_in_both_languages() {
-        assert_eq!(ordinal_in(1, false), "1.º");
-        let en: Vec<String> =
-            [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111].iter().map(|&n| ordinal_in(n, true)).collect();
-        assert_eq!(en, ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "101st", "111th"]);
     }
 
     #[test]

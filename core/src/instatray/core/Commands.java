@@ -16,8 +16,13 @@ final class Commands {
         String tag = r.nameTag() == null ? null : safeTag(r.nameTag());
         List<String> cmd = new ArrayList<>(gallery ? galleryDl(r, tools, tag) : ytDlp(r, tools, tag));
         if (!gallery) cmd.addAll(ytDlpExtras(r, tools));
+        return endingWithUrl(withCookies(cmd, cookiesCopy), r);
+    }
+
+    /** The cookie copy (nullable) for the tool. */
+    private static List<String> withCookies(List<String> cmd, Path cookiesCopy) {
         if (cookiesCopy != null) cmd.addAll(List.of("--cookies", cookiesCopy.toString()));
-        return endingWithUrl(cmd, r);
+        return cmd;
     }
 
     private static List<String> galleryDl(Fetch.Request r, Tools tools, String tag) {
@@ -70,7 +75,7 @@ final class Commands {
         // HLS/DASH pieces in parallel; a video that is one file is unaffected
         if (r.fragments() > 1) extras.addAll(List.of("--concurrent-fragments", String.valueOf(r.fragments())));
         // a catch-all extractor may hand back a list (album, episode with parts): cap it
-        if (catchAll(site)) extras.addAll(List.of("--playlist-items", "1:" + Fetch.CATCH_ALL_MAX_ITEMS));
+        if (ytDlpCatchAll(site)) extras.addAll(List.of("--playlist-items", "1:" + Fetch.CATCH_ALL_MAX_ITEMS));
         // what the Generic extractor found: extractor, format, protocol, size
         if (site == Site.EMBED) {
             extras.addAll(List.of("--print", "before_dl:" + Fetch.FOUND_PREFIX + "%(extractor_key)s · %(format_id)s · "
@@ -79,7 +84,8 @@ final class Commands {
         return extras;
     }
 
-    private static boolean catchAll(Site site) {
+    /** The catch-alls yt-dlp downloads (OTHER_GALLERY is gallery-dl's). */
+    private static boolean ytDlpCatchAll(Site site) {
         return site == Site.OTHER || site == Site.EMBED;
     }
 
@@ -91,13 +97,14 @@ final class Commands {
     }
 
     /**
-     * The end of the questions asked without downloading (height, details, date): a catch-all's first item only, the
-     * cookies, the URL.
+     * A question asked without downloading (height, date, details): yt-dlp, the options, then a catch-all's first item
+     * only, the cookies, the URL.
      */
-    private static List<String> questionTail(List<String> cmd, Fetch.Request r, Path cookiesCopy) {
-        if (catchAll(r.link().site())) cmd.addAll(List.of("--playlist-items", "1"));
-        if (cookiesCopy != null) cmd.addAll(List.of("--cookies", cookiesCopy.toString()));
-        return endingWithUrl(cmd, r);
+    private static List<String> question(Fetch.Request r, Tools tools, Path cookiesCopy, String... options) {
+        List<String> cmd = new ArrayList<>(List.of(tools.ytDlp(), "--no-warnings", "--no-playlist"));
+        cmd.addAll(List.of(options));
+        if (ytDlpCatchAll(r.link().site())) cmd.addAll(List.of("--playlist-items", "1"));
+        return endingWithUrl(withCookies(cmd, cookiesCopy), r);
     }
 
     /** The same sort in the download and in the question about its height, or the answer would be another format. */
@@ -105,24 +112,17 @@ final class Commands {
 
     /** The command line of {@link Fetch#plannedHeight}: the download's format choice, printing only the height. */
     static List<String> plannedHeight(Fetch.Request r, Tools tools, Path cookiesCopy) {
-        List<String> cmd = new ArrayList<>(List.of(tools.ytDlp(), "--no-warnings", "--no-playlist",
-                "-f", r.quality().ytDlpFormat(), "-S", CODEC_ORDER,
-                "--print", "%(height)s"));
-        return questionTail(cmd, r, cookiesCopy);
+        return question(r, tools, cookiesCopy, "-f", r.quality().ytDlpFormat(), "-S", CODEC_ORDER, "--print", "%(height)s");
     }
 
     /** The command line of {@link Fetch#publishedDate}: only the upload date, nothing downloaded. */
     static List<String> publishedDate(Fetch.Request r, Tools tools, Path cookiesCopy) {
-        List<String> cmd = new ArrayList<>(List.of(tools.ytDlp(), "--no-warnings", "--no-playlist",
-                "--skip-download", "--print", "%(upload_date)s"));
-        return questionTail(cmd, r, cookiesCopy);
+        return question(r, tools, cookiesCopy, "--skip-download", "--print", "%(upload_date)s");
     }
 
     /** The command line of {@link Fetch#details}: "date TAB author" on one line, nothing downloaded. */
     static List<String> details(Fetch.Request r, Tools tools, Path cookiesCopy) {
-        List<String> cmd = new ArrayList<>(List.of(tools.ytDlp(), "--no-warnings", "--no-playlist",
-                "--skip-download", "--print", "%(upload_date)s\t" + Fetch.AUTHOR_FIELDS));
-        return questionTail(cmd, r, cookiesCopy);
+        return question(r, tools, cookiesCopy, "--skip-download", "--print", "%(upload_date)s\t" + Fetch.AUTHOR_FIELDS);
     }
 
     /** "name.%(ext)s" → "name [tag].%(ext)s". */
@@ -132,7 +132,7 @@ final class Commands {
     }
 
     /** The tag with characters file names can't hold (on any system) replaced by "_". */
-    static String safeTag(String tag) {
+    private static String safeTag(String tag) {
         return tag.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_");
     }
 }

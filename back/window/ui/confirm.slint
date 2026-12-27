@@ -1,11 +1,11 @@
-// The app's yes/no questions (Dialogs.java), as a sheet over the window laid out like a macOS alert: the app's icon
+// The app's yes/no questions, as a sheet over the window laid out like a macOS alert: the app's icon
 // top-left, a bold short question, what it is about on its own line (a file name or a title: it may break anywhere,
 // so a long name without spaces wraps inside the column instead of running off it), a smaller grey line saying
 // what follows, and Sí / No on the right. The default button is the blue one and answers Enter; Esc answers No.
 // Questions that delete files default to No (yes-default false). The card is never wider than the window allows.
 
 import { Theme, Glass, Fonts } from "theme.slint";
-import { PillButton } from "widgets.slint";
+import { PillButton, WindowKeys, Shortcut } from "widgets.slint";
 
 // What a sheet says: the question, its subject (may be empty) and the line under them (may be empty).
 export struct Question {
@@ -18,19 +18,19 @@ export component ConfirmSheet inherits Rectangle {
     in property <Question> question;
     in property <bool> yes-default: true;
     in property <image> icon;
-    in property <string> yes-text: @tr("Sí");
-    in property <string> no-text: @tr("No");
     callback answered(bool);
+    // ⌘W / Ctrl-W while it shows: answered No, then the window closes
+    callback close-window();
     // takes the keyboard as soon as it shows
     init => { keys.focus(); }
 
     background: Glass.scrim;
     // swallows clicks on the window behind
     TouchArea { }
-    // the sheet keeps the keyboard: Enter = the default button, Esc = No, Tab goes between No and Sí (never to
-    // the window behind); Space / Enter on a button Tab reached press that one
+    // the sheet keeps the keyboard: Enter = the default button, Esc = No, ⌘W = No and the window closes, Tab goes
+    // between No and Sí (never to the window behind); Space / Enter on a button Tab reached press that one
     keys := FocusScope {
-        // focused when the window shows (so Esc / ⌘W work at once), never a Tab stop of its own
+        // focused as the sheet shows, never a Tab stop of its own
         focus-on-tab-navigation: false;
         focus-on-click: false;
         accessible-role: groupbox;
@@ -43,6 +43,11 @@ export component ConfirmSheet inherits Rectangle {
             }
             if e.text == Key.Escape {
                 root.answered(false);
+                return accept;
+            }
+            if Shortcut.command(e, "w") {
+                root.answered(false);
+                root.close-window();
                 return accept;
             }
             if e.text == Key.Tab || e.text == Key.Backtab {
@@ -122,19 +127,50 @@ export component ConfirmSheet inherits Rectangle {
 
                     no-button := PillButton {
                         width: max(84px, self.preferred-width);
-                        text: no-text;
+                        text: @tr("No");
                         primary: !yes-default;
                         clicked => { root.answered(false); }
                     }
 
                     yes-button := PillButton {
                         width: max(84px, self.preferred-width);
-                        text: yes-text;
+                        text: @tr("Sí");
                         primary: yes-default;
                         clicked => { root.answered(true); }
                     }
                 }
             }
         }
+    }
+}
+
+// What fills each window: its own keys (⌘W closes it, Esc too with escape-closes, then the window's `more-keys`,
+// rejected by default), its content (the children) inside them, and the yes/no sheet over everything.
+export component WindowFrame inherits Rectangle {
+    in property <bool> escape-closes;
+    in property <bool> sheet-open;
+    in property <Question> question;
+    in property <bool> yes-default: true;
+    in property <image> icon;
+    callback answered(bool);
+    callback close();
+    callback more-keys(KeyEvent) -> EventResult;
+    // the window's shortcuts work at once; no text cursor anywhere (its blink would repaint twice a second)
+    public function focus-keys() { keys.focus(); }
+
+    keys := WindowKeys {
+        escape-closes: root.escape-closes;
+        close => { root.close(); }
+        more-keys(e) => { root.more-keys(e) }
+
+        @children
+    }
+
+    if sheet-open: ConfirmSheet {
+        question: root.question;
+        yes-default: root.yes-default;
+        icon: root.icon;
+        answered(yes) => { root.answered(yes); }
+        close-window => { root.close(); }
     }
 }

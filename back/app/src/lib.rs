@@ -1,9 +1,9 @@
 //! InstaTray's back as a library: the binary (main.rs) wires these parts; `examples/fake_back.rs` serves the
 //! channel with fake parts, to try the window without the real back. What the front reads too lives in the
-//! `instatray-shared` crate: re-exported below, or extended by the back's own module of the same name (`job`,
-//! `names`, `prefs`, `time`), so the back names them as its own modules.
+//! `instatray-shared` crate: re-exported below, or extended by the back's own module of the same name (`channel`,
+//! `job`, `lang`, `names`, `prefs`, `time`), so the back names them as its own modules.
 
-pub use instatray_shared::{lang, message, ops, query, wire};
+pub use instatray_shared::{message, ops, query, replies, wire};
 
 pub mod audio;
 pub mod autostart;
@@ -17,6 +17,7 @@ pub mod intake;
 pub mod job;
 pub mod jobfiles;
 pub mod jobline;
+pub mod lang;
 pub mod log;
 pub mod names;
 pub mod opener;
@@ -27,6 +28,8 @@ pub mod queue;
 pub mod residues;
 pub mod settings;
 pub mod setup;
+#[cfg(test)]
+pub(crate) mod testkit;
 pub mod time;
 pub mod toolsetup;
 pub mod tray;

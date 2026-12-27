@@ -1,14 +1,16 @@
 //! InstaTray's menu-bar icons: Liquid Glass tiles (macOS 26 look: continuous-corner squircle, soft light, specular
-//! rim). First ported from the Java app's `AeroIcon.java` (deleted 2026-12-26) to draw the same pixels; this crate is now
-//! the only source of the icons.
+//! rim). This crate is the only source of the icons (it was first ported, pixel for pixel, from the app's earlier
+//! Java drawing code).
 //!
 //! Idle: aqua tile with a white download arrow (the project's own icon), or only the arrow as a template image.
 //! Busy: the tile takes the color of the site being downloaded, fills bottom→top with its saturated color over a
 //! washed-out version, and shows the percent ("45%", small superscript "%") or the pending count ("3", "9+").
 //!
 //! Every function returns PNG bytes (RGBA, not premultiplied). The badge font is read from the system on each call
-//! (never kept in memory): Helvetica Neue Bold on macOS, Segoe UI Bold / Arial Bold on
-//! Windows. Without a font the badge is left out.
+//! (never kept in memory): Helvetica Neue Bold on macOS, Segoe UI Bold / Arial Bold on Windows. Without a font the
+//! badge is left out.
+
+pub mod sheet;
 
 use tiny_skia::{
     Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, Path, PathBuilder, Pixmap, Point,
@@ -18,164 +20,87 @@ use tiny_skia::{
 /// Menu-bar icon: 22pt at 2x for Retina.
 pub const TRAY_PX: u32 = 44;
 
-/// Base colors of the tile, painted as a diagonal gradient (bottom-left → top-right). Same names as the engine's
-/// `Site` (kept out of it: the engine knows no colors).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Palette {
-    IDLE,
-    INSTAGRAM,
-    YOUTUBE,
-    X,
-    TWITCH,
-    TIKTOK,
-    REDDIT,
-    FACEBOOK,
-    PINTEREST,
-    BLUESKY,
-    KICK,
-    VIMEO,
-    DAILYMOTION,
-    RUMBLE,
-    STREAMABLE,
-    IMGUR,
-    NINEGAG,
-    TUMBLR,
-    LINKEDIN,
-    SNAPCHAT,
-    BILIBILI,
-    NEWGROUNDS,
-    IWARA,
-    PATREON,
-    WEIBO,
-    PIXIV,
-    FANBOX,
-    FANTIA,
-    DEVIANTART,
-    MISSKEY,
-    MASTODON,
-    OTHER,
+/// Declares `Palette`: each variant with its colors, `values()` (in this order), `name()`, `colors()`.
+macro_rules! palettes {
+    ($($variant:ident => $colors:expr,)+) => {
+        /// Base colors of the tile, painted as a diagonal gradient (bottom-left → top-right). Same names as the
+        /// engine's `Site` (kept out of it: the engine knows no colors).
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Palette {
+            $($variant,)+
+        }
+
+        impl Palette {
+            /// Every palette, IDLE first.
+            pub fn values() -> &'static [Palette] {
+                &[$(Palette::$variant,)+]
+            }
+
+            /// The variant's name ("INSTAGRAM", …), the same as `Site::name` for its site.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Palette::$variant => stringify!($variant),)+
+                }
+            }
+
+            fn colors(self) -> &'static [u32] {
+                match self {
+                    $(Palette::$variant => &$colors,)+
+                }
+            }
+        }
+    };
+}
+
+palettes! {
+    IDLE => [0x9EF0FF, 0x38B6F0, 0x1279CF, 0x0A4596],
+    // Weighted toward the yellow/orange and violet/blue ends so it never reads as plain red at 22pt
+    INSTAGRAM => [0xFFE27A, 0xFFB238, 0xF56A2C, 0xC1358A, 0x7B3BD0, 0x4C5FE8, 0x3A4FD9],
+    // Single flat red: clearly different from the multicolor Instagram tile
+    YOUTUBE => [0xFF3B30, 0xEE1C12, 0xD40D06, 0xB00000],
+    X => [0xB8C0C8, 0x5C646E, 0x2A2F35, 0x08090B],
+    TWITCH => [0xD9C2FF, 0xA970FF, 0x7B3FE4, 0x3E1A8C],
+    // Dark tile with a cyan edge bottom-left and a pink edge top-right
+    TIKTOK => [0x25F4EE, 0x1B2A30, 0x0B0B0E, 0x2A1018, 0xFE2C55],
+    REDDIT => [0xFFC29A, 0xFF8A45, 0xFF4500, 0xB23000],
+    FACEBOOK => [0x9CC2FF, 0x4A8CF7, 0x1877F2, 0x0A47A3],
+    PINTEREST => [0xFFC7D4, 0xF2668A, 0xD1185A, 0x80093A],
+    BLUESKY => [0xDDF0FF, 0x93CCFF, 0x4FA3FF, 0x1E6FE0],
+    KICK => [0xD9FFB8, 0x8CF75A, 0x53FC18, 0x2A8F00],
+    VIMEO => [0xB5F5EA, 0x4FD6C8, 0x1AA6A6, 0x0A6060],
+    DAILYMOTION => [0xA9B3FF, 0x5664E8, 0x2734A8, 0x0E1555],
+    RUMBLE => [0xDDEFB0, 0xA3C955, 0x6E9B2A, 0x3A5810],
+    STREAMABLE => [0xB0E4FF, 0x4DB5F5, 0x1690D8, 0x0A5A8C],
+    IMGUR => [0xB3F5D2, 0x45D894, 0x1BB76E, 0x0A663C],
+    // Pearl: almost white glass
+    NINEGAG => [0xFFFFFF, 0xE6E6E6, 0xB3B3B3, 0x6E6E6E],
+    TUMBLR => [0x9DB0C9, 0x56708F, 0x2C4466, 0x0B1A30],
+    LINKEDIN => [0xA6CCF2, 0x4791D9, 0x0A66C2, 0x053A70],
+    SNAPCHAT => [0xFFFFC2, 0xFFF870, 0xFFE600, 0xC9A800],
+    BILIBILI => [0xFFD6E4, 0xFFA3C0, 0xFB7299, 0xC23D6B],
+    NEWGROUNDS => [0xFFD9B0, 0xFF9E45, 0xE86A00, 0x3A2A1A],
+    IWARA => [0xB8F0F5, 0x52C3D1, 0x1F8A99, 0x0E3F47],
+    PATREON => [0xFFCFC7, 0xFF8A7D, 0xFF424D, 0x9E1F28],
+    WEIBO => [0xFFE5A8, 0xFFB52E, 0xE8461E, 0x8F1414],
+    PIXIV => [0xC7EBFF, 0x56BCFF, 0x0096FA, 0x00508A],
+    FANBOX => [0xFFF2BF, 0xFFD45C, 0xF5A623, 0xA86300],
+    FANTIA => [0xFFCCEB, 0xF27ACB, 0xD6219A, 0x6E0C4F],
+    DEVIANTART => [0xC2F7D3, 0x4FDB85, 0x05A83E, 0x0A3319],
+    MISSKEY => [0xE8FFBA, 0xBDEB5C, 0x86B300, 0x455C00],
+    MASTODON => [0xD4C7FF, 0x9478F5, 0x6364FF, 0x2C2780],
+    // Bronze: any other site (yt-dlp / gallery-dl catch-alls)
+    OTHER => [0xF2DEC4, 0xC9A27A, 0x8C6239, 0x4A2F17],
 }
 
 impl Palette {
-    pub const ALL: [Palette; 32] = [
-        Palette::IDLE,
-        Palette::INSTAGRAM,
-        Palette::YOUTUBE,
-        Palette::X,
-        Palette::TWITCH,
-        Palette::TIKTOK,
-        Palette::REDDIT,
-        Palette::FACEBOOK,
-        Palette::PINTEREST,
-        Palette::BLUESKY,
-        Palette::KICK,
-        Palette::VIMEO,
-        Palette::DAILYMOTION,
-        Palette::RUMBLE,
-        Palette::STREAMABLE,
-        Palette::IMGUR,
-        Palette::NINEGAG,
-        Palette::TUMBLR,
-        Palette::LINKEDIN,
-        Palette::SNAPCHAT,
-        Palette::BILIBILI,
-        Palette::NEWGROUNDS,
-        Palette::IWARA,
-        Palette::PATREON,
-        Palette::WEIBO,
-        Palette::PIXIV,
-        Palette::FANBOX,
-        Palette::FANTIA,
-        Palette::DEVIANTART,
-        Palette::MISSKEY,
-        Palette::MASTODON,
-        Palette::OTHER,
-    ];
-
-    /// The variant's name ("INSTAGRAM", …), the same as `Site::name` for its site.
-    pub fn name(self) -> &'static str {
-        match self {
-            Palette::IDLE => "IDLE",
-            Palette::INSTAGRAM => "INSTAGRAM",
-            Palette::YOUTUBE => "YOUTUBE",
-            Palette::X => "X",
-            Palette::TWITCH => "TWITCH",
-            Palette::TIKTOK => "TIKTOK",
-            Palette::REDDIT => "REDDIT",
-            Palette::FACEBOOK => "FACEBOOK",
-            Palette::PINTEREST => "PINTEREST",
-            Palette::BLUESKY => "BLUESKY",
-            Palette::KICK => "KICK",
-            Palette::VIMEO => "VIMEO",
-            Palette::DAILYMOTION => "DAILYMOTION",
-            Palette::RUMBLE => "RUMBLE",
-            Palette::STREAMABLE => "STREAMABLE",
-            Palette::IMGUR => "IMGUR",
-            Palette::NINEGAG => "NINEGAG",
-            Palette::TUMBLR => "TUMBLR",
-            Palette::LINKEDIN => "LINKEDIN",
-            Palette::SNAPCHAT => "SNAPCHAT",
-            Palette::BILIBILI => "BILIBILI",
-            Palette::NEWGROUNDS => "NEWGROUNDS",
-            Palette::IWARA => "IWARA",
-            Palette::PATREON => "PATREON",
-            Palette::WEIBO => "WEIBO",
-            Palette::PIXIV => "PIXIV",
-            Palette::FANBOX => "FANBOX",
-            Palette::FANTIA => "FANTIA",
-            Palette::DEVIANTART => "DEVIANTART",
-            Palette::MISSKEY => "MISSKEY",
-            Palette::MASTODON => "MASTODON",
-            Palette::OTHER => "OTHER",
-        }
-    }
-
     /// Each site has a palette of the same name (`site_name` = `Site::name`); the catch-alls
     /// (OTHER, `OTHER_GALLERY`, EMBED) and any unknown name share OTHER.
     pub fn for_site(site_name: &str) -> Palette {
-        Palette::ALL.iter().copied().find(|p| *p != Palette::IDLE && p.name() == site_name).unwrap_or(Palette::OTHER)
-    }
-
-    fn colors(self) -> &'static [u32] {
-        match self {
-            Palette::IDLE => &[0x9EF0FF, 0x38B6F0, 0x1279CF, 0x0A4596],
-            // Weighted toward the yellow/orange and violet/blue ends so it never reads as plain red at 22pt
-            Palette::INSTAGRAM => &[0xFFE27A, 0xFFB238, 0xF56A2C, 0xC1358A, 0x7B3BD0, 0x4C5FE8, 0x3A4FD9],
-            // Single flat red: clearly different from the multicolor Instagram tile
-            Palette::YOUTUBE => &[0xFF3B30, 0xEE1C12, 0xD40D06, 0xB00000],
-            Palette::X => &[0xB8C0C8, 0x5C646E, 0x2A2F35, 0x08090B],
-            Palette::TWITCH => &[0xD9C2FF, 0xA970FF, 0x7B3FE4, 0x3E1A8C],
-            // Dark tile with a cyan edge bottom-left and a pink edge top-right
-            Palette::TIKTOK => &[0x25F4EE, 0x1B2A30, 0x0B0B0E, 0x2A1018, 0xFE2C55],
-            Palette::REDDIT => &[0xFFC29A, 0xFF8A45, 0xFF4500, 0xB23000],
-            Palette::FACEBOOK => &[0x9CC2FF, 0x4A8CF7, 0x1877F2, 0x0A47A3],
-            Palette::PINTEREST => &[0xFFC7D4, 0xF2668A, 0xD1185A, 0x80093A],
-            Palette::BLUESKY => &[0xDDF0FF, 0x93CCFF, 0x4FA3FF, 0x1E6FE0],
-            Palette::KICK => &[0xD9FFB8, 0x8CF75A, 0x53FC18, 0x2A8F00],
-            Palette::VIMEO => &[0xB5F5EA, 0x4FD6C8, 0x1AA6A6, 0x0A6060],
-            Palette::DAILYMOTION => &[0xA9B3FF, 0x5664E8, 0x2734A8, 0x0E1555],
-            Palette::RUMBLE => &[0xDDEFB0, 0xA3C955, 0x6E9B2A, 0x3A5810],
-            Palette::STREAMABLE => &[0xB0E4FF, 0x4DB5F5, 0x1690D8, 0x0A5A8C],
-            Palette::IMGUR => &[0xB3F5D2, 0x45D894, 0x1BB76E, 0x0A663C],
-            // Pearl: almost white glass
-            Palette::NINEGAG => &[0xFFFFFF, 0xE6E6E6, 0xB3B3B3, 0x6E6E6E],
-            Palette::TUMBLR => &[0x9DB0C9, 0x56708F, 0x2C4466, 0x0B1A30],
-            Palette::LINKEDIN => &[0xA6CCF2, 0x4791D9, 0x0A66C2, 0x053A70],
-            Palette::SNAPCHAT => &[0xFFFFC2, 0xFFF870, 0xFFE600, 0xC9A800],
-            Palette::BILIBILI => &[0xFFD6E4, 0xFFA3C0, 0xFB7299, 0xC23D6B],
-            Palette::NEWGROUNDS => &[0xFFD9B0, 0xFF9E45, 0xE86A00, 0x3A2A1A],
-            Palette::IWARA => &[0xB8F0F5, 0x52C3D1, 0x1F8A99, 0x0E3F47],
-            Palette::PATREON => &[0xFFCFC7, 0xFF8A7D, 0xFF424D, 0x9E1F28],
-            Palette::WEIBO => &[0xFFE5A8, 0xFFB52E, 0xE8461E, 0x8F1414],
-            Palette::PIXIV => &[0xC7EBFF, 0x56BCFF, 0x0096FA, 0x00508A],
-            Palette::FANBOX => &[0xFFF2BF, 0xFFD45C, 0xF5A623, 0xA86300],
-            Palette::FANTIA => &[0xFFCCEB, 0xF27ACB, 0xD6219A, 0x6E0C4F],
-            Palette::DEVIANTART => &[0xC2F7D3, 0x4FDB85, 0x05A83E, 0x0A3319],
-            Palette::MISSKEY => &[0xE8FFBA, 0xBDEB5C, 0x86B300, 0x455C00],
-            Palette::MASTODON => &[0xD4C7FF, 0x9478F5, 0x6364FF, 0x2C2780],
-            // Bronze: any other site (yt-dlp / gallery-dl catch-alls)
-            Palette::OTHER => &[0xF2DEC4, 0xC9A27A, 0x8C6239, 0x4A2F17],
-        }
+        Palette::values()
+            .iter()
+            .copied()
+            .find(|p| *p != Palette::IDLE && p.name() == site_name)
+            .unwrap_or(Palette::OTHER)
     }
 }
 
@@ -195,15 +120,19 @@ pub fn render(size: u32, palette: Palette, badge: Option<&str>, progress: f32) -
 /// The idle menu-bar icon: only the arrow, flat on nothing, for macOS to tint as a template image (only the alpha
 /// counts; drawn black, the usual template color).
 pub fn render_tray_arrow(size: u32) -> Vec<u8> {
-    let size = size.max(1);
+    encode(&tray_arrow(size.max(1), (0, 0, 0)))
+}
+
+/// The bare arrow of `render_tray_arrow` in one color.
+fn tray_arrow(size: u32, (r, g, b): (u8, u8, u8)) -> Pixmap {
     let mut pm = Pixmap::new(size, size).expect("size > 0");
     let s = size as f32;
     let d = s * 1.15; // the glyph spans 0.22–0.85 of d: about 16 of the 22pt, like other menu-bar glyphs
     let top = (s - d * 0.63) / 2.0 - d * 0.22;
     if let Some(glyph) = arrow_glyph((s - d) / 2.0, top, d, true) {
-        pm.fill_path(&glyph, &solid(0, 0, 0, 255), FillRule::Winding, Transform::identity(), None);
+        pm.fill_path(&glyph, &solid(r, g, b, 255), FillRule::Winding, Transform::identity(), None);
     }
-    encode(&pm)
+    pm
 }
 
 /// A PNG back to (width, height, straight RGBA): what Windows needs to build an icon from these images.
@@ -221,55 +150,86 @@ fn encode(pm: &Pixmap) -> Vec<u8> {
     pm.encode_png().unwrap_or_default()
 }
 
+/// Where the tile sits in a picture of `size` pixels.
+struct Frame {
+    x: f32,
+    y: f32,
+    d: f32,
+    small: bool,
+}
+
+impl Frame {
+    fn new(size: u32) -> Frame {
+        let s = size as f32;
+        let small = size < 64;
+        let pad = if small { s * 0.05 } else { s * 0.09 };
+        Frame { x: pad, y: if small { pad } else { pad * 0.8 }, d: s - pad * 2.0, small }
+    }
+}
+
 fn draw(size: u32, palette: Palette, badge: Option<&str>, progress: f32) -> Pixmap {
     let mut pm = Pixmap::new(size, size).expect("size > 0");
-    let id = Transform::identity();
-    let s = size as f32;
-    let small = size < 64;
-    let pad = if small { s * 0.05 } else { s * 0.09 };
-    let d = s - pad * 2.0;
-    let (x, y) = (pad, if small { pad } else { pad * 0.8 });
-    let tile = squircle(x, y, d);
-    // Java's setClip(shape) is not antialiased: the same here
+    let f = Frame::new(size);
+    let tile = squircle(f.x, f.y, f.d);
+    // the light is clipped without antialiasing, as the first (Java) version clipped it
     let mut hard_clip = Mask::new(size, size).expect("size > 0");
-    hard_clip.fill_path(&tile, FillRule::Winding, false, id);
+    hard_clip.fill_path(&tile, FillRule::Winding, false, Transform::identity());
 
-    if !small {
-        drop_shadow(&mut pm, s, y, d);
+    if !f.small {
+        drop_shadow(&mut pm, size as f32, f.y, f.d);
     }
+    draw_body(&mut pm, &f, &tile, &hard_clip, palette, progress);
+    draw_light(&mut pm, &f, &tile, &hard_clip);
+    if badge.is_none() {
+        draw_arrow(&mut pm, f.x, f.y, f.d, f.small);
+    }
+    draw_rim(&mut pm, &f);
+    // Count goes on top so it stays readable in the menu bar
+    if let Some(text) = badge {
+        draw_badge(&mut pm, text, f.x, f.y, f.d);
+    }
+    pm
+}
 
-    // Body: the palette as a diagonal gradient (bottom-left -> top-right)
+/// The palette as a diagonal gradient (bottom-left -> top-right); with progress, washed out above the fill level,
+/// with a bright meniscus line at the level.
+fn draw_body(pm: &mut Pixmap, f: &Frame, tile: &Path, hard_clip: &Mask, palette: Palette, progress: f32) {
+    let id = Transform::identity();
+    let (x, y, d) = (f.x, f.y, f.d);
     let cs: Vec<Color> = palette.colors().iter().map(|&c| rgb(c)).collect();
     let from = Point::from_xy(x, y + d);
     let to = Point::from_xy(x + d, y);
     if progress < 0.0 {
-        pm.fill_path(&tile, &paint(linear(from, to, &cs)), FillRule::Winding, id, None);
-    } else {
-        let p = progress.min(1.0);
-        let washed: Vec<Color> = palette.colors().iter().map(|&c| wash_out(c)).collect();
-        pm.fill_path(&tile, &paint(linear(from, to, &washed)), FillRule::Winding, id, None);
+        pm.fill_path(tile, &paint(linear(from, to, &cs)), FillRule::Winding, id, None);
+        return;
+    }
+    let p = progress.min(1.0);
+    let washed: Vec<Color> = palette.colors().iter().map(|&c| wash_out(c)).collect();
+    pm.fill_path(tile, &paint(linear(from, to, &washed)), FillRule::Winding, id, None);
 
-        let level = y + d * (1.0 - p);
-        // tile ∩ rectangle below the level: the rectangle filled through the tile's (antialiased) coverage
-        let mut tile_mask = Mask::new(size, size).expect("size > 0");
-        tile_mask.fill_path(&tile, FillRule::Winding, true, id);
-        if let Some(r) = Rect::from_xywh(x, level, d, d * p + 1.0) {
-            pm.fill_rect(r, &paint(linear(from, to, &cs)), id, Some(&tile_mask));
-        }
-
-        // Bright meniscus line at the fill level
-        if p > 0.01 && p < 0.99 {
-            let mut pb = PathBuilder::new();
-            pb.move_to(x, level);
-            pb.line_to(x + d, level);
-            if let Some(line) = pb.finish() {
-                let stroke = Stroke { width: (d * 0.03).max(1.0), line_cap: LineCap::Square, ..Stroke::default() };
-                pm.stroke_path(&line, &solid(255, 255, 255, 210), &stroke, id, Some(&hard_clip));
-            }
-        }
+    let level = y + d * (1.0 - p);
+    // tile ∩ rectangle below the level: the rectangle filled through the tile's (antialiased) coverage
+    let mut tile_mask = Mask::new(pm.width(), pm.height()).expect("size > 0");
+    tile_mask.fill_path(tile, FillRule::Winding, true, id);
+    if let Some(r) = Rect::from_xywh(x, level, d, d * p + 1.0) {
+        pm.fill_rect(r, &paint(linear(from, to, &cs)), id, Some(&tile_mask));
     }
 
-    // Liquid Glass light: a soft wash from the top-left, a little depth at the bottom
+    if p > 0.01 && p < 0.99 {
+        let mut pb = PathBuilder::new();
+        pb.move_to(x, level);
+        pb.line_to(x + d, level);
+        if let Some(line) = pb.finish() {
+            let stroke = Stroke { width: (d * 0.03).max(1.0), line_cap: LineCap::Square, ..Stroke::default() };
+            pm.stroke_path(&line, &solid(255, 255, 255, 210), &stroke, id, Some(hard_clip));
+        }
+    }
+}
+
+/// Liquid Glass light: a soft wash from the top-left, a little depth at the bottom.
+fn draw_light(pm: &mut Pixmap, f: &Frame, tile: &Path, hard_clip: &Mask) {
+    let id = Transform::identity();
+    let (x, y, d) = (f.x, f.y, f.d);
     if let Some(sh) = RadialGradient::new(
         Point::from_xy(x + d * 0.25, y),
         Point::from_xy(x + d * 0.25, y),
@@ -281,7 +241,7 @@ fn draw(size: u32, palette: Palette, badge: Option<&str>, progress: f32) -> Pixm
         SpreadMode::Pad,
         id,
     ) {
-        pm.fill_path(&tile, &paint(sh), FillRule::Winding, id, Some(&hard_clip));
+        pm.fill_path(tile, &paint(sh), FillRule::Winding, id, Some(hard_clip));
     }
     if let Some(sh) = LinearGradient::new(
         Point::from_xy(0.0, y + d * 0.55),
@@ -293,25 +253,17 @@ fn draw(size: u32, palette: Palette, badge: Option<&str>, progress: f32) -> Pixm
         SpreadMode::Pad,
         id,
     ) {
-        pm.fill_path(&tile, &paint(sh), FillRule::Winding, id, Some(&hard_clip));
+        pm.fill_path(tile, &paint(sh), FillRule::Winding, id, Some(hard_clip));
     }
+}
 
-    if badge.is_none() {
-        draw_arrow(&mut pm, x, y, d, small);
-    }
-
-    // Rim: one even white all around, so no side looks lighter or wider than the other
-    let rim_w = (d * if small { 0.045 } else { 0.022 }).max(1.0);
+/// Rim: one even white all around, so no side looks lighter or wider than the other.
+fn draw_rim(pm: &mut Pixmap, f: &Frame) {
+    let rim_w = (f.d * if f.small { 0.045 } else { 0.022 }).max(1.0);
     let inset = rim_w / 2.0;
-    let rim = squircle(x + inset, y + inset, d - inset * 2.0);
+    let rim = squircle(f.x + inset, f.y + inset, f.d - inset * 2.0);
     let stroke = Stroke { width: rim_w, miter_limit: 10.0, line_cap: LineCap::Square, ..Stroke::default() };
-    pm.stroke_path(&rim, &solid(255, 255, 255, 190), &stroke, id, None);
-
-    // Count goes on top so it stays readable in the menu bar
-    if let Some(text) = badge {
-        draw_badge(&mut pm, text, x, y, d);
-    }
-    pm
+    pm.stroke_path(&rim, &solid(255, 255, 255, 190), &stroke, Transform::identity(), None);
 }
 
 /// Apple-style continuous-corner tile: a superellipse |x|^5 + |y|^5 = 1.
@@ -334,7 +286,7 @@ fn squircle(x: f32, y: f32, d: f32) -> Path {
     pb.finish().expect("squircle has area")
 }
 
-/// Java's Math.signum (0 stays 0, unlike `f64::signum`).
+/// The sign, with 0 staying 0 (unlike `f64::signum`): the squircle's points at the axes stay on them.
 fn signum(v: f64) -> f64 {
     if v > 0.0 {
         1.0
@@ -362,7 +314,7 @@ fn drop_shadow(pm: &mut Pixmap, s: f32, y: f32, d: f32) {
         return;
     };
     let Some(circle) = PathBuilder::from_circle(cx, cy, sw / 2.0) else { return };
-    // squash vertically around the center: shape and gradient together, like Java's g.scale
+    // squash vertically around the center: shape and gradient together
     let t = Transform::from_translate(cx, cy).pre_scale(1.0, sh / sw).pre_translate(-cx, -cy);
     pm.fill_path(&circle, &paint(shader), FillRule::Winding, t, None);
 }
@@ -405,7 +357,7 @@ fn arrow_glyph(x: f32, y: f32, d: f32, small: bool) -> Option<Path> {
     pb.finish()
 }
 
-/// Java's RoundRectangle2D(x, y, w, h, h, h): corners of radius h/2, drawn with the same cubic approximation.
+/// A round rectangle whose corners have radius h/2, each a quarter circle drawn as one cubic (the usual 0.5523 one).
 fn push_stadium(pb: &mut PathBuilder, x: f32, y: f32, w: f32, h: f32) {
     let r = h / 2.0;
     let k = r * 0.552_284_8;
@@ -424,8 +376,8 @@ fn push_stadium(pb: &mut PathBuilder, x: f32, y: f32, w: f32, h: f32) {
 /// is a small superscript next to the number, so the digits keep their full size and the queue count ("3") never
 /// looks like a percentage ("45%").
 fn draw_badge(pm: &mut Pixmap, text: &str, x: f32, y: f32, d: f32) {
-    let Some(data) = font::load() else { return };
-    let Some(face) = font::face(&data) else { return };
+    let Some((data, index)) = font::load() else { return };
+    let Some(face) = font::face(&data, index) else { return };
     let percent = text.ends_with('%');
     let digits = if percent { &text[..text.len() - 1] } else { text };
     let font_size = d * if digits.chars().count() >= 2 { 0.56 } else { 0.68 };
@@ -485,7 +437,7 @@ mod font {
     /// Bold sans faces to try, in order (path, preferred face in a collection).
     #[cfg(target_os = "macos")]
     const CANDIDATES: &[&str] = &[
-        // the badge's face since the Java days (Helvetica Neue Bold)
+        // the badge's face since the first version (Helvetica Neue Bold)
         "/System/Library/Fonts/HelveticaNeue.ttc",
         "/System/Library/Fonts/Helvetica.ttc",
         "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
@@ -499,24 +451,35 @@ mod font {
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
     ];
 
-    /// The first font file that holds a usable face (read now, dropped after the render).
-    pub(super) fn load() -> Option<Vec<u8>> {
-        CANDIDATES.iter().filter_map(|p| std::fs::read(p).ok()).find(|data| face(data).is_some())
+    /// The first font file that holds a usable face (read now, dropped after the render), with the index of that
+    /// face in it, so it is looked for only once.
+    pub(super) fn load() -> Option<(Vec<u8>, usize)> {
+        CANDIDATES.iter().filter_map(|p| std::fs::read(p).ok()).find_map(|data| {
+            let index = bold_index(&data)?;
+            Some((data, index))
+        })
+    }
+
+    /// The face `load` chose.
+    pub(super) fn face(data: &[u8], index: usize) -> Option<FontRef<'_>> {
+        FileRef::new(data).ok()?.fonts().nth(index)?.ok()
     }
 
     /// The plain bold face of a collection (Helvetica Neue's index 1: weight 700, upright, normal width), else the
-    /// first face (a single-face file is already the bold one).
-    pub(super) fn face(data: &[u8]) -> Option<FontRef<'_>> {
-        let faces: Vec<FontRef> = FileRef::new(data).ok()?.fonts().filter_map(Result::ok).collect();
+    /// first face (a single-face file is already the bold one); None when the file holds no face.
+    fn bold_index(data: &[u8]) -> Option<usize> {
+        let faces: Vec<Option<FontRef>> = FileRef::new(data).ok()?.fonts().map(Result::ok).collect();
         let bold = faces.iter().position(|f| {
-            let a = f.attributes();
-            a.weight == Weight::BOLD && a.style == Style::Normal && a.stretch == Stretch::NORMAL
+            f.as_ref().is_some_and(|f| {
+                let a = f.attributes();
+                a.weight == Weight::BOLD && a.style == Style::Normal && a.stretch == Stretch::NORMAL
+            })
         });
-        faces.into_iter().nth(bold.unwrap_or(0))
+        bold.or_else(|| faces.iter().position(Option::is_some))
     }
 
-    /// The text's outline at `size` px per em, baseline at y = 0, as Java's `GlyphVector` lays it out: one glyph
-    /// after another with advances rounded to whole pixels (fractional metrics off), no kerning.
+    /// The text's outline at `size` px per em, baseline at y = 0: one glyph after another with advances rounded to
+    /// whole pixels (as the first version's text layout did, fractional metrics off), no kerning.
     pub(super) fn outline(face: &FontRef, text: &str, size: f32) -> Option<Path> {
         let scale = size / f32::from(face.head().ok()?.units_per_em());
         let (charmap, outlines) = (face.charmap(), face.outline_glyphs());
@@ -589,14 +552,15 @@ fn paint(shader: Shader<'static>) -> Paint<'static> {
     Paint { shader, anti_alias: true, ..Paint::default() }
 }
 
-/// Evenly spaced stops, as the Java code builds them.
+/// Evenly spaced stops.
 fn linear(from: Point, to: Point, cs: &[Color]) -> Shader<'static> {
     let n = cs.len().max(2) - 1;
     let stops = cs.iter().enumerate().map(|(i, &c)| GradientStop::new(i as f32 / n as f32, c)).collect();
     LinearGradient::new(from, to, stops, SpreadMode::Pad, Transform::identity()).unwrap_or(Shader::SolidColor(cs[0]))
 }
 
-/// Desaturated, lighter version of a color for the "empty" part of the tile (Java's HSB math, exactly).
+/// Desaturated, lighter version of a color for the "empty" part of the tile (in HSB, with `java.awt.Color`'s
+/// conversions exactly, so the colors stayed what they were).
 fn wash_out(c: u32) -> Color {
     let (h, s, b) = rgb_to_hsb((c >> 16) as u8, (c >> 8) as u8, c as u8);
     let (r, g, bl) = hsb_to_rgb(h, s * 0.22, (b * 0.55 + 0.30).min(1.0));
@@ -754,7 +718,7 @@ mod tests {
         for catch_all in ["OTHER", "OTHER_GALLERY", "EMBED", "NOPE", "IDLE", ""] {
             assert_eq!(Palette::for_site(catch_all), Palette::OTHER, "{catch_all}");
         }
-        for p in Palette::ALL {
+        for &p in Palette::values() {
             if p != Palette::IDLE {
                 assert_eq!(Palette::for_site(p.name()), p);
             }

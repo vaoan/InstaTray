@@ -19,16 +19,20 @@ LangTest). Keep the channel language-neutral and documented.
 - **Complete separation** (user asked, 2026-12-27: "completa separacion de back y front"): three crates, and the back
   and front never depend on each other. `back/shared` (`instatray-shared`) = only what both read: `channel` (port,
   `loopback`), `ops` (`Op`, `Event`: every op/event name; a test checks `Op` against PROTOCOL.md's table), `wire`
-  (every shape as writer `x` + reader `read_x`, each with a round-trip test; `hello`/`read_hello`, `filter`,
-  `object`/`objects`/`ids`), `message` (`Message`: Spanish template + args, see below), `replies` (answers' data:
+  (every shape as writer `x` + reader `read_x`, each with a round-trip test: `hello`/`read_hello`, `request` + its
+  fields, the replies (`reply`, `found`, `tools`, `progress`, `end`, `error`), `State`/`state`/`read_state`, `filter`,
+  `object`/`objects`/`ids`, `note`/`read_note` = the back's notes in Detalles), `message` (`Message`: Spanish template + args, see below), `replies` (answers' data:
   `Inspection`, `AudioResult`, `CookieRow`, `Residue`, `Freed`, `AutostartState/Status`), `job` (`JobState`,
   `Status`, `Filter`, `Notice`, `Row` = id + link + created + state, what crosses the channel; no persistence),
   `query` (`Request`, `run` over `Row`s, `Sort`, `Menus`, `parse`), `prefs` (`Prefs`, `Values`, `read`, `key`
-  constants, `value` parsers, `Props`, `Store`; no disk, no logging), `lang`, `names`, `time`, `paths` (`home`,
-  default videos dir). The app re-exports `lang, message, ops, query, wire`; its own `job`, `names`, `prefs`, `time`
-  re-export the shared module and add the back-only parts (`Job`/`JobRef`/`ordered`/`Job::row`; `found`,
-  `job_name`, `cookie_source`; `BackPrefs` (`apply`, `out_dir`, `quality_for`), `prefs::follow` (logs changes,
-  applies the language), `on_off`; `local_stamp`, `properties_stamp`), so its code still says `crate::job`. `log`
+  constants, `value` parsers, `Props`, `Store`; no disk, no logging), `lang` (+ `english_for_choice`: system language read
+  once), `names`, `time` (`format_local`, day starts, `parse_yyyymmdd`; jiff lives only here), `paths` (`home`,
+  default videos dir). The app re-exports `message, ops, query, replies, wire`; its own `channel`, `job`, `lang`,
+  `names`, `prefs`, `time` re-export the shared module and add the back-only parts (`bind`/`claim`/`serve`;
+  `Job`/`JobRef`/`ordered`/`Job::row`; language listeners (the tray's); `job_name`, `cookie_source`, `one_line`;
+  `BackPrefs` (`apply`, `out_dir`, `quality_for`), `prefs::follow` (logs changes, applies the language), `on_off`,
+  `back_key::UPGRADED_AT` (`upgraded_at`/`set_upgraded_at`: not a choice, the window never reads it); `local_stamp`,
+  `properties_stamp`), so its code still says `crate::job`. `log`
   is the app's alone. The window depends on shared + engine + icon; the app only as a dev-dependency
   (`window/tests/channel.rs`). Back-only parts stay in the app: `settings.rs` (`Disk` store + the .properties file),
   `jobline.rs` (jobs.tsv lines), `channel.rs` (`claim`/`serve`/`Handoff`), `hosts.rs` (the host traits),
@@ -53,34 +57,38 @@ LangTest). Keep the channel language-neutral and documented.
   - `front.rs` (Front): process, connection, `show`/`quit` events, window closing; `remote.rs` (RemoteHost): channel
     client (requests, replies by id on a reader thread, callbacks on the UI thread via `Dispatch`), the
     `query::Request` (chip/search/menus sent with each `state`), `Remote::offline` for previews; `mirror.rs`: the
-    `Mirror` of the back's rows (private: `Remote::with_mirror` / `job` / `paused`, `Mirror::by_key`). The window
+    `Mirror` of the back's rows (read through `Remote::with_mirror` / `job` / `paused`, `Mirror::by_key`). The window
     has no wire module of its own: it reads the shapes with `instatray_shared::wire`. The choices are the back's own `Prefs` (`remote.rs` `sent_prefs`): `remote.rs` `reload`
     (`prefs::read` + the state's `watching`, then `Prefs::replace`) from each `state`, a change shown at once and sent as `set` by its `on_change` listener (no second copy of the keys).
   - `view.rs` (JobView: row buttons, grey line, chips, footer, notice texts, the two-step trash, `keep_end`; pure,
-    tested); `query_view.rs` (`summary_line`, the line over the list);
+    tested); `query_view.rs` (`summary_line`, the line over the list); `words.rs` (ordinals; Detalles worded:
+    raw `FOUND` lines and the back's `wire::note`s);
     `selection.rs` (by id; click / ⌘-Ctrl-click / Shift range); `downloads.rs` (DownloadsWindow + JobRows' mouse).
   - `settings.rs` + `settings_view.rs` (SettingsDialog: behaviour / pure texts), `actions.rs` + `actions_view.rs`
     (ActionsDialog), `placement.rs` (centred over the downloads window, capped at the screen height, `raise`).
   - `frame.rs` (what the three windows share: `dress`/`follow` = palettes, icon, language + theme; `Frame` trait +
-    `Sheet`/`on_yes` = the yes/no sheet; `show` = show or log; `Language` = per window, says once that its Rust-built
+    `Sheet`/`on_yes` = the yes/no sheet; `show` = show or log; `changed`/`update` = every list property set after a
+    state (a new model only when the content differs: no repaint for nothing); `Language` = per window, says once that its Rust-built
     texts must be re-worded after a language change), `look.rs` (language), `theme.rs` (Theme palettes, tested), `glass.rs`
     (the shimmer/sweep phase clock; the positions are computed in widgets.slint), `tiles.rs` (site
     tiles + app icon from the `instatray-icon` crate, made once per site), `pickers.rs` (`rfd` native dialogs + the
     two Ajustes choices they set),
     `preview.rs`, `lang_check.rs` (test).
-  - `back/window/ui/*.slint`: `app` (entry), `theme` (globals Theme/Glass/Fonts/Grid/Anim, set per window),
+  - `back/window/ui/*.slint`: `app` (entry), `theme` (globals Theme/Glass/Fonts/Grid/Anim/FocusTrack, set per window),
     `glyph`, `widgets` (PillButton, IconButton, Switch, Chip, Choice, MenuList, Field, ProgressBar, GlassScroll),
-    `rows`, `notice`, `confirm` (ConfirmSheet; `yes-default: false` → Enter = No), `downloads`, `form` (cards/option
-    rows of Ajustes and Acciones), `settings`, `actions`. The .slint files only paint; behaviour is in Rust.
+    `rows`, `notice`, `confirm` (ConfirmSheet; `yes-default: false` → Enter = No; `WindowFrame` = WindowKeys +
+    ConfirmSheet of all three windows), `downloads`, `form` (cards/option rows of Ajustes and Acciones), `settings`, `actions`. The .slint files only paint; behaviour is in Rust.
   - Renderer: Slint 1.19 **software renderer on winit** (femtovg measured heavier: 61 vs 43 MB); system font via
     fontique, nothing embedded. macOS: activation policy Accessory (no Dock icon).
   - Slint license = Royalty-free 2.0: Ajustes → General → last card "Acerca de" shows `AboutSlint` (**required by
     the license, never remove it**). Its logo follows the system appearance (Slint's palette), not Ajustes → Tema.
   - Not modal (Slint has no modality): Ajustes and Acciones are separate windows, one of each; opening again raises
     it (Acciones switches to the row asked for last). Pickers block the UI thread while open.
-- Channel = **`PROTOCOL.md`** (the contract: JSON lines on loopback 48623; the back writes the shapes with
-  `back/shared/src/wire.rs`, the front reads them in `back/window/src/wire.rs` + `remote.rs`). Any change to what
-  crosses it goes into PROTOCOL.md + both wire.rs + the window's tests. `remote.rs` tests (`talks_to_a_back`) run the
+- Channel = **`PROTOCOL.md`** (the contract: JSON lines on loopback 48623; both sides write and read the
+  shapes with `back/shared/src/wire.rs`; the window in `remote.rs`/`mirror.rs`). Any change to what crosses it goes
+  into PROTOCOL.md + `shared/src/wire.rs` (writer + reader + round-trip test) + the window's tests. One hello
+  handoff: `BackLink::accept` (frontlink, fake_back, tests). `submit` is always answered `{"found":bool}`; an
+  `error` reply ends any request. `remote.rs` tests (`talks_to_a_back`) run the
   client against a fake listener; `back/app/examples/fake_back.rs` (real channel code, fake hosts, text commands to
   inspect it; test.sh builds it) is for live checks: `back/target/debug/examples/fake_back 0` prints its port, then
   `instatray-window --port N --show`. A connection whose first line is `{` + hello is the front; anything else is
@@ -106,10 +114,13 @@ The engine exists twice and must stay identical: Java `core/` (published for Uni
   Java's interrupt; `Listener` is `&mut dyn`; tool trees are killed as a group (Unix) / `taskkill /T` (Windows).
 - Java regex features the `regex` crate lacks (look-around) are hand-written; `jre.rs` translates the rest to Java's
   ASCII `\s \d \w \b`. `java.net.URI` resolution is ported.
-- Parity: `back/engine/tests/java_parity.tsv` (1,059 cases: links, candidates, hosts, keys, page scans, URL
-  resolution, qualities, progress, cookie names, leftovers, dates) is generated from the Java library by
-  `JavaParity.java` next to it and checked by `java_parity.rs`; test.sh's "java parity" step regenerates it from
+- Parity: `back/engine/tests/java_parity.tsv` (1,161 cases: links, candidates, hosts, keys, page scans, URL
+  resolution, qualities, progress, cookie names, leftovers, dates, the `Site` table, command lines, failure
+  reasons, the tools environment) is generated from the Java library by `JavaParity.java` next to it and checked by
+  `back/engine/src/java_parity.rs` (a test module: it reaches private `failure::classify`); test.sh's "java parity" step regenerates it from
   the Java library and fails if it differs from the committed file (regenerate it after a Java engine change).
+- Enums: `named_enum!` (engine: `Site`, `Engine`, `Quality`, `Outcome`) and the icon's `palettes!` generate the
+  variants, `values()` and `name()` from one list. One byte reader: `jre::Pieces` (with or without CR-LF folding).
 - Known Java bugs kept in Java (Rust differs on purpose): `Links.shortKey` throws on `ytdl:x`/`embed:x`/`gdl:x`;
   `Processes.killAndWait` doesn't force-kill children that ignore TERM after the parent exits; Probe's timeout kills
   only python, not its children.
@@ -126,8 +137,8 @@ reason constants mapped in `queue.rs` `reason_text`).
 - `Cookies` — `find(dir, site)`, `forDomain(dir, domain)`, `forLink`, `domainsFor`, `writeSite`, `writeDomain`,
   `lineIn`. The folder is a parameter (InstaTray passes `~/Downloads`).
 - `Probe` — the catch-all probes (`links(urls, withEmbeds)`, cached); the app gives it the Python per tool
-  (`ToolSetup.libraryPython`: Homebrew shebang via `Probe.shebangPython`, or the Windows venv), its env and its log.
-- `Tools` — paths of yt-dlp / gallery-dl / ffmpeg (null = missing) + `environment()` (the app's: `ToolSetup.toolEnvironment()`; the default, in both languages, puts the tools'
+  (`toolsetup` `library_python`: Homebrew shebang via `Probe.shebangPython`, or the Windows venv), its env and its log.
+- `Tools` — paths of yt-dlp / gallery-dl / ffmpeg (null = missing) + `environment()` (the app's: `toolsetup` `tool_environment`; the default, in both languages, puts the tools'
   folders first on PATH + `PYTHONUTF8`/`PYTHONIOENCODING`). Rust: the probe scripts are private, as in Java.
   The library never installs anything.
 - `Fetch` — `run(Request(link, outDir, nameTag, cookies, limit), tools, listener)` → `Result(outcome, reason, files,
@@ -136,10 +147,14 @@ reason constants mapped in `queue.rs` `reason_text`).
   kills the tool and its children (`killAndWait`), deletes announced partials, returns CANCELLED with the interrupt
   consumed. `nameTag` adds " [tag]" before the extension (InstaTray passes null: names unchanged). The tool gets a
   temporary filtered cookie copy, deleted afterwards. `Failure` classifies failures (permanent vs retry).
-  `toPlayableMp4` (gallery-dl results; the app calls it).
+  `toPlayableMp4` (gallery-dl results; the app calls it; an interrupt kills ffmpeg and deletes the partial .mp4,
+  like Rust's `Cancel`). Rust's `fetch::video_height` takes a `Cancel` too; `fetch::ffprobe_for` (Java
+  `Media.ffprobeFor`) = ffprobe next to ffmpeg.
   Since core-1.0.5: `PUBLISHED_PREFIX` line (`--print before_dl:PUBLISHED %(upload_date)s`) → `Listener.published`
   (default no-op); `publishedDate(Request, Tools)` (+ `publishedDateCommand`: `--skip-download --print
-  %(upload_date)s`, cookies, 45 s) and `uploadDate(text)` (validates YYYYMMDD).
+  %(upload_date)s`, cookies, 45 s) and `uploadDate(text)` (validates YYYYMMDD). Unreleased since core-1.0.6
+  (Rust engine 1.0.7): `AUTHOR_PREFIX`, `AUTHOR_FIELDS`, `Details`, `details`, `detailsCommand`, `Listener.author`.
+  The Rust engine has no `published_date` (the app uses `details`).
 - Behind `Fetch` (package-private, free to change; `Fetch`'s public methods only forward to them): `Commands` (the
   command lines), `FetchOutput` (reads the running tool: one small method per kind of line), `CookieCopy`
   (try-with-resources temp copy), `Leftovers` (partials, `isLeftover`, `lowOnSpace`), `Media` (`plannedHeight`,
@@ -148,10 +163,10 @@ reason constants mapped in `queue.rs` `reason_text`).
   the cap, else anything; the `-S` H.264-first sort is unchanged). `Request` has a 6th component `quality` (null =
   BEST); the 5-argument constructor stays (Unichat). gallery-dl ignores it (original files).
   7th component `fragments` (added after core-1.0.3): `--concurrent-fragments N` when > 1, yt-dlp only; the 5/6-arg constructors keep 1.
- With concurrent fragments each piece is `dest.part-FragN` (`.part` while downloading): `Output.fragments` reads
+ With concurrent fragments each piece is `dest.part-FragN` (`.part` while downloading): `FetchOutput.fragments` reads
   "Total fragments: N" and a cancel deletes them by exact name (they were reused by a retry at another quality →
   mixed resolutions). A retryable failure with usable space < max(512 MB, biggest file the run touched — announced
-  or "already downloaded"/"[Fixup…] of") becomes `DISK_FULL` (`Fetch.lowOnSpace`; ffmpeg's "Conversion failed!"
+  or "already downloaded"/"[Fixup…] of") becomes `DISK_FULL` (`Leftovers.lowOnSpace`; ffmpeg's "Conversion failed!"
   doesn't always say why). `Progress` never goes backwards within a file (fragments report out of order).
   The app's Ajustes → Descargas → "Descarga rápida" (setting `fast`, default on, user asked) passes
   `Fetch.FAST_FRAGMENTS` = 8 (measured on a Twitch VOD: 649 → 1031 MB in 25 s).
@@ -171,9 +186,11 @@ reason constants mapped in `queue.rs` `reason_text`).
     `Prefs`, `replace`d from each state) + `settings.rs` (settings.properties, the `Disk` store).
   - `tray/` (`TrayUi`, `Ui`, `NativeBar`): `mod.rs` = icon, menu, status line, badge, tooltip, notifications, the
     `Backend` trait; `mac.rs` = the Swift helper; `windows.rs` = `Shell_NotifyIconW`, menu, balloons, clipboard.
-    Icons come from the `back/icon` crate. `Source` (what the tray reads of the queue) extends `QueueHost`.
-  - `queue.rs` (`DownloadQueue`): jobs.tsv (lines: `jobline.rs`), `Pending` + condvar worker, history, retries, `reason_text`, published
-    dates; `fetching` holds the running `Cancel`. Tests without the worker.
+    Icons come from the `back/icon` crate. `Source` (what the tray reads of the queue: pending, site, percent, current, paused, tools busy).
+    `lib.rs` `testkit` (`Said`, `temp_dir`) = what the back's tests share.
+  - `queue.rs` (`DownloadQueue`): jobs.tsv (lines: `jobline.rs`), `Pending` + condvar worker, retries; `fetching`
+    holds the running `Cancel`; submodules `queue/history.rs` (`History`: downloaded.txt), `queue/details.rs`
+    (`start_details`: published dates/authors), `queue/reasons.rs` (`reason_text`). Tests without the worker.
   - `intake.rs` (`LinkIntake`): clipboard watcher (`watch`; waits for `skip_what_is_copied` at start), `handle(text, force)`,
     pasted pages, the catch-all `Probe`, the notice.
   - `toolsetup/` (`ToolSetup`; reaches the app through `Ui` and `Gate`): `mod.rs` = the struct, `Gate`,
@@ -184,15 +201,19 @@ reason constants mapped in `queue.rs` `reason_text`).
     `connect_pixiv`.
   - `setup.rs` (`Setup`), `jobfiles.rs` (`JobFiles`), `audio.rs` (`AudioExtract`), `residues.rs` (`Residues`),
     `cookiefiles.rs`, `autostart.rs`, `opener.rs` (`Opener`, `playable_path`), `proc.rs`, `platform.rs`, `log.rs`
-    (writes nowhere until main.rs's `log::to`; tests never set it: it is process-wide), `b64.rs`, `names.rs` (+ *shared* `SiteNames`/`Format`), `query.rs` *shared*,
+    (writes nowhere until main.rs's `log::to`; tests never set it: it is process-wide), `b64.rs`, `names.rs` (+ *shared*), `query.rs` *shared*,
     `job.rs` (+ *shared*), `jobline.rs`, `hosts.rs` (the four host traits), `wire.rs`/`ops.rs`/`message.rs`
-    *shared*, `channel.rs`, `backlink.rs`, `frontlink.rs`, `lang.rs` *shared*, `time.rs` (+ *shared*: `jiff`, local
+    *shared*, `channel.rs`, `backlink.rs`, `frontlink.rs`, `lang.rs` (+ *shared*), `time.rs` (+ *shared*: local
     dates/day starts, YYYYMMDD; the window's dates use it too).
   Shared helpers have one owner: `names.rs` (`shorten`, `file_name`), `wire.rs` (`setting_text`, `line`,
   `filtered`, `object`/`objects`/`ids`, `hello`/`read_hello`), `prefs::key` (every settings key; the tray uses them
-  too) + `prefs::value` (one parser per value, for `read` and `apply`), `JobState::progress_line` (tooltip and row),
-  `b64` (tray helper), `channel::loopback`, `platform::bundle_resource`, `proc::command` / `proc::run_lines` (every child
-  process; the engine's `no_window` / `is_executable`), `hosts::answer` (work on a thread, then answer),
+  too; the app's `prefs::back_key` = back-only keys that are not choices) + `prefs::value` (one parser per value, for `read` and `apply`), `JobState::progress_line` (tooltip and row),
+  `b64` (the macOS helper's protocol, PowerShell's `-EncodedCommand`), `channel::loopback`, `platform::bundle_resource`,
+  `proc::command` / `proc::run_lines` (every child process, the menu-bar helper too; the engine's `no_window` /
+  `is_executable`), `names::one_line` (tab/newline-free fields), `opener::forget_playable`, `platform` for every
+  OS-specific command or path (`shell_open`, `osascript`, `notification_command`, `terminal_command`,
+  `open_in_terminal`, `install_pkg_as_admin`, `curl`, `launch_agents_dir`, `link_count`, `APP_NAME`,
+  `BREW_BIN_DIRS`), `toolsetup::{YT_DLP, GALLERY_DL, FFMPEG, DENO}`, `fetch::ffprobe_for`, `hosts::answer` (work on a thread, then answer),
   `QueueHost::find_key` / `find_id` (rows by key / by the channel's id), `CookieFiles::probe_request`, `Job::first_file`; enums that cross the channel have
   `VALUES` + `parse` (ops and events too: `ops::Op`/`Event`; a new op goes into PROTOCOL.md's table or `ops.rs`'s
   test fails); every wire shape is `x` + `read_x` with a round-trip test. The window's rows are the shared `Row`
@@ -204,8 +225,9 @@ reason constants mapped in `queue.rs` `reason_text`).
   `Choice` (pill menu, opens a `MenuList`), `Field` (placeholder), `ProgressBar` (shimmer/sweep), `GlassScroll`;
   `glyph.slint` (the drawn icons), `rows.slint` (the list: one painted row per job, its mouse/context menu),
   `notice.slint` (NoticeBanner), `confirm.slint` (ConfirmSheet, Sí/No by default), `form.slint` (cards/option rows,
-  `OptionSwitch`/`OptionChoice` = a row whose control is named by its own title/help, `Form.control-w`).
-  Keys: Esc + ⌘W close Ajustes/Acciones; ⌘, opens Ajustes; Delete/Backspace = the row's dismiss action (confirm).
+  `OptionSwitch`/`OptionChoice` = a row whose control is named by its own title/help, `Form.control-w`,
+  `Form.wide-control-w` for Calidad's per-site menus). Keys: Esc + ⌘W close Ajustes/Acciones (⌘W on an open sheet
+  answers No, then closes); ⌘, opens Ajustes; Delete/Backspace = the row's dismiss action (confirm).
 - `job.rs` (app's `Job` over the shared `JobState`; jobs.tsv lines in the app's `jobline.rs`) — one download: `id` (session-unique, how the channel names rows), status
   (QUEUED/DOWNLOADING/DONE/FAILED/CANCELLED), percent, retry attempt, `notBefore`, title, `published`, `author`, yt-dlp
   output (session only), announced destinations; persisted as TSV (11 columns: 9th title, 10th published
@@ -217,12 +239,12 @@ reason constants mapped in `queue.rs` `reason_text`).
   time, only while idle, 3 s apart; no answer = retried next start (could be the network), what the site answered
   without = "-", gallery-dl sites = "-" (no cheap way to ask). Shown in the row ("publicado 20/12/2026 por X"),
   used by the published sorts and the author menu/search.
-- Search and order (user asked: "un filtro complejo que en el front se debe poder ver sencillo"): `JobQuery` (words
+- Search and order (user asked: "un filtro complejo que en el front se debe poder ver sencillo"): `query.rs` (words
   → sites (OR) / @author / hoy·ayer·semana·mes·año / borrados / -word / "phrase"; `Sort` NEWEST…SIZE, unfinished
   rows stay on top; setting `sort`) runs in the back (`query.rs`, tested; the window's previews use it too). Site and author menus next to the sort (user asked: "filtros por source, por
-  autor"; session only): `JobQuery.Menus`, options + counts come back as `filtered.sites/authors` (each counted with
+  autor"; session only): `query::Menus`, options + counts come back as `filtered.sites/authors` (each counted with
   the other menu, ≤ 50 authors). Window minimum width 660 for the box + three menus. The window's chip, search box, menus and sort `Choice`
-  (`remote.rs` `Query`) go as `filter` with every `state` and come back as `filtered`. Bulk footer
+  (`query::Request`) go as `filter` with every `state` and come back as `filtered`. Bulk footer
   actions only touch the shown rows.
 - Downloads window (`downloads.rs` + `downloads.slint`) — the only window: link field, filter chips, one painted row
   per job (buttons in a fixed column, `Grid` global), contextual footer, collapsible "Detalles" (yt-dlp output, `output`
@@ -233,7 +255,7 @@ reason constants mapped in `queue.rs` `reason_text`).
   (`quality.<SITE>`, absent = "Predeterminada (…)"). System Settings layout: a rounded card per section (Apariencia,
   Carpeta, Descargas, Inicio, Avisos, Cookies, Mantenimiento, Requisitos, Acerca de), one option row each (title +
   grey help left, control right: `Switch`, `Choice` pill menu, `PillButton`; menus and "Cambiar…" share
-  `Form.control-w`). Folder, clipboard, embeds, retries, notifications, cookie status, "Instalar o actualizar"
+  `Form.control-w`, Calidad's per-site menus `Form.wide-control-w`). Folder, clipboard, embeds, retries, notifications, cookie status, "Instalar o actualizar"
   (`installTools`: brew install missing + brew upgrade the four tools; no lock — the back's install waits for the
   running download, which may call ensure_tools). No Homebrew → the button installs it too (user request): latest
   release's `Homebrew.pkg` (github.com only) via `osascript … installer -pkg … with administrator privileges`
@@ -268,12 +290,15 @@ reason constants mapped in `queue.rs` `reason_text`).
   copiado ahora", control `get`), and the startup notice leaves them out. Named sites only (catch-alls keep their
   own switches).
 - Tray menu (user trimmed it): status line, Vigilar portapapeles, Avisar si falla, Descargar enlace copiado ahora,
-  Mostrar ventana / Abrir carpeta, Ver registro / Salir. No cookies line, no duplicates of Ajustes or window
-  controls; the idle status is "Listo — copia un enlace de video" (not "Vigilando portapapeles", which repeated
-  the switch under it).
+  Mostrar ventana / Abrir carpeta, Cerrar interfaz, Ver registro / Salir del todo (lines found by their label key,
+  never by position). No cookies line, no duplicates of Ajustes or window controls; the idle status is "Listo —
+  copia un enlace de video" ("Listo — pega un enlace en la ventana" with the watcher off; not "Vigilando
+  portapapeles", which repeated the switch under it).
 - `view.rs` — pure presentation rules (filters, row actions, grey status line, footer, empty texts); tested.
 - `theme.rs` — light/dark palettes into each window's `Theme` global; Ajustes "Tema" (Sistema/Claro/Oscuro, setting
-  `appearance`, user asked for it); with Sistema the window follows the system by itself (winit tells Slint).
+  `appearance`, user asked for it); with Sistema the window follows the system by itself (winit tells Slint). Every
+  shade whose contrast matters (chip-off, field, field rim, selection, focus, track, bar) is a palette colour read by
+  theme.slint, so the WCAG test checks what is painted.
 - Liquid Glass skin (macOS 26 style; user asked for "ultra modern", replacing the earlier WMP11/Vista skin):
   `theme.slint` (`Glass`: frosted bars, pill controls, system accent blue, soft top light + specular rim);
   `glass.rs` = the shimmer / sweep phase clock (tested) fed to the `Anim` global; widgets.slint turns it into positions.
@@ -287,7 +312,8 @@ reason constants mapped in `queue.rs` `reason_text`).
   `Paths.get(…)` / `Path::join`, never written with "/".
 - `back/icon` (`instatray-icon`) — procedural Liquid Glass squircle icons (first ported from the deleted `AeroIcon.java`, same
   pixels within antialiasing); one `Palette` per `Site` with the same enum name (`Palette::for_site`; kept out of the
-  engine). Its bin: `instatray-icon iconset DIR` (PNG set for iconutil) / `ico FILE` (Windows icon), used by build.sh.
+  engine). Its bin: `instatray-icon iconset DIR` (PNG set for iconutil) / `ico FILE` (Windows icon), used by build.sh, and
+  `sheet DIR` (the README's icon-states/icon-palettes images).
   Badge digits: the system's bold font read with `skrifa` 0.44 (the version Slint builds; HarfBuzz contour style, as
   ttf-parser drew them: the renders stayed byte-identical when it replaced ttf-parser, 2026-12-27).
 - `src/InstaTrayBar.swift` (→ `Contents/Resources/InstaTrayBar`, built by `swiftc` in build.sh; driven by
@@ -330,7 +356,9 @@ reason constants mapped in `queue.rs` `reason_text`).
 - `./build.sh` — no JDK: `cargo build --release` of `instatray`, `instatray-window`, `instatray-icon` (→
   `Contents/MacOS/{InstaTray (= launcher.sh), instatray-back, instatray-window}`, `Contents/Resources/{InstaTrayBar,
   InstaTray.icns, setup.command, common.sh}`; no jar), icons by `back/target/release/instatray-icon iconset DIR` (+ iconutil) /
-  `ico FILE`; also cross-builds both Windows exes and the zip. Signs `InstaTray.app` (below), copies it to `~/Applications/InstaTray.app` and symlinks `~/Documents/InstaTray.app` there.
+  `ico FILE`; bundle version read from `back/app/Cargo.toml`. Signs `InstaTray.app` (below), copies it to
+  `~/Applications/InstaTray.app` and symlinks `~/Documents/InstaTray.app` there; last, cross-builds both Windows exes
+  and the zip (`SKIP Windows zip` without the `x86_64-pc-windows-gnu` target or mingw).
   **Never run the app from the repo** (it is inside ~/Documents): macOS silently refuses such an app every hard link
   touching ~/Documents (EPERM, no prompt; writes still work), which broke "Ver" (2026-12-26; the identical bundle
   outside Documents works). Diagnose with control `playable FILE`.
@@ -341,15 +369,16 @@ reason constants mapped in `queue.rs` `reason_text`).
   touched the folder until answered. To recreate: `openssl req -x509` with EKU codeSigning → pkcs12 →
   `security import … -T /usr/bin/codesign`.
 - Quit the running copy first: `pkill -f instatray-back` (only when control `queue` answers exactly `running`).
-- Rust: rustup's toolchain (`export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`; build.sh/test.sh find it), workspace
-  `back/` = `engine`, `app`, `icon`, `window`. test.sh runs fmt, clippy (both targets), the tests
+- Rust: rustup's toolchain (`export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`; build.sh/test.sh find it through
+  `back/cargo-env.sh`), workspace `back/` = `engine`, `shared`, `app`, `icon`, `window`; dependencies used by several
+  crates are declared once in `[workspace.dependencies]`. test.sh runs fmt, clippy (both targets), the tests
   and coverage (see "Code health"). `[profile.dev]` = `debug =
   "line-tables-only"`, dependencies without debug info (full debug info filled the disk once: 7 GB).
 - Java (JDK 21, Homebrew openjdk) is only for developing `core/` and running test.sh's Java part; the app needs none.
 
 ## gallery-dl specifics
 - Run with `-o output.mode=terminal -o output.shorten=false -o downloader.progress=0`: pipe mode prints no progress
-  and terminal mode would truncate paths to 80 columns. Output is read with `Fetch.readSegment()` (splits on `\r` and `\n`).
+  and terminal mode would truncate paths to 80 columns. Output is read with `FetchOutput.readSegment` (splits on `\r` and `\n`).
   Lines: `  /path` = file starting (→ destinations + tooltip name), ` 45%  1.2MB 300kB/s` = progress,
   `✔ /path` / `* /path` = saved, `# /path` = already there.
 - `--filter` keeps only video/animation extensions (zip = Pixiv ugoira, `--ugoira mp4`); non-mp4 results go through
@@ -371,12 +400,12 @@ reason constants mapped in `queue.rs` `reason_text`).
   shows the extractor/category. Cookies by registrable domain (`Links.baseDomain`, `Cookies.forDomain`).
   `OTHER` adds `--playlist-items 1:10`.
 - `EMBED` ("Video embebido", setting `embeds`, default off, user asked for it to study generic embedded-video
-  downloads): URLs whose first suitable yt-dlp extractor is Generic (probe prints `*`, kept in `genericUrls`, checked
-  after gallery-dl). Key `embed:<host>:<url hash>`. Prints `FOUND …` (app's `Format.found()`, translated) into "Qué pasó".
+  downloads): URLs whose first suitable yt-dlp extractor is Generic (probe prints `*`, kept in `generic_urls`, checked
+  after gallery-dl). Key `embed:<host>:<url hash>`. Prints `FOUND …` into Detalles, kept raw; the window words it (`words::found`).
   No-video/404 results fail silently (no notification). No site-specific workarounds; never tailor it to piracy
   sites.
 - Pasted HTML (`Links.looksLikeHtml`: page source in the plain text, or the `allHtmlFlavor` of a rich copy via
-  `readClipboardHtml()`): `Links.pageVideos()` → media (video/source, og:video, JSON-LD contentUrl, .mp4/.m3u8/.mpd URLs,
+  the HTML flavour the tray's `Backend::read` returns): `Links.pageVideos()` → media (video/source, og:video, JSON-LD contentUrl, .mp4/.m3u8/.mpd URLs,
   JSON-escaped too, relative paths, `data-video`/`data-hls-src`… attrs, player configs `file:`/`hls:`/`videoUrl:` also
   inside `&quot;`-encoded `data-setup`) + players (iframe/embed, embedUrl, Plyr youtube/vimeo ids) + canonical page.
   Quality lists (`sources: [...]`, `<source size=…>` in one `<video>`, `_720p`/`_1080p` URL twins) keep only the best,
@@ -388,7 +417,7 @@ reason constants mapped in `queue.rs` `reason_text`).
   No real/headless browser to fetch the "real" video from pasted HTML (same bypass). Instead: EMBED 403 → permanent "no deja bajar este video fuera de su página" and `Job.page` (8th TSV column) keeps
   the pasted page, which the row's "Abrir página" opens so the user can save it by hand.
 - Window link field (`submit` op) and tray "Descargar enlace copiado ahora" call `intake.rs` `handle(text, force=true)`:
-  re-download allowed and EMBED allowed even with `embeds` off (`linksIn(text, embeds || force)`). Control channel `get TEXT` does the same.
+  re-download allowed and EMBED allowed even with `embeds` off (`links_in(text, embeds || force)`). Control channel `get TEXT` does the same.
 
 ## Windows
 - Windows support added 2026-10-26, never tested on a real Windows (no Windows VM available): keep the logic in
@@ -396,8 +425,8 @@ reason constants mapped in `queue.rs` `reason_text`).
   `x86_64-pc-windows-gnu` but has never been run there.
 - Tools: Python/ffmpeg/deno via winget (no Java since the Rust window); yt-dlp + gallery-dl in the app's venv
   `%LOCALAPPDATA%\InstaTray\tools` (pip), because the catch-all probes import their Python packages — the standalone
-  .exe builds can't run them. `libraryPython()` = the venv's python.exe on Windows. Never use the python.exe under
-  WindowsApps (Store alias); `findWinget()` checks that alias explicitly (file checks may not see it).
+  .exe builds can't run them. `library_python` = the venv's python.exe on Windows. Never use the python.exe under
+  WindowsApps (Store alias); `find_winget` checks that alias explicitly (file checks may not see it).
 - Tool processes get `PYTHONUTF8=1` (gallery-dl's "✔" and non-Latin titles), PATH joined with ";".
 - Notification-area icon = `back/app/src/tray/windows.rs` (`Shell_NotifyIconW` on a hidden window, message loop on
   the main thread, `TrackPopupMenu`, balloon notifications, clipboard sequence number checked each second;
@@ -431,12 +460,12 @@ reason constants mapped in `queue.rs` `reason_text`).
   default; the row stays as gone), next click = "Borrar de la lista" (`DELETE`, confirm, Yes by default); the Delete
   key also confirms. Footer "Borrar/Quitar todas" never delete files. Follows system light/dark mode unless Ajustes → Tema fixes one.
 - Tray tooltip: live "Site · title — 45% · 2.1 MB/s · quedan 0:12 · +N en cola" (`tooltip()`, throttled
-  `refreshTooltip()`); yt-dlp gives title/speed/eta via `--print before_dl:TITLE …` (+ `--no-simulate`) and the
+  `refresh_tooltip`); yt-dlp gives title/speed/eta via `--print before_dl:TITLE …` (+ `--no-simulate`) and the
   progress template; back to "sin descargas" when idle.
-- Tray badge: **1 pending → download percent with a small superscript "%"** (badge text "45%"; `drawBadge` keeps the
+- Tray badge: **1 pending → download percent with a small superscript "%"** (badge text "45%"; `instatray_icon::render`'s badge keeps the
   digits full size); **≥2 pending → pending count, no "%"** (`9+` cap). The "%" is what tells the two apart. The fill level always shows the
   current download's progress (washed-out tile filling with saturated color bottom→top, meniscus line).
-- Idle in the menu bar = only the download arrow (`renderTrayArrow`, user asked: "como el standard"), sent as a template image so macOS tints it; no native helper (AWT, Windows) → the aqua tile, since a fixed white arrow vanishes on a light bar.
+- Idle in the menu bar = only the download arrow (`render_tray_arrow`, user asked: "como el standard"), sent as a template image so macOS tints it; no native helper (AWT, Windows) → the aqua tile, since a fixed white arrow vanishes on a light bar.
 - Every other icon variant is a Liquid Glass squircle tile (superellipse, top-left light, rim one even white all around — user asked). Idle = aqua tile +
   white download arrow (also the .app
   icon). Busy = active site's palette. Instagram (multicolor, yellow-orange bottom → violet-blue top) and YouTube
@@ -470,18 +499,23 @@ sea posible sin comprometer la ram". Keep all of this when adding UI:
 - Previews (`--preview DIR`, `INSTATRAY_PREVIEW_ONLY=part`) also open popups and press keys: check popups there.
 
 ## Code health (user asked, 2026-12-26: linters, formatters, pedantic, tests; test.sh enforces all of it)
-`./test.sh` must exit 0 before committing; each failing step prints `FAIL <step>` (missing tool = `SKIP`).
+`./test.sh` must exit 0 before committing; each failing step prints `FAIL <step>` (missing tool, JDK included =
+`SKIP`). build.sh and test.sh find cargo through `back/cargo-env.sh`.
 - Format: `cargo fmt --all` (`back/rustfmt.toml`: 120 cols, small heuristics Max, stable options only) and
   `slint-lsp format -i back/window/ui/*.slint` (slint-lsp 1.19.1 in `~/.cargo/bin`; test.sh diffs its output).
 - Slint compiler warnings are errors (`build.rs` sets `SLINT_COMPILER_DENY_WARNINGS`), like clippy's.
 - .slint DRY (no linter does it; checked by hand 2026-12-27): button keys = `PressKeys`, pill bodies = `PillBody`,
-  scroll bars = `ScrollThumb`, icons = glyph.slint's `Drawing`, Ajustes/Acciones pages = form.slint's `FormPage`,
-  colours in `Theme`/`Glass` (popup bodies = `Glass.popup`), the button column only in theme.slint's `Grid`. In the
-  window's Rust: `on!` (callback wiring), `close_with!` (close button + system close request) and `window_slot!`
+  scroll bars = `ScrollThumb` (inside the one `GlassScroll`: `margin`/`follow-focus` options), icons = glyph.slint's
+  `Drawing` (sized by its `Glyph`), site tiles = `SiteTile`, 1px lines = `Edge`, Ajustes/Acciones pages = form.slint's `FormPage`,
+  colours in `Theme`/`Glass` (popup bodies = `Glass.popup`, `Glass.sheen-*`), sizes and the button column only in
+  theme.slint's `Grid` (`inset`, `target`, `control-h`, `small-h`, `tile`, the menu widths); window widths come
+  back to Rust as each window's `fit-width`. In the
+  window's Rust: `on!` (callback wiring), the windows' hooks given to `new(...)` (`downloads::Hooks`, `on_close`;
+  never cells filled in later), `close_with!` (close button + system close request) and `window_slot!`
   (the open window of a kind, `close()`) in lib.rs, frame.rs (`dress`, `follow`, `Sheet`), `placement::fit_shown`,
   `view::entry` / `row_menu` / `details_text`; .slint: widgets.slint's `WindowKeys` (a window's own keys: ⌘W,
   Esc with `escape-closes`, then `more-keys`) and `Shortcut` (`command(e, "f")`, `number(e)` for ⌘1…9), `HoverTip`,
-  `Ring`; form.slint's `FormFrame` (WindowKeys + ConfirmSheet of Ajustes/Acciones), font sizes only in `Fonts`
+  `Ring`; confirm.slint's `WindowFrame` (WindowKeys + ConfirmSheet of every window), font sizes only in `Fonts`
   (`base`, `small`, `headline`, `help`, `mono`), exported enums (`Tone`, `Bar`, `RowButton`, `ThemeMode`, `PrefSwitch`) instead of ints or
   key strings. Reuse them; a change of look must leave the `--preview` PNGs identical
   unless it means to change them (compare before/after with `cmp`; `settings-keys-scrolled-*` vary run to run).
@@ -492,7 +526,7 @@ sea posible sin comprometer la ram". Keep all of this when adding UI:
 - UI tests: `window/src/ui_tests.rs` drives the real windows headless (`i-slint-backend-testing`, `Remote::offline`
   recording requests; elements found by accessible label); `window/tests/channel.rs` runs `Remote` ↔ the real
   `BackLink`. A new window behaviour gets a test there. Slint debug info is on in debug builds only (`build.rs`).
-- Coverage: cargo-llvm-cov, floor `COVERAGE_FLOOR` in test.sh (80 % lines since 2026-12-27; 80.27 % reached then). Raise it
+- Coverage: cargo-llvm-cov, floor `COVERAGE_FLOOR` in test.sh (84 % lines since 2026-12-27; 84.10 % reached then). Raise it
   with new tests, never lower it to pass. Queue tests use fake tools through `DownloadQueue::use_tools`.
   `back/target/llvm-cov-target` (~2 GB) is regenerable; delete it when the disk is tight.
 - Dependencies: `cargo machete` (declared but unused deps) and `cargo deny check` (`back/deny.toml`: licences =
@@ -530,7 +564,7 @@ it replaced: 64 MB, 21 threads) + the Swift helper ~10 MB. Keep it so:
 - Because the launcher exits, single-instance is enforced in-app via the loopback port 48623 (`channel.rs`).
 - **TCC**: this app cannot *list* `~/Documents` (neither can its child `find`), but files can be created/deleted by
   exact path. Partial cleanup on cancel therefore deletes the paths yt-dlp announced (`[download] Destination:`)
-  plus `.part`/`.ytdl`, after `Fetch.killAndWait()` — a dying yt-dlp re-creates the `.part` if you delete too early.
+  plus `.part`/`.ytdl`, after `Processes.killAndWait` — a dying yt-dlp re-creates the `.part` if you delete too early.
 - Never touch `~/Downloads` on a UI thread (the front's or the tray's): the first access triggers the TCC prompt and
   blocks it.
 - `--print after_move:filepath` implies quiet mode, which hides progress: keep `--no-quiet --progress --newline` and the
@@ -541,11 +575,11 @@ it replaced: 64 MB, 21 threads) + the Swift helper ~10 MB. Keep it so:
 - Keep `-S vcodec:h264,res,acodec:aac` + `--recode-video mp4` (QuickTime on Apple Silicon can't play AV1/VP9/webm; recode only
   runs when the file isn't mp4 already), `--no-playlist`, `--match-filter !is_live`; channel/live URLs never match.
 - Requirements are installed automatically (user request). In-app: `toolsetup/` `ensure_tools` (missing tools) and a weekly
-  `brew upgrade` of yt-dlp + gallery-dl (`upgrade_tools_if_stale`); both go through `runInstall()`, which holds the queue (`Gate.hold` → `toolsBusy`) so the worker doesn't start downloads.
-  `HOMEBREW_NO_AUTO_UPDATE=1` on every brew call; upgrades refresh explicitly. `upgradeSteps`: `update`, `outdated`, `deps`, `fetch` run with the queue going (a bottle took 9 min once and the rows just said "en cola"), only `upgrade` holds it; rows and tooltip then say so (`toolsBusy`). Never `fetch --deps`: it brings build deps (llvm, rust: ~700 MB).
+  `brew upgrade` of yt-dlp + gallery-dl (`upgrade_tools_if_stale`); both go through `run_install`, which holds the queue (`Gate.hold` → `tools_busy`) so the worker doesn't start downloads.
+  `HOMEBREW_NO_AUTO_UPDATE=1` on every brew call; upgrades refresh explicitly. `upgrade_steps` (`Step`, `holds()`): `update`, `outdated`, `deps`, `fetch` run with the queue going (a bottle took 9 min once and the rows just said "en cola"), only `upgrade` holds it; rows and tooltip then say so (`toolsBusy`). Never `fetch --deps`: it brings build deps (llvm, rust: ~700 MB).
 - YouTube needs `deno` on PATH and the user's YouTube cookies (without them YouTube answers "confirm you're not a bot").
 - X without cookies: yt-dlp's "No video could be found in this tweet" is X hiding a sensitive post's video from a
-  guest → `Fetch.follow` turns NO_VIDEO into LOGIN_NEEDED for `Site.X` when the request has no cookies (user's posts
+  guest → `Fetch.failure` / `fetch::failure` turns NO_VIDEO into LOGIN_NEEDED for `Site.X` when the request has no cookies (user's posts
   said "no video" after the x.com cookie file left Downloads).
 - macOS "Ver": QuickTime is sandboxed (`assets.movies.read-write` + user-selected files only). Opened by this app
   (`open`, and in the Java days Desktop.open) a file in ~/Documents was denied (no permission to pass on) → "not compatible";
@@ -578,15 +612,17 @@ menu-bar item from the Swift CGWindowList list below (2 px per point). System Ev
 - Code writes the **Spanish** text; it is the key of its English line in `lang/en/<Source>.tsv` (`spanish<TAB>english`,
   same %-placeholders; the tables keep the names of the Java files they started in, new window strings go in
   `lang/en/window-<name>.tsv`). Back: `lang::t("…")`, `lang::f("… %s", x)`, `lang::key("…")` (marks a literal
-  translated where it is shown); `back/app/build.rs` concatenates the tables into the binary. Plurals = two keys.
+  translated where it is shown); `back/shared/lang_tables.rs` reads the tables (included by `back/shared/build.rs`, which builds them
+  into the binary, and `back/window/build.rs`); a Spanish key with two lines fails the build. Plurals = two keys.
 - Window: the same `instatray::lang` for texts built in Rust; `.slint` files use `@tr("…")` only for fixed text (no
   `{}`: texts with values are built in Rust with `lang::f` and passed as properties). `back/window/build.rs` turns
   the tables into one bundled gettext `.po` (Spanish = source language). `look.rs` applies the choice to both:
   `lang::force` + `slint::select_bundled_translation` — retried on every refresh until Slint accepts it (before the
   first window exists Slint refuses, then picks the system language itself). Live change, no restart.
 - `test/LangTest.java` and the window's `lang_check.rs` fail on any literal
-  without an English line, unused lines, or placeholder mismatches: LangTest scans `back/app/src/**/*.rs` (up to
-  `#[cfg(test)]`) and `back/window` (`src/*.rs`, `ui/*.slint`); lang_check scans the window. Every new UI string
+  without an English line, unused lines, or placeholder mismatches: LangTest scans `back/app/src` and `back/shared/src` (`**/*.rs` up to
+  `#[cfg(test)]`) and `back/window` (`src/**/*.rs`, `ui/*.slint`), and fails on a Spanish text with two lines
+  (`noDuplicateLines`); lang_check scans the window. Every new UI string
   needs its English line.
 - Ajustes → Apariencia → Idioma (setting `language`: system/es/en; Sistema = Spanish only if the system's first
   preferred language is Spanish). Tests and previews pick a language explicitly (`look::set_english`); the dark
@@ -598,5 +634,5 @@ menu-bar item from the Swift CGWindowList list below (2 px per point). System Ev
 
 ## Conventions
 - Code, comments, logs in English; UI strings in Spanish + English (`lang`); README in Spanish.
-- `icon-states.png` / `icon-palettes.png` were rendered by the old `java AeroIcon --preview/--palettes`; the
-  `instatray-icon` bin has no sheet command yet (only `iconset`, `ico`).
+- `icon-states.png` / `icon-palettes.png` are rendered by `instatray-icon sheet DIR`; regenerate them after a
+  change of look.

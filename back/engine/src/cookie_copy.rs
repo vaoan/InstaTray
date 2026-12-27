@@ -42,13 +42,16 @@ impl Drop for CookieCopy {
     }
 }
 
+/// Names tried before giving up (each one taken already: practically never more than one).
+const NAME_ATTEMPTS: u32 = 100;
+
 /// "instatray-cookies-<digits>.txt" in the temp folder, as `Files.createTempFile("instatray-cookies-", ".txt")`
 /// names them (so `fetch::is_cookie_copy` knows them), created new and readable by the owner only.
 fn create_temp() -> io::Result<PathBuf> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir();
     let mut last = None;
-    for _ in 0..100 {
+    for _ in 0..NAME_ATTEMPTS {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let seed = nanos ^ (u64::from(std::process::id()) << 32) ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15);

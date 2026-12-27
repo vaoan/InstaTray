@@ -87,7 +87,7 @@ pub trait Store: Send + Sync {
 }
 
 /// A store that forgets: starts from the given choices and saves nothing.
-pub struct Memory(pub Props);
+struct Memory(Props);
 
 impl Store for Memory {
     fn load(&self) -> Props {

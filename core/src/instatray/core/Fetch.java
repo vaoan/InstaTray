@@ -156,7 +156,8 @@ public final class Fetch {
             pb.environment().putAll(tools.environment());
             return follow(pb.start(), r, l, gallery);
         } catch (IOException e) {
-            l.line("ERROR " + e);
+            // the system's words: they differ from Rust's ("… (os error 2)"), as each runtime says it
+            l.line("ERROR " + e.getMessage());
             return new Result(Outcome.FAILED, String.valueOf(e.getMessage()), List.of(), "");
         }
     }
@@ -177,7 +178,7 @@ public final class Fetch {
             }
             int exit = p.waitFor();
             if (out.error != null) {
-                l.line("ERROR " + out.error);
+                l.line("ERROR " + out.error.getMessage());
                 return new Result(Outcome.FAILED, String.valueOf(out.error.getMessage()), List.of(), out.title);
             }
             if (exit == 0 && !out.files.isEmpty()) {
@@ -217,7 +218,7 @@ public final class Fetch {
             }
         }
         Thread.interrupted();
-        Leftovers.deletePartials(out.destinations, out.fragments, l);
+        Leftovers.deletePartials(out.announced(), out.fragments, l);
     }
 
     /** "/Users/x/a.mp4", "C:\Users\x\a.mp4" or "\\server\share\a.mp4": a full file path printed by a tool. */
@@ -303,9 +304,11 @@ public final class Fetch {
 
     /**
      * Converts a file to mp4 H.264 + AAC with ffmpeg unless it already is mp4 (or ffmpeg is null): GIFs and webm
-     * become mp4 and the original is removed. Returns the final path (the same one when nothing was done).
+     * become mp4 and the original is removed. Returns the final path (the same one when nothing was done). Interrupting
+     * the calling thread cancels it: ffmpeg is killed, its half-written output deleted, and an
+     * {@link java.io.InterruptedIOException} thrown (with the interrupt status set again).
      *
-     * @throws IOException with ffmpeg's error output (or the failure's description) when the conversion failed
+     * @throws IOException with ffmpeg's error output when the conversion failed, or the system's when ffmpeg can't start
      */
     public static Path toPlayableMp4(Path file, String ffmpeg) throws IOException {
         return Media.toPlayableMp4(file, ffmpeg);

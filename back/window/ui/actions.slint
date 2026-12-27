@@ -1,12 +1,12 @@
-// "Acciones" of one download (ActionsDialog.java): watch it, whether the file is still where it was saved, its
-// sound, its quality against Ajustes and what the site offers today, and "Borrar y volver a bajar". Same layout as
-// Ajustes. Everything it shows is set by actions.rs; every click is a callback there.
+// "Acciones" of one download: watch it, whether the file is still where it was saved, its sound, its quality against
+// Ajustes and what the site offers today, and "Borrar y volver a bajar". Same layout as Ajustes. Everything it shows
+// is set by actions.rs; every click is a callback there.
 
 import { Theme, Fonts } from "theme.slint";
 import { GlyphKind } from "glyph.slint";
 import { PillButton } from "widgets.slint";
-import { Header, Card, Option, Value, FormPage, FormFrame } from "form.slint";
-import { Question } from "confirm.slint";
+import { Header, Card, Option, Value, FormPage } from "form.slint";
+import { WindowFrame, Question } from "confirm.slint";
 
 export component ActionsWindow inherits Window {
     title: @tr("Acciones");
@@ -15,16 +15,29 @@ export component ActionsWindow inherits Window {
     default-font-size: Fonts.base;
     min-width: 520px;
     min-height: 240px;
-    preferred-width: 614px;
-    in property <length> height-cap: 100000px;
-    preferred-height: min(fit-height, height-cap);
+    // the width it is made for, and what its page needs
+    out property <length> fit-width: 614px;
     out property <length> fit-height: content.fit-height;
-
     in property <image> app-icon;
+    // as tall as its content (fit-height), capped at the screen: placement.rs sets the cap, and the window is fitted
+    // again (refit) whenever the content's height changes
+    in property <length> height-cap: 100000px;
+    preferred-width: fit-width;
+    preferred-height: min(fit-height, height-cap);
+    in property <bool> confirm-open;
+    in property <Question> confirm-question;
+    in property <bool> confirm-yes-default;
+    callback confirm-answered(bool);
+    callback close-window();
+    callback refit();
+    changed fit-height => { root.refit(); }
+    public function focus-keys() { frame.focus-keys(); }
+
     in property <string> video-title;
     in property <string> site-text;
     in property <string> reveal-text;
-    in property <bool> can-watch;
+    // the file is where it was saved: it can be watched and shown in its folder
+    in property <bool> file-there;
     in property <string> file-state;
     in property <bool> file-gone;
     in property <string> file-path;
@@ -39,27 +52,19 @@ export component ActionsWindow inherits Window {
     in property <string> planned-quality;
     in property <string> redownload-help;
     in property <bool> can-redownload;
-    in property <bool> confirm-open;
-    in property <Question> confirm-question;
-    in property <bool> confirm-yes-default;
 
     callback watch();
     callback reveal();
     callback delete-file();
     callback extract();
     callback redownload();
-    callback confirm-answered(bool);
-    callback close-window();
-    // the content grew or shrank (an answer arrived, the language changed): fit the window again
-    callback refit();
-    changed fit-height => { root.refit(); }
-    public function focus-keys() { frame.focus-keys(); }
 
-    frame := FormFrame {
-        sheet-open: confirm-open;
-        question: confirm-question;
-        yes-default: confirm-yes-default;
-        icon: app-icon;
+    frame := WindowFrame {
+        escape-closes: true;
+        sheet-open: root.confirm-open;
+        question: root.confirm-question;
+        yes-default: root.confirm-yes-default;
+        icon: root.app-icon;
         answered(yes) => { root.confirm-answered(yes); }
         close => { root.close-window(); }
 
@@ -83,7 +88,7 @@ export component ActionsWindow inherits Window {
                             description: video-title;
                             text: reveal-text;
                             glyph: GlyphKind.magnifier;
-                            enabled: can-watch;
+                            enabled: file-there;
                             clicked => { root.reveal(); }
                         }
 
@@ -93,7 +98,7 @@ export component ActionsWindow inherits Window {
                             text: @tr("Ver");
                             glyph: GlyphKind.play;
                             primary: true;
-                            enabled: can-watch;
+                            enabled: file-there;
                             clicked => { root.watch(); }
                         }
                     }

@@ -2,7 +2,6 @@
 # nowhere but crates.io. Only the two systems the app is built for.
 [graph]
 targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-gnu"]
-all-features = false
 
 [advisories]
 # RustSec database (fetched by cargo-deny); unmaintained crates are reported only for our direct dependencies

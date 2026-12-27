@@ -12,11 +12,11 @@ use crate::page_scan;
 use crate::site::Site;
 
 /// One match of a rule: the matched text and its groups (None = the group took no part).
-pub(crate) struct M {
+struct RuleMatch {
     groups: Vec<Option<String>>,
 }
 
-impl M {
+impl RuleMatch {
     /// Group i as Java's string concatenation shows it ("null" when it took no part).
     fn g(&self, i: usize) -> &str {
         self.groups.get(i).and_then(|g| g.as_deref()).unwrap_or("null")
@@ -29,13 +29,13 @@ impl M {
 
 /// How a supported link is recognized: only URLs of a single video/post are matched, never profiles, channels or
 /// live pages, so copying a profile can't start hundreds of downloads.
-pub(crate) struct LinkRule {
-    pub(crate) site: Site,
+struct LinkRule {
+    site: Site,
     pattern: Regex,
     /// The history key (site prefix + id) used to skip repeats.
-    key: fn(&M) -> String,
+    key: fn(&RuleMatch) -> String,
     /// The clean URL handed to the tool (tracking parameters dropped).
-    url: fn(&M) -> String,
+    url: fn(&RuleMatch) -> String,
     /// The Java pattern's lookarounds, which the regex crate lacks: where the match really ends, or None when Java's
     /// pattern doesn't match at this start (each check is argued next to its rule).
     check: Option<fn(&str, &Captures) -> Option<usize>>,
@@ -43,7 +43,7 @@ pub(crate) struct LinkRule {
 
 impl LinkRule {
     /// Every match in the text, as `Matcher.find()` loops over it.
-    fn matches(&self, text: &str, mut each: impl FnMut(M) -> bool) {
+    fn matches(&self, text: &str, mut each: impl FnMut(RuleMatch) -> bool) {
         let mut pos = 0;
         while pos <= text.len() {
             let Some(c) = self.pattern.captures_at(text, pos) else {
@@ -58,7 +58,7 @@ impl LinkRule {
                 Some(e) => {
                     let mut groups: Vec<Option<String>> = c.iter().map(|g| g.map(|g| g.as_str().to_string())).collect();
                     groups[0] = Some(text[whole.start()..e].to_string());
-                    if !each(M { groups }) {
+                    if !each(RuleMatch { groups }) {
                         return;
                     }
                     pos = if e > whole.start() { e } else { e + next_len(text, e) };
@@ -85,22 +85,22 @@ fn next_len(text: &str, at: usize) -> usize {
 /// Any subdomain: www., m., old., co. …
 const SUB: &str = r"(?:[a-z0-9-]+\.)*";
 
-fn rule(site: Site, regex: &str, key: fn(&M) -> String, url: fn(&M) -> String) -> LinkRule {
+fn rule(site: Site, regex: &str, key: fn(&RuleMatch) -> String, url: fn(&RuleMatch) -> String) -> LinkRule {
     LinkRule { site, pattern: jre::re_i(regex), key, url, check: None }
 }
 
 fn checked(
     site: Site,
     regex: &str,
-    key: fn(&M) -> String,
-    url: fn(&M) -> String,
+    key: fn(&RuleMatch) -> String,
+    url: fn(&RuleMatch) -> String,
     check: fn(&str, &Captures) -> Option<usize>,
 ) -> LinkRule {
     LinkRule { check: Some(check), ..rule(site, regex, key, url) }
 }
 
 /// The matched URL without query string or fragment.
-fn clean(m: &M) -> String {
+fn clean(m: &RuleMatch) -> String {
     jre::cut_query(m.g(0))
 }
 
@@ -174,7 +174,7 @@ fn imgur_id(text: &str, c: &Captures) -> Option<usize> {
     }
 }
 
-pub(crate) static RULES: LazyLock<Vec<LinkRule>> = LazyLock::new(|| {
+static RULES: LazyLock<Vec<LinkRule>> = LazyLock::new(|| {
     vec![
         // Instagram reel / post / tv, with or without the user in the path, and kk/dd/ig mirrors
         // ("share" is not a user: /share/reel/<id> carries a share id, not the post's)
@@ -510,7 +510,7 @@ pub fn other_candidates(text: &str) -> Vec<String> {
         if Site::named().iter().any(|s| s.owns_host(&host)) {
             continue;
         }
-        if is_home_page(m.as_str(), &url, &host) {
+        if is_home_page(&url) {
             continue;
         }
         out.push(url);
@@ -518,17 +518,9 @@ pub fn other_candidates(text: &str) -> Vec<String> {
     out
 }
 
-/// Java: `url.substring(m.group().indexOf(host) + host.length()).replaceAll("[/?#]", "").isEmpty()`, in UTF-16
-/// units. (indexOf is -1 when the URL's host has capitals, since `host` is lower-case: then the text from
-/// `host.length() - 1` is looked at instead.)
-fn is_home_page(matched: &str, url: &str, host: &str) -> bool {
-    let m16: Vec<u16> = matched.encode_utf16().collect();
-    let h16: Vec<u16> = host.encode_utf16().collect();
-    let index = m16.windows(h16.len()).position(|w| w == h16.as_slice()).map_or(-1, |i| i as i64);
-    let start = (index + h16.len() as i64).max(0) as usize;
-    let u16s: Vec<u16> = url.encode_utf16().collect();
-    let rest = u16s.get(start..).unwrap_or(&[]);
-    rest.iter().all(|&c| c == '/' as u16 || c == '?' as u16 || c == '#' as u16)
+/// A bare home page: nothing but "/", "?" or "#" after the host (`https://example.com/`).
+fn is_home_page(url: &str) -> bool {
+    URL_HOST.captures(url).and_then(|c| c.get(1)).is_some_and(|h| url[h.end()..].chars().all(|c| "/?#".contains(c)))
 }
 
 /// The short id shown to people: "dQw4w9WgXcQ" for "yt:dQw4w9WgXcQ", the post's last path segment for gdl keys.
@@ -688,6 +680,9 @@ pub fn host(url: &str) -> String {
     }
 }
 
+/// Labels that, under a two-letter country code, are part of the registrable domain ("bbc.co.uk", "nhk.or.jp").
+const SECOND_LEVEL: &[&str] = &["co", "com", "net", "org", "ac", "gov", "edu", "ne", "or", "go"];
+
 /// Registrable domain: "nicovideo.jp" for "sp.nicovideo.jp", "bbc.co.uk" for "www.bbc.co.uk".
 pub fn base_domain(host: &str) -> String {
     let mut l: Vec<&str> = host.split('.').collect();
@@ -700,8 +695,7 @@ pub fn base_domain(host: &str) -> String {
         return host.to_string();
     }
     let n = l.len();
-    let second_level = l[n - 1].encode_utf16().count() == 2
-        && ["co", "com", "net", "org", "ac", "gov", "edu", "ne", "or", "go"].contains(&l[n - 2]);
+    let second_level = l[n - 1].encode_utf16().count() == 2 && SECOND_LEVEL.contains(&l[n - 2]);
     let keep = if second_level { 3 } else { 2 };
     l[n - keep..].join(".")
 }

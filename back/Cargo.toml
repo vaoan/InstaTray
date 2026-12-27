@@ -9,6 +9,18 @@
 members = ["engine", "shared", "app", "icon", "window"]
 resolver = "2"
 
+# Third-party crates used by more than one of ours: one version and one feature list (each crate says `x.workspace = true`)
+[workspace.dependencies]
+regex = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+# local time (shared's time.rs): the system's zone (tz-system: /etc/localtime on macOS, the Windows zone mapped to its
+# IANA name) looked up in the system's zone database (tzdb-zoneinfo: /usr/share/zoneinfo), or a bundled copy where the
+# system has none (tzdb-bundle-platform: Windows only, ~200 KB).
+# Left out: tz-fat (faster lookups, more memory), perf-inline (size), tzdb-concatenated (Android's format).
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+# each crate adds the Win32 features it calls
+windows-sys = "0.60"
+
 [workspace.package]
 edition = "2021"
 license = "0BSD"

@@ -1,5 +1,5 @@
-//! What Ajustes says (the pure half of Ajustes, ported from SettingsDialog.java): the menus' options and texts, the cookie rows' lines,
-//! the login entry's help, the leftovers' question and the tools' line. Tested; settings.rs only shows them.
+//! What Ajustes says (its pure half): the menus' options and texts, the cookie rows' lines, the login entry's help,
+//! the leftovers' question and the tools' line. Tested; settings.rs only shows them.
 
 use crate::view::{keep_end, quality_text};
 use instatray_engine::{Engine, Quality, Site};
@@ -8,6 +8,11 @@ use instatray_shared::names;
 use instatray_shared::prefs::{Appearance, Prefs};
 use instatray_shared::replies::{AutostartState as State, AutostartStatus as Status};
 use instatray_shared::replies::{CookieRow, Freed, Residue};
+
+/// The most of a cookie file's name its row shows.
+const COOKIE_NAME_CHARS: usize = 44;
+/// The most of another copy's path the login entry's help shows (its end: the app's name).
+const OTHER_COPY_CHARS: usize = 52;
 
 /// "Si falla, reintentar": how many times.
 pub const RETRIES: [u32; 6] = [0, 1, 2, 3, 4, 5];
@@ -98,7 +103,7 @@ pub fn cookie_file_text(row: &CookieRow) -> String {
         return t("Apagada: sus enlaces copiados no se bajan");
     }
     let Some(file) = &row.file else { return t("Sin cookies") };
-    let name = names::shorten(&names::file_name(file), 44);
+    let name = names::shorten(&names::file_name(file), COOKIE_NAME_CHARS);
     if row.chosen {
         name
     } else {
@@ -110,7 +115,7 @@ pub fn cookie_file_text(row: &CookieRow) -> String {
 /// system opens InstaTray at login, also another copy: the help then names that copy, and a click makes it this one.
 pub fn autostart_view(s: &Status) -> (bool, String, String) {
     let on = matches!(s.state, State::ON | State::OTHER);
-    let other = keep_end(&s.other, 52);
+    let other = keep_end(&s.other, OTHER_COPY_CHARS);
     let help = match s.state {
         State::OTHER => lang::f("Ahora abre otra copia: %s. Pulsa para que abra esta.", &[&other]),
         State::UNAVAILABLE => t("Solo con la app instalada."),

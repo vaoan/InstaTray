@@ -1,7 +1,7 @@
 //! Opening things outside the app: a video in its player, a folder, a web page, a file shown in its folder.
 //! (Port of Opener.java.)
 
-use crate::platform;
+use crate::platform::{self, shell_open};
 use crate::proc;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -9,6 +9,13 @@ use std::sync::Mutex;
 /// Hidden folder of hard links for "Ver" (see `playable_path`); emptied on every use.
 pub fn play_dir() -> PathBuf {
     platform::home().join("Movies").join(".InstaTray-play")
+}
+
+/// Removes the "Ver" link of a video about to be deleted (a link alone keeps the data on disk).
+pub fn forget_playable(video: &Path) {
+    if let Some(name) = video.file_name() {
+        let _ = std::fs::remove_file(play_dir().join(name));
+    }
 }
 
 /// Shows the file selected in Finder / Explorer.
@@ -62,33 +69,4 @@ pub fn playable_path(file: &Path) -> PathBuf {
         crate::log::write(format!("No link in {} for {}: {e}", dir.display(), file.display()));
         file.to_path_buf()
     })
-}
-
-/// Windows: a file or folder opens with its default app, anything else goes to the browser (`ShellExecute`:
-/// "cmd /c start" would read & in a web address as a command separator).
-#[cfg(windows)]
-fn shell_open(target: &str) {
-    use windows_sys::Win32::UI::Shell::ShellExecuteW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let (verb, file) = (wide("open"), wide(target));
-    let r = unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            verb.as_ptr(),
-            file.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if (r as isize) <= 32 {
-        crate::log::write(format!("ERROR opening {target}: {}", r as isize));
-    }
-}
-
-/// macOS: `open`.
-#[cfg(not(windows))]
-fn shell_open(target: &str) {
-    proc::start(&platform::open_command(target), &[]);
 }

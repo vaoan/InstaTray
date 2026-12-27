@@ -3,10 +3,9 @@
 //! windows through `Remote::with_mirror`.
 
 use instatray_shared::job::{Notice, Row};
-use instatray_shared::prefs::{key, Props};
+use instatray_shared::prefs::Props;
 use instatray_shared::query::QueryResult;
 use instatray_shared::wire::{self, Obj};
-use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 /// The front's copy of the back's state.
@@ -28,34 +27,34 @@ pub struct Mirror {
 impl Mirror {
     /// A state reply (its request id); the choices it carries, unless a later change made here wins.
     pub fn apply(&mut self, id: i64, m: &Obj) -> Option<Props> {
-        for o in wire::objects(m.get("jobs")) {
-            let jid = wire::num(&o, "id", 0) as u64;
+        let s = wire::read_state(m);
+        for o in &s.jobs {
+            let jid = wire::read_id(o) as u64;
             match self.jobs.get_mut(&jid) {
-                Some(j) => wire::update_job(j, &o),
+                Some(j) => wire::update_job(j, o),
                 None => {
-                    if let Some(j) = wire::read_job(&o) {
+                    if let Some(j) = wire::read_job(o) {
                         self.jobs.insert(jid, j);
                     }
                 }
             }
         }
-        self.queue = wire::ids(m.get("queue"));
-        self.finished = wire::ids(m.get("finished"));
+        self.queue = s.queue;
+        self.finished = s.finished;
         let present: HashSet<u64> = self.queue.iter().chain(&self.finished).copied().collect();
         self.jobs.retain(|id, _| present.contains(id));
         self.queue.retain(|id| self.jobs.contains_key(id));
         self.finished.retain(|id| self.jobs.contains_key(id));
-        self.tools_busy = wire::boolean(m, "toolsBusy", false);
-        if let Some(f) = m.get("filtered").and_then(Value::as_object) {
-            self.filtered = Some(wire::read_filtered(f));
+        self.tools_busy = s.tools_busy;
+        if s.filtered.is_some() {
+            self.filtered = s.filtered;
         }
         if id < self.changed_at {
             return None;
         }
-        self.paused = wire::boolean(m, key::PAUSED, false);
-        self.notice = wire::read_notice(m.get("notice"));
-        let props = wire::object(m.get("prefs"));
-        Some(props.into_iter().filter_map(|(k, v)| Some((k, wire::setting_text(&v)?))).collect())
+        self.paused = s.paused;
+        self.notice = s.notice;
+        Some(s.prefs)
     }
 
     pub fn job(&self, id: u64) -> Option<&Row> {

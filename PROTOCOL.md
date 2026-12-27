@@ -13,7 +13,8 @@ the port and the text commands' listener, `main.rs` the text commands), the fron
 `instatray-window`, Rust + Slint (`remote.rs` sends the ops, `mirror.rs` keeps the copy of the state, `front.rs` acts
 on the events). What both read is the `back/shared` crate: `ops.rs` (`Op` and `Event`: every op and event name, never
 spelled as a free string; a test checks `Op` against the table below), `wire.rs` (every shape, its writer `x` next
-to its reader `read_x`, each with a round-trip test; also the hello lines and the filter), `channel.rs` (the port),
+to its reader `read_x`, each with a round-trip test: the hello lines, the requests and their fields, the replies,
+the `state` (`wire::State`), the rows, the filter, the notes of a row's output; no field name is spelled elsewhere), `channel.rs` (the port),
 `replies.rs` (the answers' data), `message.rs` (`Message`: a text as data, see Messages), `job.rs` (`Row`: a row
 as it crosses), `query.rs` (`Request`: the filter, and the
 search), `prefs.rs` (the choices, their keys: `prefs::key`), `lang.rs` (the texts). The back sends data, never texts
@@ -40,7 +41,8 @@ window (`instatray-window --port N --show`) for checks by hand. Keep all of them
    front, hidden. "Mostrar ventana" / a second launch / a click on the Windows icon: the connected front gets
    `show`, or a new front is started showing its window.
 2. The front connects and sends `{"hello":"front","v":1}`. The back answers `{"hello":"back","v":1,"pid":1234}`.
-   Only one front at a time: a new one makes the back send `quit` to the old one.
+   `v` is the protocol version (`wire::VERSION`); a side that sees another one logs it and goes on (fields are only
+   ever added). Only one front at a time: a new one makes the back send `quit` to the old one.
 3. Requests from the front carry `id` (a positive integer, unique on the connection) and `op`. Replies carry the
    same `id`. Most ops have exactly one reply; those marked *multi* send several and the last one has `"end":true`.
    Ops marked *async* reply later (after work that may take seconds); the front must not block on them.
@@ -96,8 +98,8 @@ words them (`Message::text`); `wire::message` / `read_message` write and read th
 | op | request fields | reply |
 |---|---|---|
 | `state` | `filter` (optional): `{"status","text","site","author","sort"}` | see below |
-| `output` | `job` | `{"text"}` the yt-dlp output of the row (only asked while Detalles shows it) |
-| `submit` | `text` | *async*, handled in the order sent; replies only when no supported link was found: `{"found":false}` |
+| `output` | `job` | `{"text"}` the tool output of the row (only asked while Detalles shows it; see "Output") |
+| `submit` | `text` | *async*, handled in the order sent: `{"found":true|false}` (false: no supported link in it) |
 | `acceptNotice`, `dismissNotice` | — | `{}` |
 | `move` | `job`, `delta` (-1, 1, or `"top"`) | `{}` |
 | `cancel`, `retry`, `remove`, `deleteFiles`, `redownload` | `job` | `{}` |
@@ -119,7 +121,18 @@ words them (`Message::text`); `wire::message` / `read_message` write and read th
 | `missingTools` | — | `{"tools":["ffmpeg",…]}` |
 | `installTools` | — | *async multi*: `{"progress":message}`… (see Messages), then `{"end":true}` |
 
-Any reply may instead be `{"id":N,"error":"text"}`.
+Any reply may instead be `{"id":N,"error":"text"}` (today: an unknown op). It ends the request, *multi* ones too;
+the front logs it.
+
+### Output
+
+`output`'s `text` is the row's tool output, one line each, as the tool printed it (the tool's own words, never
+translated), except two kinds of lines the front words in its own language:
+
+- `FOUND …` (the engine's `fetch::FOUND_PREFIX`, the catch-all's probe: `extractor · format · protocol · resolution ·
+  bytes · url`): "Encontrado por …";
+- `[InstaTray] ` + a message's JSON object (`wire::note`, see Messages): what InstaTray adds (an automatic retry, a
+  conversion to mp4). A line with that prefix that isn't JSON (an older one) is shown as it is.
 
 ### `state`
 
@@ -138,10 +151,11 @@ Any reply may instead be `{"id":N,"error":"text"}`.
 - `jobs`: only rows that changed since the previous `state` **on this connection** (all of them the first time).
   The front keeps its copy by `id`, updates it in place, and drops ids that are in neither list.
 - `notice`: links the watcher did not download (`ALREADY_DONE`, `COPIED_BEFORE`), or `null`.
-- `prefs`: every choice exactly as `settings.properties` keeps it (key → string), plus `watching` (not saved).
-  Absent keys mean the default (`quality.<SITE>` absent = the general quality, `site.<SITE>` absent = on).
-- The front asks for `state` when what it shows is older than ~250 ms (the window polls every 500 ms while visible,
-  and not at all while hidden).
+- `prefs`: every choice in `settings.properties` form (key → string; the general ones always, with their defaults
+  filled in), plus `watching` (not saved). Absent keys mean the default (`quality.<SITE>` absent = the general
+  quality, `site.<SITE>` absent = on, `cookies.<SITE>` absent = the file found in Downloads).
+- The front asks for `state` every 500 ms while the window is visible (not at all while hidden), and right after
+  each request whose effect it shows (one `state` on its way at a time).
 
 ### Filters (`filter` in `state`)
 

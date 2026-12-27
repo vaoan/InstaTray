@@ -6,10 +6,11 @@
 
 use super::{Backend, Clipboard, Events, Line};
 use crate::b64;
+use crate::names::one_line as clean;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, Weak};
@@ -17,6 +18,11 @@ use std::time::Duration;
 
 /// The clipboard's text and HTML, as "read" answers them.
 type Clip = (String, String);
+
+/// Before a dead helper is started again (a crash loop must not spin).
+const RESTART_PAUSE: Duration = Duration::from_secs(2);
+/// The longest a clipboard read waits for the helper's answer.
+const READ_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub struct Helper {
     /// Itself, for the clipboard it hands out.
@@ -75,7 +81,8 @@ impl Helper {
             crate::log::write("ERROR: the menu-bar helper InstaTrayBar is missing");
             return;
         };
-        let child = Command::new(&path).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+        let mut cmd = crate::proc::command(&[path.to_string_lossy().into_owned()], &[]);
+        let child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
         let mut child = match child {
             Ok(c) => c,
             Err(e) => {
@@ -103,7 +110,7 @@ impl Helper {
                     let _ = c.wait();
                 }
                 crate::log::write("Menu-bar helper exited; starting it again");
-                std::thread::sleep(Duration::from_secs(2));
+                std::thread::sleep(RESTART_PAUSE);
                 Helper::spawn(&me2);
             })
             .ok();
@@ -155,11 +162,6 @@ fn decode(b: &str) -> String {
     String::from_utf8_lossy(&b64::decode(b)).into_owned()
 }
 
-/// One line of the helper's protocol: no tabs or line breaks inside a field.
-fn clean(s: &str) -> String {
-    s.replace(['\t', '\n', '\r'], " ")
-}
-
 impl Backend for Helper {
     fn set_icon(&self, png: &[u8], template: bool) {
         let cmd = format!("icon\t{}{}\n", b64::encode(png), if template { "\ttemplate" } else { "" });
@@ -195,12 +197,7 @@ impl Backend for Helper {
     }
 
     fn notify(&self, title: &str, text: &str) {
-        let script = format!(
-            "display notification \"{}\" with title \"{}\"",
-            crate::platform::apple_script_text(text),
-            crate::platform::apple_script_text(title)
-        );
-        crate::proc::start(&crate::platform::strings(&["osascript", "-e", &script]), &[]);
+        crate::proc::start(&crate::platform::notification_command(title, text), &[]);
     }
 
     fn clipboard(&self) -> Arc<dyn Clipboard> {
@@ -211,32 +208,26 @@ impl Backend for Helper {
 /// The helper lives as long as the app (it is never dropped).
 struct HelperClipboard(Arc<Helper>);
 
-impl HelperClipboard {
-    fn helper(&self) -> &Helper {
-        &self.0
-    }
-}
-
 impl Clipboard for HelperClipboard {
     fn read(&self) -> (String, String) {
-        let h = self.helper();
+        let h = &self.0;
         // one read at a time
         let rx = h.answer_rx.lock().unwrap();
         // answers left over from a read that timed out
         while rx.try_recv().is_ok() {}
         h.send_raw("read\n");
-        rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| {
+        rx.recv_timeout(READ_TIMEOUT).unwrap_or_else(|_| {
             crate::log::write("Clipboard: no answer from the menu-bar helper");
             Clip::default()
         })
     }
 
     fn write(&self, text: &str) {
-        self.helper().send_raw(&format!("copy\t{}\n", b64::encode(text.as_bytes())));
+        self.0.send_raw(&format!("copy\t{}\n", b64::encode(text.as_bytes())));
     }
 
     fn may_have_changed(&self) -> bool {
-        let h = self.helper();
+        let h = &self.0;
         !h.watching.load(Ordering::Relaxed) || h.clip_changed.swap(false, Ordering::Relaxed)
     }
 }
@@ -250,8 +241,7 @@ mod tests {
     #[test]
     fn reads_the_clipboard_through_the_helper() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("instatray-helper-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testkit::temp_dir("helper");
         let script = dir.join("InstaTrayBar");
         std::fs::write(
             &script,

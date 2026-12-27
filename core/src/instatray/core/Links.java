@@ -31,7 +31,7 @@ public final class Links {
      * @param key the history key (site prefix + id) used to skip repeats
      * @param url the clean URL handed to the tool (tracking parameters dropped)
      */
-    record LinkRule(Site site, Pattern pattern, Function<Matcher, String> key, Function<Matcher, String> url) {}
+    private record LinkRule(Site site, Pattern pattern, Function<Matcher, String> key, Function<Matcher, String> url) {}
 
     private static final String SUB = "(?:[a-z0-9-]+\\.)*"; // any subdomain: www., m., old., co. …
 
@@ -44,7 +44,7 @@ public final class Links {
         return m.group(0).replaceFirst("[?#].*$", "");
     }
 
-    static final List<LinkRule> RULES = List.of(
+    private static final List<LinkRule> RULES = List.of(
             // Instagram reel / post / tv, with or without the user in the path, and kk/dd/ig mirrors
             // ("share" is not a user: /share/reel/<id> carries a share id, not the post's)
             rule(Site.INSTAGRAM, "https?://" + SUB + "(?:kk|dd|ig)?instagram\\.com/(?:(?!share/)[A-Za-z0-9_.]+/)?(reels?|p|tv)/([A-Za-z0-9_-]+)",
@@ -175,7 +175,6 @@ public final class Links {
             rule(Site.MASTODON, "https?://(mastodon\\.social|pawoo\\.net)/@[A-Za-z0-9_]+/(\\d+)",
                     m -> "masto:" + m.group(1) + ":" + m.group(2), Links::clean));
 
-
     /** Most unknown URLs returned per text by {@link #otherCandidates}. */
     public static final int MAX_CANDIDATES = 5;
     private static final Pattern ANY_URL = Pattern.compile("https?://[^\\s<>\"'`]+", Pattern.CASE_INSENSITIVE);
@@ -208,10 +207,16 @@ public final class Links {
             if (host.isEmpty() || out.contains(url)) continue;
             if (RULES.stream().anyMatch(r -> r.pattern().matcher(url).find())) continue;
             if (Site.named().stream().anyMatch(s -> s.ownsHost(host))) continue;
-            if (url.substring(m.group().indexOf(host) + host.length()).replaceAll("[/?#]", "").isEmpty()) continue;
+            if (isHomePage(url)) continue;
             out.add(url);
         }
         return out;
+    }
+
+    /** A bare home page: nothing but "/", "?" or "#" after the host ("https://example.com/"). */
+    private static boolean isHomePage(String url) {
+        Matcher m = URL_HOST.matcher(url);
+        return m.find() && url.substring(m.end(1)).replaceAll("[/?#]", "").isEmpty();
     }
 
     /** The short id shown to people: "dQw4w9WgXcQ" for "yt:dQw4w9WgXcQ", the post's last path segment for gdl keys. */
@@ -236,9 +241,6 @@ public final class Links {
 
     private static final Pattern HTML_SOURCE =
             Pattern.compile("<(?:!doctype\\s+html|html|head|body|video|iframe|meta)\\b", Pattern.CASE_INSENSITIVE);
-    /** Same video in several qualities: ".../clip_720p.mp4" vs ".../clip_1080p.mp4". */
-    private static final Pattern URL_QUALITY =
-            Pattern.compile("(?<=[/_.=-])(2160|1440|1080|720|540|480|360|240|144)p?(?=[/_.&-]|$)", Pattern.CASE_INSENSITIVE);
     /** True if the text is HTML source rather than plain text with links. */
     public static boolean looksLikeHtml(String text) {
         return HTML_SOURCE.matcher(text).find();
@@ -247,6 +249,10 @@ public final class Links {
     public static PageVideos pageVideos(String html) {
         return PageScan.of(html);
     }
+
+    /** Same video in several qualities: ".../clip_720p.mp4" vs ".../clip_1080p.mp4". */
+    private static final Pattern URL_QUALITY =
+            Pattern.compile("(?<=[/_.=-])(2160|1440|1080|720|540|480|360|240|144)p?(?=[/_.&-]|$)", Pattern.CASE_INSENSITIVE);
 
     /** Of URLs that differ only by a quality token (clip_720p.mp4, clip_1080p.mp4), keeps the highest one. */
     public static List<String> bestQualities(Collection<String> urls) {
@@ -287,12 +293,15 @@ public final class Links {
         return m.find() ? m.group(1).toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "") : "";
     }
 
+    /** Labels that, under a two-letter country code, are part of the registrable domain ("bbc.co.uk", "nhk.or.jp"). */
+    private static final Set<String> SECOND_LEVEL = Set.of("co", "com", "net", "org", "ac", "gov", "edu", "ne", "or", "go");
+
     /** Registrable domain: "nicovideo.jp" for "sp.nicovideo.jp", "bbc.co.uk" for "www.bbc.co.uk". */
     public static String baseDomain(String host) {
         String[] l = host.split("\\.");
         if (l.length < 3) return host;
         boolean secondLevel = l[l.length - 1].length() == 2
-                && Set.of("co", "com", "net", "org", "ac", "gov", "edu", "ne", "or", "go").contains(l[l.length - 2]);
+                && SECOND_LEVEL.contains(l[l.length - 2]);
         int keep = secondLevel ? 3 : 2;
         return String.join(".", Arrays.copyOfRange(l, l.length - keep, l.length));
     }

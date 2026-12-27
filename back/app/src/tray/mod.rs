@@ -7,7 +7,6 @@ mod mac;
 #[cfg(windows)]
 mod windows;
 
-use crate::hosts::QueueHost;
 use crate::job::JobRef;
 use crate::lang::{self, t};
 use crate::names;
@@ -33,8 +32,11 @@ pub trait Ui: Send + Sync {
     fn refresh_tooltip(&self);
 }
 
-/// What the icon and the tooltip show of the queue, besides what the window sees of it (paused, tools busy).
-pub trait Source: QueueHost {
+/// What the icon and the tooltip show of the queue.
+pub trait Source: Send + Sync {
+    fn is_paused(&self) -> bool;
+    /// Tools are being installed or upgraded: the queue waits.
+    fn tools_busy(&self) -> bool;
     fn pending_count(&self) -> usize;
     fn active_site(&self) -> Option<Site>;
     /// Progress of the current download, 0..100, or -1 when unknown.
@@ -124,58 +126,72 @@ pub struct TrayUi {
 
 const IDLE_WATCHING: &str = lang::key("Listo — copia un enlace de video");
 const IDLE_NOT_WATCHING: &str = lang::key("Listo — pega un enlace en la ventana");
-const WATCH: usize = 2;
-const NOTIFY: usize = 3;
-const CLOSE_FRONT: usize = 6;
+/// The menu lines changed from elsewhere, found by their label key.
+const WATCH: &str = lang::key("Vigilar portapapeles");
+const NOTIFY: &str = lang::key("Avisar si una descarga falla");
+const CLOSE_FRONT: &str = lang::key("Cerrar interfaz");
+/// The tooltip shortens a title to this many characters.
+const TITLE_CHARS: usize = 50;
+/// Badge: past this many pending downloads it says "9+".
+const BADGE_MAX: usize = 9;
+/// The tile's fill moves in steps of this many percent (keeps the icon cache small).
+const FILL_STEP: i32 = 5;
+/// Speed and time left change the tooltip at most this often.
+const TOOLTIP_EVERY_MS: u128 = 900;
+/// The cache key of the idle arrow (macOS: a template image).
+const ARROW_ICON: &str = "ARROW";
+
+impl Entry {
+    fn key(&self) -> Option<&'static str> {
+        match self {
+            Entry::Item { key, .. } | Entry::Check { key, .. } => Some(*key),
+            Entry::Separator | Entry::Status => None,
+        }
+    }
+}
+
+/// The menu, top to bottom.
+fn menu_entries(prefs: &Arc<Prefs>, actions: Actions) -> Vec<Entry> {
+    let (p1, p2, p3) = (prefs.clone(), prefs.clone(), prefs.clone());
+    vec![
+        Entry::Status,
+        Entry::Separator,
+        Entry::Check { key: WATCH, on: prefs.is_watching(), toggle: Arc::new(move |on| p1.set_watching(on)) },
+        Entry::Check { key: NOTIFY, on: prefs.notifications(), toggle: Arc::new(move |on| p2.set_notifications(on)) },
+        Entry::Item {
+            key: lang::key("Descargar enlace copiado ahora"),
+            action: actions.download_copied,
+            enabled: true,
+        },
+        Entry::Item { key: lang::key("Mostrar ventana"), action: actions.show_window, enabled: true },
+        Entry::Item { key: CLOSE_FRONT, action: actions.close_front, enabled: false },
+        Entry::Separator,
+        Entry::Item {
+            key: lang::key("Abrir carpeta de videos"),
+            action: Arc::new(move || crate::opener::open_path(&p3.videos_dir())),
+            enabled: true,
+        },
+        Entry::Item {
+            key: lang::key("Ver registro"),
+            action: Arc::new(|| {
+                if let Some(f) = crate::log::file() {
+                    crate::opener::open_path(&f);
+                }
+            }),
+            enabled: true,
+        },
+        Entry::Separator,
+        Entry::Item { key: lang::key("Salir del todo"), action: actions.quit, enabled: true },
+    ]
+}
 
 impl TrayUi {
     pub fn new(prefs: Arc<Prefs>, actions: Actions) -> Arc<TrayUi> {
-        let p1 = prefs.clone();
-        let p2 = prefs.clone();
-        let entries = vec![
-            Entry::Status,
-            Entry::Separator,
-            Entry::Check {
-                key: lang::key("Vigilar portapapeles"),
-                on: prefs.is_watching(),
-                toggle: Arc::new(move |on| p1.set_watching(on)),
-            },
-            Entry::Check {
-                key: lang::key("Avisar si una descarga falla"),
-                on: prefs.notifications(),
-                toggle: Arc::new(move |on| p2.set_notifications(on)),
-            },
-            Entry::Item {
-                key: lang::key("Descargar enlace copiado ahora"),
-                action: actions.download_copied,
-                enabled: true,
-            },
-            Entry::Item { key: lang::key("Mostrar ventana"), action: actions.show_window.clone(), enabled: true },
-            Entry::Item { key: lang::key("Cerrar interfaz"), action: actions.close_front, enabled: false },
-            Entry::Separator,
-            Entry::Item {
-                key: lang::key("Abrir carpeta de videos"),
-                action: {
-                    let p = prefs.clone();
-                    Arc::new(move || crate::opener::open_path(&p.videos_dir()))
-                },
-                enabled: true,
-            },
-            Entry::Item {
-                key: lang::key("Ver registro"),
-                action: Arc::new(|| {
-                    if let Some(f) = crate::log::file() {
-                        crate::opener::open_path(&f);
-                    }
-                }),
-                enabled: true,
-            },
-            Entry::Separator,
-            Entry::Item { key: lang::key("Salir del todo"), action: actions.quit, enabled: true },
-        ];
+        let show_window = actions.show_window.clone();
+        let entries = menu_entries(&prefs, actions);
         Arc::new(TrayUi {
             prefs,
-            show_window: actions.show_window,
+            show_window,
             backend: OnceLock::new(),
             source: OnceLock::new(),
             st: Mutex::new(State {
@@ -236,8 +252,8 @@ impl TrayUi {
     }
 
     fn install(&self, backend: Arc<dyn Backend>) {
-        backend.set_icon(&instatray_icon::render_tray_arrow(TRAY_PX), !crate::platform::WINDOWS);
-        backend.set_tooltip("InstaTray");
+        backend.set_icon(&self.arrow(), !crate::platform::WINDOWS);
+        backend.set_tooltip(crate::platform::APP_NAME);
         let _ = self.backend.set(backend);
         self.sync_menu();
     }
@@ -249,9 +265,9 @@ impl TrayUi {
     /// The two switches can also be flipped in the windows.
     fn follow_prefs(self: &Arc<Self>) {
         let me = Arc::downgrade(self);
-        self.prefs.on_change(move |key| {
+        self.prefs.on_change(move |k| {
             let Some(me) = me.upgrade() else { return };
-            match key {
+            match k {
                 key::WATCHING => {
                     me.set_check(WATCH, me.prefs.is_watching());
                     me.status_idle();
@@ -262,19 +278,29 @@ impl TrayUi {
         });
     }
 
-    fn set_check(&self, index: usize, value: bool) {
-        if let Entry::Check { on, .. } = &mut self.st.lock().unwrap().entries[index] {
-            *on = value;
+    /// The menu entry with this label key.
+    fn with_entry(&self, key: &str, change: impl FnOnce(&mut Entry)) {
+        if let Some(e) = self.st.lock().unwrap().entries.iter_mut().find(|e| e.key() == Some(key)) {
+            change(e);
         }
         self.sync_menu();
     }
 
+    fn set_check(&self, key: &str, value: bool) {
+        self.with_entry(key, |e| {
+            if let Entry::Check { on, .. } = e {
+                *on = value;
+            }
+        });
+    }
+
     /// The front came or went (any thread): "Cerrar interfaz" follows.
     pub fn front_connected(&self, connected: bool) {
-        if let Entry::Item { enabled, .. } = &mut self.st.lock().unwrap().entries[CLOSE_FRONT] {
-            *enabled = connected;
-        }
-        self.sync_menu();
+        self.with_entry(CLOSE_FRONT, |e| {
+            if let Entry::Item { enabled, .. } = e {
+                *enabled = connected;
+            }
+        });
     }
 
     /// A line of the menu was chosen.
@@ -344,6 +370,11 @@ impl TrayUi {
         self.icons.lock().unwrap().entry(key.to_string()).or_insert_with(|| Arc::new(make())).clone()
     }
 
+    /// The idle download arrow.
+    fn arrow(&self) -> Arc<Vec<u8>> {
+        self.icon(ARROW_ICON, || instatray_icon::render_tray_arrow(TRAY_PX))
+    }
+
     /// "YouTube · Me at the zoo — 45% · 2.1 MB/s · quedan 0:12 · +2 en cola"
     fn tooltip(src: &dyn Source, pending: usize) -> String {
         if src.is_paused() && pending > 0 {
@@ -367,7 +398,7 @@ impl TrayUi {
         let s = j.snapshot();
         let mut sb = names::label(&j.link);
         if !s.title.trim().is_empty() {
-            _ = write!(sb, " · {}", names::shorten(&s.title, 50));
+            _ = write!(sb, " · {}", names::shorten(&s.title, TITLE_CHARS));
         }
         sb += " — ";
         sb += &s.progress_line(false);
@@ -426,19 +457,19 @@ impl Ui for TrayUi {
             None
         } else if pending == 1 {
             (pct >= 0).then(|| format!("{pct}%"))
-        } else if pending > 9 {
-            Some("9+".into())
+        } else if pending > BADGE_MAX {
+            Some(format!("{BADGE_MAX}+"))
         } else {
             Some(pending.to_string())
         };
-        let step = if pct < 0 { -1 } else { pct / 5 * 5 }; // 5% steps keep the icon cache small
-        let key = format!("{}:{}:{}", palette.name(), badge.as_deref().unwrap_or("null"), step);
+        let step = if pct < 0 { -1 } else { pct / FILL_STEP * FILL_STEP };
+        let key = format!("{}:{}:{}", palette.name(), badge.as_deref().unwrap_or("-"), step);
         let level = if step < 0 { -1.0 } else { step as f32 / 100.0 };
         // the macOS item is tinted to suit the bar when idle; Windows shows the aqua tile (a fixed arrow would
         // vanish on a light taskbar)
         let template = idle && !crate::platform::WINDOWS;
         let png = if template {
-            self.icon("ARROW", || instatray_icon::render_tray_arrow(TRAY_PX))
+            self.arrow()
         } else {
             self.icon(&key, || instatray_icon::render(TRAY_PX, palette, badge.as_deref(), level))
         };
@@ -462,7 +493,7 @@ impl Ui for TrayUi {
         let (Some(src), Some(b)) = (self.source.get(), self.backend.get()) else { return };
         {
             let s = self.st.lock().unwrap();
-            if s.last_tooltip_at.is_some_and(|at| at.elapsed().as_millis() < 900) {
+            if s.last_tooltip_at.is_some_and(|at| at.elapsed().as_millis() < TOOLTIP_EVERY_MS) {
                 return;
             }
         }
@@ -524,6 +555,12 @@ mod tests {
     }
 
     impl Source for Queue {
+        fn is_paused(&self) -> bool {
+            self.paused
+        }
+        fn tools_busy(&self) -> bool {
+            self.busy
+        }
         fn pending_count(&self) -> usize {
             self.pending
         }
@@ -536,32 +573,6 @@ mod tests {
         fn current(&self) -> Option<JobRef> {
             self.current.clone()
         }
-    }
-
-    /// Only the two flags the tray reads; the window's operations are never called here.
-    impl QueueHost for Queue {
-        fn queue_snapshot(&self) -> Vec<JobRef> {
-            self.current.iter().cloned().collect()
-        }
-        fn finished_snapshot(&self) -> Vec<JobRef> {
-            Vec::new()
-        }
-        fn tools_busy(&self) -> bool {
-            self.busy
-        }
-        fn move_job(&self, _: &JobRef, _: i32) {}
-        fn cancel(&self, _: &JobRef) {}
-        fn cancel_all(&self) {}
-        fn retry(&self, _: &JobRef) {}
-        fn remove(&self, _: &JobRef) {}
-        fn remove_finished(&self, _: &dyn Fn(&JobRef) -> bool) {}
-        fn is_paused(&self) -> bool {
-            self.paused
-        }
-        fn set_paused(&self, _: bool) {}
-        fn check_files(&self) {}
-        fn delete_files(&self, _: &JobRef) {}
-        fn redownload(&self, _: &JobRef) {}
     }
 
     /// The menu actions that ran, by name.
@@ -579,7 +590,7 @@ mod tests {
             close_front: act("close"),
             quit: act("quit"),
         };
-        let tray = TrayUi::new(Arc::new(Prefs::memory(crate::settings::Props::new())), actions);
+        let tray = TrayUi::new(Arc::new(Prefs::memory(crate::prefs::Props::new())), actions);
         tray.follow_prefs();
         let backend = Arc::new(Recorder::default());
         tray.install(backend.clone());
@@ -645,7 +656,7 @@ mod tests {
         wait_until("the actions", || done.lock().unwrap().len() == 2);
 
         // the watcher's switch: the choice changes, and the idle line says what to do instead
-        tray.activate(WATCH);
+        tray.activate(2); // "Vigilar portapapeles"
         wait_until("watching off", || !tray.prefs.is_watching());
         wait_until("the menu follows", || last_menu(&b)[2] == "[ ] Vigilar portapapeles");
         tray.status_idle();
@@ -657,7 +668,7 @@ mod tests {
         tray.prefs.set_notifications(false);
         assert_eq!(b.menus.lock().unwrap().len(), menus, "an unchanged menu is not sent again");
 
-        tray.status("Ya descargado: %s %s", &["YouTube".into(), "abc".into()]);
+        tray.status("Ya descargado: %s", &["YouTube abc".into()]);
         assert_eq!(last_menu(&b)[0], "Ya descargado: YouTube abc (off)");
         assert!(tray.toggle_menu());
     }

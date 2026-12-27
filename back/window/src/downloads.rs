@@ -1,11 +1,10 @@
-//! The downloads window's behaviour (ported from DownloadsWindow.java + the mouse half of JobRows.java): it shows the
-//! mirror of the back's state and turns clicks into requests. Pure rules live in view.rs; what the back answers
+//! The downloads window's behaviour: it shows the mirror of the back's state and turns clicks into requests. Pure rules live in view.rs; what the back answers
 //! lives in remote.rs; downloads.slint only paints.
 //!
 //! It refreshes every 500 ms while visible (a state round trip, nothing when hidden), and moves the progress bars
 //! every 40 ms only while a download row shows.
 
-use crate::frame::{self, on_yes, Answer, Sheet};
+use crate::frame::{self, on_yes, update, Sheet};
 use crate::mirror::Mirror;
 use crate::query_view;
 use crate::remote::Remote;
@@ -22,16 +21,19 @@ use instatray_shared::query::{QueryResult, Request, Sort};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(500);
+/// How long a line under the link field stays.
 const MESSAGE: Duration = Duration::from_secs(6);
+/// The files are checked every this many polls (3 s): a video moved or deleted meanwhile shows as gone.
+const CHECK_FILES_EVERY: u32 = 6;
 
-/// What the window remembers between reloads (what the user chose to see is the remote's `Query`, sent with each
-/// state).
+/// What the window remembers between reloads (what the user chose to see is the remote's `query::Request`, sent
+/// with each state).
+#[derive(Default)]
 struct State {
     selection: Selection,
     /// The ids the list shows, in order (the back's answer).
@@ -48,23 +50,6 @@ struct State {
     ticks: u32,
 }
 
-impl State {
-    fn new() -> State {
-        State {
-            selection: Selection::default(),
-            shown: Vec::new(),
-            site_values: Vec::new(),
-            author_values: Vec::new(),
-            details_for: None,
-            details_text: String::new(),
-            output_asked: false,
-            menu: Vec::new(),
-            menu_job: 0,
-            ticks: 0,
-        }
-    }
-}
-
 pub struct Downloads {
     pub ui: DownloadsWindow,
     remote: Arc<Remote>,
@@ -79,17 +64,30 @@ pub struct Downloads {
     anim: Timer,
     anim_start: Instant,
     message: Timer,
-    /// Ajustes and Acciones (other windows, opened by whoever owns this one) and what closing does.
-    pub on_settings: RefCell<Rc<dyn Fn()>>,
-    pub on_actions: RefCell<Rc<dyn Fn(u64)>>,
-    pub on_close: RefCell<Rc<dyn Fn()>>,
+    on_settings: Rc<dyn Fn()>,
+    on_actions: Rc<dyn Fn(u64)>,
+    on_close: Rc<dyn Fn()>,
+}
+
+/// What the downloads window asks of whoever owns it: Ajustes and a row's Acciones (other windows), and what
+/// closing it does. The default does nothing (previews, tests).
+pub struct Hooks {
+    pub settings: Rc<dyn Fn()>,
+    pub actions: Rc<dyn Fn(u64)>,
+    pub close: Rc<dyn Fn()>,
+}
+
+impl Default for Hooks {
+    fn default() -> Hooks {
+        Hooks { settings: Rc::new(|| {}), actions: Rc::new(|_| {}), close: Rc::new(|| {}) }
+    }
 }
 
 window_slot!(Downloads);
 
 impl Downloads {
     /// Builds the window (not shown) and wires it.
-    pub fn new(remote: &Arc<Remote>) -> Result<Rc<Downloads>, slint::PlatformError> {
+    pub fn new(remote: &Arc<Remote>, hooks: Hooks) -> Result<Rc<Downloads>, slint::PlatformError> {
         let ui = DownloadsWindow::new()?;
         frame::dress(&ui, remote.prefs());
         let rows = Rc::new(VecModel::<RowData>::default());
@@ -97,7 +95,7 @@ impl Downloads {
         let d = Rc::new(Downloads {
             ui,
             remote: remote.clone(),
-            st: RefCell::new(State::new()),
+            st: RefCell::new(State::default()),
             sheet: Sheet::default(),
             language: frame::Language::default(),
             rows,
@@ -107,9 +105,9 @@ impl Downloads {
             anim: Timer::default(),
             anim_start: Instant::now(),
             message: Timer::default(),
-            on_settings: RefCell::new(Rc::new(|| {})),
-            on_actions: RefCell::new(Rc::new(|_| {})),
-            on_close: RefCell::new(Rc::new(|| {})),
+            on_settings: hooks.settings,
+            on_actions: hooks.actions,
+            on_close: hooks.close,
         });
         d.wire();
         keep(&d);
@@ -119,9 +117,28 @@ impl Downloads {
     }
 
     fn wire(self: &Rc<Self>) {
+        self.wire_toolbar();
+        self.wire_list();
+        self.wire_footer();
+        on!(self, on_confirm_answered, |d, yes| d.sheet.answered(&d.ui, &d, yes));
+        // on_close hides it or ends the process
+        close_with!(self, CloseRequestResponse::KeepWindowShown);
+    }
+
+    /// The link field, Ajustes, the notice card, the chips, the search box and its menus.
+    fn wire_toolbar(self: &Rc<Self>) {
         on!(self, on_submit, |d| d.submit());
-        on!(self, on_open_settings, |d| (d.on_settings.borrow().clone())());
+        on!(self, on_open_settings, |d| (d.on_settings)());
+        on!(self, on_notice_accept, |d| {
+            d.remote.accept_notice();
+            d.reload();
+        });
+        on!(self, on_notice_dismiss, |d| {
+            d.remote.dismiss_notice();
+            d.reload();
+        });
         on!(self, on_chip_clicked, |d, i| d.set_filter(Filter::VALUES[i as usize]));
+        on!(self, on_chip_step, |d, delta| d.set_filter(view::chip_step(d.filter(), delta)));
         on!(self, on_search_edited, |d| d.change_query(|_| {}));
         on!(self, on_site_picked, |d, i| {
             let v = d.st.borrow().site_values.get(i as usize).copied();
@@ -139,63 +156,49 @@ impl Downloads {
             d.remote.prefs().set_sort(Sort::VALUES[i as usize]);
             d.change_query(|_| {});
         });
-        on!(self, on_notice_accept, |d| {
-            d.remote.accept_notice();
-            d.reload();
-        });
-        on!(self, on_notice_dismiss, |d| {
-            d.remote.dismiss_notice();
-            d.reload();
-        });
+    }
+
+    /// The rows: their buttons, the mouse, the keyboard and the context menu.
+    fn wire_list(self: &Rc<Self>) {
         on!(self, on_row_button, |d, row, which| d.row_button(row as usize, which));
-        on!(self, on_row_pressed, |d, row, shift, toggle| {
-            let shown = d.st.borrow().shown.clone();
-            d.st.borrow_mut().selection.press(&shown, row as usize, shift, toggle);
-            d.reload();
-        });
+        on!(self, on_row_pressed, |d, row, shift, toggle| d.select(|s, shown| s.press(
+            shown,
+            row as usize,
+            shift,
+            toggle
+        )));
         on!(self, on_row_double_clicked, |d, row| d.run_primary(d.job_at(row as usize)));
         on!(self, on_row_menu, |d, row, x, y| d.show_menu(row as usize, x, y));
         on!(self, on_menu_picked, |d, i| d.menu_picked(i as usize));
         on!(self, on_list_enter, |d| d.run_primary(d.first_selected()));
         on!(self, on_list_delete, |d| d.delete_selected());
         on!(self, on_list_move, |d, delta, extend| {
-            let shown = d.st.borrow().shown.clone();
-            let at = d.st.borrow_mut().selection.step(&shown, delta, extend);
-            d.reload();
-            if let Some(i) = at {
+            if let Some(i) = d.select(|s, shown| s.step(shown, delta, extend)) {
                 d.ui.invoke_scroll_to_row(i as i32);
             }
         });
-        on!(self, on_list_select_all, |d| {
-            let shown = d.st.borrow().shown.clone();
-            d.st.borrow_mut().selection.all(&shown);
-            d.reload();
-        });
+        on!(self, on_list_select_all, |d| d.select(Selection::all));
         on!(self, on_list_focused, |d| {
             // Tab brought the keyboard: something to act on, like a list control
-            let (empty, shown) = {
-                let st = d.st.borrow();
-                (st.selection.is_empty(), st.shown.clone())
-            };
-            if empty && !shown.is_empty() {
-                d.st.borrow_mut().selection.step(&shown, 1, false);
-                d.reload();
+            let first = |s: &mut Selection, shown: &[u64]| s.is_empty() && s.step(shown, 1, false).is_some();
+            if d.select(first) {
                 d.ui.invoke_scroll_to_row(0);
             }
         });
         on!(self, on_list_menu, |d| {
             let at = {
                 let st = d.st.borrow();
-                st.selection.first(&st.shown).and_then(|id| st.shown.iter().position(|&x| x == id))
+                st.selection.first_index(&st.shown)
             };
             if let Some(i) = at {
                 d.ui.invoke_scroll_to_row(i as i32);
                 d.ui.invoke_menu_for_row(i as i32);
             }
         });
-        on!(self, on_chip_step, |d, delta| {
-            d.set_filter(view::chip_step(d.filter(), delta));
-        });
+    }
+
+    /// The watch switch, the folder, the chip's actions and Detalles.
+    fn wire_footer(self: &Rc<Self>) {
         on!(self, on_footer_action, |d, i| {
             let actions = view::footer(d.filter());
             if let Some(a) = actions.get(i as usize) {
@@ -213,9 +216,6 @@ impl Downloads {
             d.remote.copy(&text);
         });
         on!(self, on_close_details, |d| d.footer_action(FooterAction::DETAILS));
-        on!(self, on_confirm_answered, |d, yes| d.sheet.answered(&d.ui, &d, yes));
-        // on_close hides it or ends the process
-        close_with!(self, CloseRequestResponse::KeepWindowShown);
     }
 
     // ---------------------------------------------------------------- showing
@@ -223,7 +223,7 @@ impl Downloads {
     /// Shows the window on the "Todas" chip and starts polling.
     pub fn show(self: &Rc<Self>) {
         self.set_filter(Filter::ALL);
-        if !frame::show(&self.ui, "the window") {
+        if !frame::show(&self.ui, "the downloads window") {
             return;
         }
         self.visible.set(true);
@@ -254,10 +254,19 @@ impl Downloads {
         let _ = self.ui.show();
         self.set_filter(f);
         if let Some(i) = select {
-            let shown = self.st.borrow().shown.clone();
-            self.st.borrow_mut().selection.press(&shown, i as usize, false, false);
-            self.reload();
+            self.select(|s, shown| s.press(shown, i as usize, false, false));
         }
+    }
+
+    /// Changes the selection against the rows shown, then shows it.
+    fn select<R>(&self, change: impl FnOnce(&mut Selection, &[u64]) -> R) -> R {
+        let r = {
+            let mut st = self.st.borrow_mut();
+            let st = &mut *st;
+            change(&mut st.selection, &st.shown)
+        };
+        self.reload();
+        r
     }
 
     fn tick(&self) {
@@ -267,7 +276,7 @@ impl Downloads {
             st.ticks += 1;
             st.ticks
         };
-        if n % 6 == 0 {
+        if n % CHECK_FILES_EVERY == 0 {
             self.remote.check_files(); // a video moved or deleted meanwhile shows as gone, with Reintentar
         }
     }
@@ -510,8 +519,7 @@ impl Downloads {
         }
         self.ui.set_details_text(text.clone().into());
         // keep scrolled to the end while it streams; a new row starts at the top
-        let end = (self.ui.get_details_view_height() - self.ui.get_details_content_height() - 12.0).min(0.0);
-        self.ui.set_details_scroll(if same_row { end } else { 0.0 });
+        self.ui.set_details_scroll(if same_row { self.ui.get_details_end() } else { 0.0 });
         let mut st = self.st.borrow_mut();
         st.details_for = id;
         st.details_text = text;
@@ -543,7 +551,7 @@ impl Downloads {
         let r = &self.remote;
         match a {
             Action::CANCEL => r.cancel(j.id),
-            Action::TOP => r.move_job(j.id, None),
+            Action::TOP => r.move_to_top(j.id),
             Action::REMOVE => r.remove(j.id),
             Action::PLAY | Action::REVEAL => {
                 let Some(file) = j.files.first() else { return };
@@ -555,21 +563,27 @@ impl Downloads {
                 } else if a == Action::PLAY {
                     r.open(file);
                 } else {
-                    r.reveal(Path::new(file));
+                    r.reveal(file);
                 }
             }
             Action::OPEN_PAGE => r.open(if j.page.is_empty() { &j.link.url } else { &j.page }),
             Action::RETRY => r.retry(j.id),
             Action::DELETE => {
                 let id = j.id;
-                self.confirm(view::remove_question(&[j]), true, on_yes(move |d: &Downloads| d.remote.remove(id)));
+                self.sheet.ask(
+                    &self.ui,
+                    view::remove_question(&[j]),
+                    true,
+                    on_yes(move |d: &Downloads| d.remote.remove(id)),
+                );
             }
             Action::DELETE_FILE => {
                 let id = j.id;
                 let delete = on_yes(move |d: &Downloads| d.remote.delete_files(id));
-                self.confirm(view::delete_file_question(j), false, delete);
+                self.sheet.ask(&self.ui, view::delete_file_question(j), false, delete);
+                // Enter answers No
             }
-            Action::ACTIONS => (self.on_actions.borrow().clone())(j.id),
+            Action::ACTIONS => (self.on_actions)(j.id),
         }
         self.reload();
     }
@@ -586,7 +600,8 @@ impl Downloads {
         }
         let refs: Vec<&Row> = jobs.iter().collect();
         let ids: Vec<u64> = jobs.iter().map(|j| j.id).collect();
-        self.confirm(
+        self.sheet.ask(
+            &self.ui,
             view::remove_question(&refs),
             true,
             on_yes(move |d: &Downloads| {
@@ -600,7 +615,8 @@ impl Downloads {
     fn footer_action(&self, a: FooterAction) {
         match a {
             FooterAction::PAUSE => self.remote.set_paused(!self.remote.paused()),
-            FooterAction::CANCEL_ALL => self.confirm(
+            FooterAction::CANCEL_ALL => self.sheet.ask(
+                &self.ui,
                 view::question(t("¿Cancelar la descarga actual y quitar las que esperan?"), "", String::new()),
                 true,
                 on_yes(|d: &Downloads| d.remote.cancel_all()),
@@ -613,12 +629,12 @@ impl Downloads {
             FooterAction::DELETE_ALL_FAILED => self.remove_all(
                 |j| Filter::FAILED.matches(j.status),
                 lang::key("¿Quitar de la lista las %d descargas fallidas?"),
-                "",
+                None,
             ),
             FooterAction::REMOVE_ALL_DONE => self.remove_all(
                 |j| j.status == Status::DONE,
                 lang::key("¿Quitar de la lista las %d descargas listas?"),
-                lang::key("Los videos se quedan en tu carpeta."),
+                Some(lang::key("Los videos se quedan en tu carpeta.")),
             ),
             FooterAction::DETAILS => {
                 let p = self.remote.prefs();
@@ -634,20 +650,14 @@ impl Downloads {
         self.remote.with_mirror(|m| ids.into_iter().filter(|id| m.job(*id).is_some_and(&which)).collect())
     }
 
-    /// question: Spanish key with one %d; detail: Spanish key ("" for none).
-    fn remove_all(&self, which: impl Fn(&Row) -> bool, question: &str, detail: &str) {
+    /// question: Spanish key with one %d; detail: Spanish key.
+    fn remove_all(&self, which: impl Fn(&Row) -> bool, question: &str, detail: Option<&str>) {
         let ids = self.shown_where(which);
         if ids.is_empty() {
             return;
         }
-        let detail = if detail.is_empty() { String::new() } else { t(detail) };
-        let q = view::question(lang::f(question, &[&ids.len()]), "", detail);
-        self.confirm(q, true, on_yes(move |d: &Downloads| d.remote.remove_finished(&ids)));
-    }
-
-    /// The yes/no sheet; `yes_default` false = Enter answers No (questions that delete files).
-    fn confirm(&self, question: crate::Question, yes_default: bool, answer: Answer<Downloads>) {
-        self.sheet.ask(&self.ui, question, yes_default, answer);
+        let q = view::question(lang::f(question, &[&ids.len()]), "", detail.map(t).unwrap_or_default());
+        self.sheet.ask(&self.ui, q, true, on_yes(move |d: &Downloads| d.remote.remove_finished(&ids)));
     }
 
     // ---------------------------------------------------------------- the row's context menu
@@ -673,9 +683,9 @@ impl Downloads {
     fn menu_picked(&self, i: usize) {
         let (cmd, id) = {
             let st = self.st.borrow();
-            (st.menu.get(i).copied().unwrap_or(MenuCmd::None), st.menu_job)
+            (st.menu.get(i).copied(), st.menu_job)
         };
-        let Some(j) = self.remote.job(id) else { return };
+        let (Some(cmd), Some(j)) = (cmd, self.remote.job(id)) else { return };
         match cmd {
             MenuCmd::Act(a) => self.run(a, &j),
             MenuCmd::CopyLink => self.remote.copy(&j.link.url),
@@ -687,7 +697,7 @@ impl Downloads {
                 }
                 self.reload();
             }
-            MenuCmd::None => {}
+            MenuCmd::Separator => {}
         }
     }
 }
@@ -699,7 +709,6 @@ fn row_data(j: &Row, queue_position: usize, now: i64, tools_busy: bool, selected
     let (mark, subtitle) = view::subtitle(j, queue_position, now, tools_busy);
     let (secondary, dismiss) = (view::secondary(j), view::dismiss(j));
     RowData {
-        id: j.id as i32,
         title: view::title(j).into(),
         subtitle: subtitle.into(),
         mark,
@@ -753,19 +762,6 @@ fn site_menu(chosen: Option<Site>, found: &[(Site, usize)]) -> (Vec<Option<Site>
 
 fn author_menu(chosen: &str, found: &[(String, usize)]) -> (Vec<String>, Vec<MenuEntry>, String) {
     count_menu(&String::new(), &t("Todos los autores"), &chosen.to_string(), found, Clone::clone)
-}
-
-/// A list property differs from these values: a new model always counts as a change (models compare by identity),
-/// and every change repaints the whole window, so the 500 ms poll replaces only what changed.
-fn changed<T: Clone + PartialEq + 'static>(current: &ModelRc<T>, new: &[T]) -> bool {
-    current.row_count() != new.len() || current.iter().zip(new).any(|(a, b)| a != *b)
-}
-
-/// Sets a list property (through `set`) only when it changed.
-fn update<T: Clone + PartialEq + 'static>(current: &ModelRc<T>, new: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
-    if changed(current, &new) {
-        set(ModelRc::new(VecModel::from(new)));
-    }
 }
 
 #[cfg(test)]

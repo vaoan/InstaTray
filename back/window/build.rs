@@ -2,27 +2,17 @@
 // with the back) become a gettext catalog in OUT_DIR, which Slint embeds for the @tr("…")
 // strings the .slint files use. Spanish is the source language, so it needs no catalog. Texts with placeholders
 // (%s, %d) are never written with @tr: Rust fills them in (lang::f) and passes the result as a property.
-use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::{env, fs, path::Path};
 
+// lang_tables() / lang_lines(): the tables as the back's build.rs reads them (a Spanish text twice fails the build)
+include!("../shared/lang_tables.rs");
+
 fn main() {
-    let tables = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lang/en");
-    println!("cargo:rerun-if-changed={}", tables.display());
-    let mut files: Vec<_> = fs::read_dir(&tables).expect("lang/en").flatten().map(|e| e.path()).collect();
-    files.sort();
     let mut po = String::from("msgid \"\"\nmsgstr \"\"\n\"Content-Type: text/plain; charset=UTF-8\\n\"\n\n");
-    let mut seen = HashSet::new();
-    for f in files.iter().filter(|p| p.extension().is_some_and(|e| e == "tsv")) {
-        println!("cargo:rerun-if-changed={}", f.display());
-        for line in fs::read_to_string(f).expect("tsv").lines() {
-            if line.trim().is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let Some((es, en)) = line.split_once('\t') else { continue };
-            if seen.insert(es.to_string()) {
-                _ = write!(po, "msgid \"{}\"\nmsgstr \"{}\"\n\n", quote(es), quote(en));
-            }
+    for text in lang_tables() {
+        for (es, en) in lang_lines(&text) {
+            _ = write!(po, "msgid \"{}\"\nmsgstr \"{}\"\n\n", quote(es), quote(en));
         }
     }
     let out = Path::new(&env::var("OUT_DIR").unwrap()).join("translations");

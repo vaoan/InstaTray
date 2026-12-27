@@ -8,6 +8,9 @@ final class Processes {
     private Processes() {
     }
 
+    /** How long a stopping tool gets, in seconds, before it (and then each child) is killed by force. */
+    private static final int GRACE_SECONDS = 3;
+
     /**
      * Stops the tool and its children and waits until they are really gone: a dying yt-dlp can still reopen its
      * .part file for the next fragment, so cleaning up earlier leaves the file behind.
@@ -18,11 +21,11 @@ final class Processes {
         children.forEach(ProcessHandle::destroy);
         p.destroy();
         try {
-            if (!p.waitFor(3, TimeUnit.SECONDS)) {
+            if (!p.waitFor(GRACE_SECONDS, TimeUnit.SECONDS)) {
                 children.forEach(ProcessHandle::destroyForcibly);
-                p.destroyForcibly().waitFor(3, TimeUnit.SECONDS);
+                p.destroyForcibly().waitFor(GRACE_SECONDS, TimeUnit.SECONDS);
             }
-            for (ProcessHandle c : children) c.onExit().get(3, TimeUnit.SECONDS);
+            for (ProcessHandle c : children) c.onExit().get(GRACE_SECONDS, TimeUnit.SECONDS);
         } catch (Exception ignored) {
         }
     }

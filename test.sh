@@ -1,6 +1,6 @@
 #!/bin/bash
 # Everything that keeps the code healthy, in one run; any failure makes the exit code non-zero.
-#   Rust (back/: engine, back, icons, window): rustfmt, the Slint formatter, clippy (pedantic, warnings are errors)
+#   Rust (back/: engine, shared, back, icons, window): rustfmt, the Slint formatter, clippy (pedantic, warnings are errors)
 #   for macOS and for Windows, then the tests, measured by cargo-llvm-cov against a floor of covered lines.
 #   Java: the engine library (core/, published for Unichat) with its plain-main tests (no JUnit: the build has no
 #   dependencies), the parity table the Rust engine is checked against (back/engine/tests/java_parity.tsv,
@@ -8,13 +8,13 @@
 #   every Spanish literal of the Rust sources and .slint files).
 #   Dependencies: cargo-machete (declared but unused) and cargo-deny (licences, RustSec advisories, sources).
 # A missing tool prints SKIP and the rest still runs (cargo, slint-lsp, cargo-llvm-cov, the Windows target,
-# cargo-machete, cargo-deny).
+# cargo-machete, cargo-deny, a JDK 21).
 set -uo pipefail
 cd "$(dirname "$0")"
 
 # Lines of Rust the tests must run (cargo llvm-cov, examples / previews / binaries' main / test files left out).
 # 80.27 % reached on 2026-12-27: raise it with the tests, never lower it to make a change pass.
-COVERAGE_FLOOR=80
+COVERAGE_FLOOR=84
 COVERAGE_IGNORE='(examples/|/bin/|src/main\.rs|src/preview\.rs|ui_tests\.rs|fetch_test\.rs|lang_check\.rs|/tests/)'
 
 JDK="${JAVA_HOME:-/opt/homebrew/opt/openjdk}"
@@ -40,11 +40,8 @@ results() {
     grep -E '^(test result|error|failures|---- )|FAILED|panicked|TOTAL'
 }
 
-CARGO="$(command -v cargo || true)"
-[ -z "$CARGO" ] && [ -x /opt/homebrew/opt/rustup/bin/cargo ] && CARGO=/opt/homebrew/opt/rustup/bin/cargo
+. back/cargo-env.sh # CARGO, PATH, windows_target
 if [ -n "$CARGO" ]; then
-    export PATH="$(dirname "$CARGO"):$HOME/.cargo/bin:$PATH" # rustup's cargo finds rustc next to it
-
     step rustfmt in_back cargo fmt --all --check
 
     # Slint: slint-lsp has no --check, so each file is formatted to stdout and compared
@@ -62,7 +59,7 @@ if [ -n "$CARGO" ]; then
     fi
 
     step "clippy macOS" in_back cargo clippy -q --workspace --all-targets -- -D warnings
-    if rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-gnu; then
+    if windows_target; then
         step "clippy Windows" in_back cargo clippy -q --workspace --all-targets --target x86_64-pc-windows-gnu \
             -- -D warnings
     else
@@ -114,25 +111,29 @@ else
     echo "SKIP Rust: no cargo"
 fi
 
-# the engine library: on its own, it depends on nothing else here (compiled once with its tests and JavaParity)
-step "javac core" "$JDK/bin/javac" --release 21 -d "$CORE_OUT" core/src/instatray/core/*.java \
-    core/test/instatray/core/*.java back/engine/tests/JavaParity.java
-for f in core/test/instatray/core/*Test.java; do
-    step "$(basename "$f" .java)" "$JDK/bin/java" -cp "$CORE_OUT" "instatray.core.$(basename "$f" .java)"
-done
+if [ -x "$JDK/bin/javac" ]; then
+    # the engine library: on its own, it depends on nothing else here (compiled once with its tests and JavaParity)
+    step "javac core" "$JDK/bin/javac" --release 21 -d "$CORE_OUT" core/src/instatray/core/*.java \
+        core/test/instatray/core/*.java back/engine/tests/JavaParity.java
+    for f in core/test/instatray/core/*Test.java; do
+        step "$(basename "$f" .java)" "$JDK/bin/java" -cp "$CORE_OUT" "instatray.core.$(basename "$f" .java)"
+    done
 
-# the Rust engine's parity table (java_parity.rs checks Rust against it): regenerated from the Java library, it must
-# equal the committed one, else the two engines drifted (or the table wasn't regenerated after a Java change)
-PARITY=back/engine/tests/java_parity.tsv
-parity_same() {
-    "$JDK/bin/java" -cp "$CORE_OUT" instatray.core.JavaParity "$PARITY" | cmp -s - "$PARITY" \
-        || { echo "java_parity.tsv differs from what the Java library answers (see JavaParity.java to regenerate it)"
-             return 1; }
-}
-step "java parity" parity_same
+    # the Rust engine's parity table (java_parity.rs checks Rust against it): regenerated from the Java library, it
+    # must equal the committed one, else the two engines drifted (or the table wasn't regenerated after a Java change)
+    PARITY=back/engine/tests/java_parity.tsv
+    parity_same() {
+        "$JDK/bin/java" -cp "$CORE_OUT" instatray.core.JavaParity "$PARITY" | cmp -s - "$PARITY" \
+            || { echo "java_parity.tsv differs from what the Java library answers (see JavaParity.java to regenerate it)"
+                 return 1; }
+    }
+    step "java parity" parity_same
 
-# every Spanish literal has its English line (one source file, run without a separate javac)
-step LangTest "$JDK/bin/java" test/LangTest.java
+    # every Spanish literal has its English line (one source file, run without a separate javac)
+    step LangTest "$JDK/bin/java" test/LangTest.java
+else
+    echo "SKIP Java (core/ tests, java parity, LangTest): no JDK at $JDK (brew install openjdk, or set JAVA_HOME)"
+fi
 
 [ $failed -eq 0 ] && echo "ALL OK" || echo "SOMETHING FAILED"
 exit $failed

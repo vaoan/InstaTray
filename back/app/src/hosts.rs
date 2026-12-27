@@ -1,11 +1,11 @@
-//! What the front can ask the back, split by who asks (port of `QueueHost`, `IntakeHost`, `ActionsHost` and SetupHost):
-//! the queue, the links coming in, Acciones and Ajustes. The channel (backlink.rs) only forwards to these, so
-//! tests drive it with stubs.
+//! What the front can ask the back, split by who asks (port of `QueueHost`, `IntakeHost`, `ActionsHost` and
+//! `SetupHost`): the queue, the links coming in, Acciones and Ajustes. The channel (backlink.rs) only forwards to
+//! these, so tests drive it with stubs. Their answers' data are the shared crate's replies.rs (`crate::replies`).
 
 use crate::job::{JobRef, Notice};
 use crate::message::Message;
-use instatray_shared::replies::AutostartStatus;
-pub use instatray_shared::replies::{AudioOutcome, AudioResult, CookieRow, Freed, Inspection, Residue};
+use crate::replies::AutostartStatus;
+use crate::replies::{AudioResult, CookieRow, Freed, Inspection, Residue};
 
 /// A callback the back calls once, from any thread.
 pub type Once<T> = Box<dyn FnOnce(T) + Send>;
@@ -61,8 +61,8 @@ pub trait QueueHost: Send + Sync {
 
 /// How links get in: typed or pasted into the window, or seen on the clipboard and left for the user to decide.
 pub trait IntakeHost: Send + Sync {
-    /// Downloads every link in text (like the clipboard, re-downloads allowed); calls `on_nothing_found` if none.
-    fn submit(&self, text: &str, on_nothing_found: Once<()>);
+    /// Downloads every link in text (like the clipboard, re-downloads allowed); false when it had none.
+    fn submit(&self, text: &str) -> bool;
     /// Links the clipboard watcher did not download.
     fn notice(&self) -> Option<Notice>;
     fn accept_notice(&self);

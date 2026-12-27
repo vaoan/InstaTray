@@ -14,6 +14,10 @@ public final class Progress {
 
     /** yt-dlp progress-template lines: "PROG downloaded_bytes total_bytes speed eta". */
     public static final String PREFIX = "PROG ";
+    /** yt-dlp's line for each file it starts writing: "[download] Destination: /path". */
+    static final String DESTINATION = "[download] Destination:";
+    /** Shares of the bar for the two files of a "video+audio" format: the video is by far the larger one. */
+    private static final double VIDEO_SHARE = 0.9, AUDIO_SHARE = 0.1;
 
     /** One reading: fraction 0..1 or -1 while unknown; speed and eta formatted for people, "" when unknown. */
     public record Update(double fraction, String speed, String eta) {}
@@ -42,7 +46,7 @@ public final class Progress {
             if (total <= 0) return -1;
             double frac = Math.min(1, done / total);
             int idx = Math.max(0, part);
-            double overall = parts == 2 ? (idx == 0 ? frac * 0.9 : 0.9 + frac * 0.1) : frac;
+            double overall = parts == 2 ? (idx == 0 ? frac * VIDEO_SHARE : VIDEO_SHARE + frac * AUDIO_SHARE) : frac;
             best = Math.max(best, overall); // never backwards (concurrent fragments report out of order)
             return best;
         } catch (NumberFormatException e) {
@@ -54,7 +58,7 @@ public final class Progress {
     public void onLine(String line) {
         Matcher m = FORMATS.matcher(line);
         if (m.find()) parts = m.group(1).contains("+") ? 2 : 1;
-        if (line.startsWith("[download] Destination:")) {
+        if (line.startsWith(DESTINATION)) {
             part++;
             if (parts == 1) best = -1; // the next item of a list starts from zero; a video's audio part continues
         }
@@ -95,7 +99,7 @@ public final class Progress {
         return h > 0 ? String.format(Locale.ROOT, "%d:%02d:%02d", h, m, sec) : String.format(Locale.ROOT, "%d:%02d", m, sec);
     }
 
-    static double parseOr(String s, double fallback) {
+    private static double parseOr(String s, double fallback) {
         try {
             return Double.parseDouble(s);
         } catch (NumberFormatException e) {

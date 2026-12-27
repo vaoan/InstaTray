@@ -5,10 +5,11 @@
 //! - borrados/borrado/missing: finished downloads whose file is gone;
 //! - @name / @"two words": posted by an author whose name contains it (several = any of them);
 //! - -word: rows that do NOT contain it; "two words": that exact phrase;
-//! - anything else: must appear in the title, link, file name, message or site (accents and case ignored).
+//! - anything else: must appear in the title, author, link (url and key), page, message (Spanish or translated), site
+//!   name or file name (accents and case ignored).
 //!
 //! Combined with the status chip and the window's two menus (one site, one author: `Menus`), which also get their
-//! choices from here (`Facets`).
+//! choices from here (`QueryResult::sites` / `authors`).
 
 use crate::job::{Filter, Row};
 use crate::names;
@@ -17,6 +18,7 @@ use instatray_engine::Site;
 use jiff::tz::TimeZone;
 use regex::Regex;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
 
@@ -108,7 +110,7 @@ impl Default for Request {
 }
 
 /// Most authors a menu lists (the most frequent; the chosen one always): the search box reaches the rest (@name).
-pub const MAX_AUTHORS: usize = 50;
+const MAX_AUTHORS: usize = 50;
 
 /// The answer (a state's "filtered", `wire::filtered` / `wire::read_filtered`). shown: the ids of the rows to
 /// list, in order; counts: per chip, with the search and menus applied; sites / authors: what each menu offers,
@@ -133,17 +135,13 @@ pub fn run(req: &Request, ordered: &[Row], now: i64) -> QueryResult {
     run_in(req, ordered, now, &time::local_zone())
 }
 
-pub fn run_in(req: &Request, ordered: &[Row], now: i64, zone: &TimeZone) -> QueryResult {
+fn run_in(req: &Request, ordered: &[Row], now: i64, zone: &TimeZone) -> QueryResult {
     let (status, menus) = (req.status, &req.menus);
     let p = parse(&req.text);
     let mut counts: HashMap<Filter, usize> = Filter::VALUES.iter().map(|f| (*f, 0)).collect();
     let mut shown = Vec::new();
     let mut sites: Vec<(Site, usize)> = Vec::new();
     let mut authors: Vec<(String, usize)> = Vec::new();
-    let tally = |list: &mut Vec<(String, usize)>, name: &str| match list.iter_mut().find(|(n, _)| n == name) {
-        Some(e) => e.1 += 1,
-        None => list.push((name.to_string(), 1)),
-    };
     for row in ordered {
         if !matches(&p, row, now, zone) {
             continue;
@@ -151,13 +149,10 @@ pub fn run_in(req: &Request, ordered: &[Row], now: i64, zone: &TimeZone) -> Quer
         let site_ok = menus.site.is_none_or(|s| s == row.link.site);
         let author_ok = menus.author.is_empty() || menus.author == row.author;
         if author_ok {
-            match sites.iter_mut().find(|(s, _)| *s == row.link.site) {
-                Some(e) => e.1 += 1,
-                None => sites.push((row.link.site, 1)),
-            }
+            tally(&mut sites, row.link.site);
         }
         if site_ok && row.has_author() {
-            tally(&mut authors, &row.author);
+            tally(&mut authors, row.author.clone());
         }
         if !site_ok || !author_ok {
             continue;
@@ -182,6 +177,14 @@ pub fn run_in(req: &Request, ordered: &[Row], now: i64, zone: &TimeZone) -> Quer
     }
     authors.truncate(MAX_AUTHORS);
     QueryResult { shown, counts, sites, authors }
+}
+
+/// One more row for `item` in a menu's (item, count) list.
+fn tally<T: PartialEq>(list: &mut Vec<(T, usize)>, item: T) {
+    match list.iter_mut().find(|(i, _)| *i == item) {
+        Some(e) => e.1 += 1,
+        None => list.push((item, 1)),
+    }
 }
 
 /// The unfinished rows first as they came (queue order), then the finished ones in the chosen order.
@@ -291,7 +294,7 @@ fn matches(p: &Parsed, r: &Row, now: i64, zone: &TimeZone) -> bool {
 }
 
 /// [from, to) in epoch ms; hoy / ayer are local days of `zone`.
-pub fn range(s: Since, now: i64, zone: &TimeZone) -> (i64, i64) {
+fn range(s: Since, now: i64, zone: &TimeZone) -> (i64, i64) {
     const DAY: i64 = 24 * 3600 * 1000;
     let today = time::date_in(now, zone);
     let start = |d| time::start_of_day(d, zone).unwrap_or(now);
@@ -319,14 +322,13 @@ fn haystack(r: &Row) -> String {
         names::folder_name(r.link.site)
     );
     for f in &r.files {
-        let name = f.rsplit(['/', '\\']).next().unwrap_or(f);
         sb.push(' ');
-        sb.push_str(name);
+        sb.push_str(&names::file_name(Path::new(f)));
     }
     fold(&sb)
 }
 
-pub fn site(folded: &str) -> Option<Site> {
+fn site(folded: &str) -> Option<Site> {
     for s in Site::named() {
         if folded == fold(s.name()) || folded == compact(s.label()) || folded == compact(names::folder_name(*s)) {
             return Some(*s);

@@ -3,7 +3,6 @@ Instalando Python… (la cola espera)	Installing Python… (the queue waits)
 Preparando yt-dlp y gallery-dl…	Preparing yt-dlp and gallery-dl…
 Actualizando %s… (la cola espera)	Updating %s… (the queue waits)
 Instalando %s… (la cola espera)	Installing %s… (the queue waits)
-Instalando %s…	Installing %s…
 No se pudo instalar %s (mira el registro)	Could not install %s (see the log)
 Faltan herramientas — mira el registro	Tools missing — see the log
 Falta %s. Abre InstaTray de nuevo para instalarlo	%s is missing. Open InstaTray again to install it

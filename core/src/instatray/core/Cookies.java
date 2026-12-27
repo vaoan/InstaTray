@@ -31,7 +31,7 @@ public final class Cookies {
         for (Path p : files) {
             if (site.matchesCookieFile(lowerName(p))) return p;
         }
-        return generalExport(files, List.of(Site.values()), site.domainArray());
+        return generalExport(files, List.of(Site.values()), site.domains().toArray(String[]::new));
     }
 
     /**
@@ -70,12 +70,12 @@ public final class Cookies {
     /** The domains whose cookies a link's download may use: the site's, or the URL's registrable domain. */
     public static String[] domainsFor(Link link) {
         return link.site().isCatchAll()
-                ? new String[]{Links.baseDomain(Links.host(link.url()))} : link.site().domainArray();
+                ? new String[]{Links.baseDomain(Links.host(link.url()))} : link.site().domains().toArray(String[]::new);
     }
 
     /** Writes a Netscape cookie file with only the site's cookies. */
     public static void writeSite(Path src, Path dst, Site site) throws IOException {
-        writeDomain(src, dst, site.domainArray());
+        writeDomain(src, dst, site.domains().toArray(String[]::new));
     }
 
     /** Writes a Netscape cookie file with only the cookies of these domains (and their subdomains). */
@@ -94,9 +94,14 @@ public final class Cookies {
         if (domain.startsWith("#httponly_")) domain = domain.substring("#httponly_".length());
         if (domain.startsWith(".")) domain = domain.substring(1);
         for (String d : domains) {
-            if (domain.equals(d) || domain.endsWith("." + d)) return true;
+            if (isDomainOrSub(domain, d)) return true;
         }
         return false;
+    }
+
+    /** True if the host is the domain or one of its subdomains ("m.youtube.com" for "youtube.com", not "notyoutube.com"). */
+    static boolean isDomainOrSub(String host, String domain) {
+        return host.equals(domain) || host.endsWith("." + domain);
     }
 
     /** A cookie line (not a comment, except the "#HttpOnly_" prefix browsers use). */

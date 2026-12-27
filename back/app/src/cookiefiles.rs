@@ -2,8 +2,8 @@
 //! one in Downloads that names the site. (Port of CookieFiles.java.) The first look into Downloads may trigger
 //! the macOS privacy prompt: never from a thread that answers the window right away.
 
-use crate::hosts::CookieRow;
 use crate::prefs::Prefs;
+use crate::replies::CookieRow;
 use instatray_engine::fetch::Request;
 use instatray_engine::{cookies, Link, Quality, Site};
 use std::path::PathBuf;
@@ -21,12 +21,12 @@ impl CookieFiles {
     }
 
     /// The file picked for the site in Ajustes, while it still exists.
-    pub fn chosen(&self, site: Site) -> Option<PathBuf> {
+    fn chosen(&self, site: Site) -> Option<PathBuf> {
         self.prefs.chosen_cookies(site).filter(|p| p.is_file())
     }
 
     /// The site's cookies.
-    pub fn of(&self, site: Site) -> Option<PathBuf> {
+    fn of(&self, site: Site) -> Option<PathBuf> {
         self.chosen(site).or_else(|| cookies::find(&self.downloads, site))
     }
 

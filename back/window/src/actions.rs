@@ -1,9 +1,9 @@
-//! "Acciones" of one download (ported from ActionsDialog.java): watch it, whether its file is still where it was
+//! "Acciones" of one download: watch it, whether its file is still where it was
 //! saved, its sound, its quality against Ajustes and the site today, and — when the file is there and the quality
 //! differs — delete it and download it again. What it says is `actions_view.rs`; actions.slint paints it.
 
 use crate::actions_view as av;
-use crate::frame::{self, on_yes, Answer, Sheet};
+use crate::frame::{self, on_yes, Sheet};
 use crate::remote::Remote;
 use crate::ActionsWindow;
 use crate::{placement, view};
@@ -13,7 +13,7 @@ use instatray_shared::names;
 use instatray_shared::replies::{AudioOutcome, AudioResult, Inspection};
 use slint::{CloseRequestResponse, ComponentHandle};
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -28,48 +28,58 @@ struct State {
     generation: u64,
 }
 
+impl State {
+    /// What is known of a download just shown: nothing yet.
+    fn new(job: Row, generation: u64) -> State {
+        State { job, shown: None, sound: None, extracting: false, generation }
+    }
+}
+
 pub struct Actions {
     pub ui: ActionsWindow,
     remote: Arc<Remote>,
     st: RefCell<State>,
     sheet: Sheet<Actions>,
-    pub on_close: RefCell<Rc<dyn Fn()>>,
+    /// What closing does (the owner lets it go).
+    on_close: Rc<dyn Fn()>,
 }
 
 window_slot!(Actions);
 
 impl Actions {
-    /// Builds the window for a download (not shown); None when the back doesn't list it any more.
-    pub fn new(remote: &Arc<Remote>, job: u64) -> Option<Result<Rc<Actions>, slint::PlatformError>> {
-        let job = remote.job(job)?;
-        let ui = match ActionsWindow::new() {
-            Ok(ui) => ui,
-            Err(e) => return Some(Err(e)),
-        };
+    /// Builds the window for a download (not shown); None when the back doesn't list it any more. `on_close`:
+    /// what closing it does.
+    pub fn new(
+        remote: &Arc<Remote>,
+        job: u64,
+        on_close: Rc<dyn Fn()>,
+    ) -> Result<Option<Rc<Actions>>, slint::PlatformError> {
+        let Some(job) = remote.job(job) else { return Ok(None) };
+        let ui = ActionsWindow::new()?;
         frame::dress(&ui, remote.prefs());
         let a = Rc::new(Actions {
             ui,
             remote: remote.clone(),
-            st: RefCell::new(State { job, shown: None, sound: None, extracting: false, generation: 0 }),
+            st: RefCell::new(State::new(job, 0)),
             sheet: Sheet::default(),
-            on_close: RefCell::new(Rc::new(|| {})),
+            on_close,
         });
         a.wire();
         keep(&a);
         remote.on_state("actions", || with(|a| a.reload()));
         a.render();
-        Some(Ok(a))
+        Ok(Some(a))
     }
 
     fn wire(self: &Rc<Self>) {
         on!(self, on_watch, |a| {
             if let Some(f) = a.present_file() {
-                a.remote.open(&f);
+                a.remote.open(&f.to_string_lossy());
             }
         });
         on!(self, on_reveal, |a| {
             if let Some(f) = a.present_file() {
-                a.remote.reveal(Path::new(&f));
+                a.remote.reveal(&f.to_string_lossy());
             }
         });
         on!(self, on_extract, |a| a.extract());
@@ -86,7 +96,7 @@ impl Actions {
         {
             let mut st = self.st.borrow_mut();
             let generation = st.generation + 1;
-            *st = State { job: j, generation, shown: None, sound: None, extracting: false };
+            *st = State::new(j, generation);
         }
         self.sheet.drop_question(&self.ui);
         self.render();
@@ -96,7 +106,7 @@ impl Actions {
     /// Asks the back about the file, shows the window.
     pub fn open(self: &Rc<Self>) {
         self.inspect();
-        if !frame::show(&self.ui, "Acciones") {
+        if !frame::show(&self.ui, "the Acciones window") {
             return;
         }
         self.ui.invoke_focus_keys();
@@ -150,7 +160,7 @@ impl Actions {
         ui.set_setting_quality(q.setting.into());
         ui.set_setting_help(q.setting_help.into());
         ui.set_planned_quality(q.planned.into());
-        ui.set_can_watch(exists);
+        ui.set_file_there(exists);
         ui.set_can_delete(exists && finished);
         ui.set_can_extract(exists && finished && !st.extracting);
         ui.set_sound_help(
@@ -163,9 +173,9 @@ impl Actions {
     }
 
     /// The file, when the back said it is there.
-    fn present_file(&self) -> Option<String> {
+    fn present_file(&self) -> Option<PathBuf> {
         let st = self.st.borrow();
-        st.shown.as_ref().filter(|i| i.exists).and_then(|i| i.file.as_ref()).map(|f| f.to_string_lossy().into_owned())
+        st.shown.as_ref().filter(|i| i.exists).and_then(|i| i.file.clone())
     }
 
     /// A second click, with the audio already there, shows it in its folder.
@@ -186,7 +196,7 @@ impl Actions {
                 }
                 if r.outcome == AudioOutcome::ALREADY_THERE {
                     if let Some(f) = &r.file {
-                        a.remote.reveal(f);
+                        a.remote.reveal(&f.to_string_lossy());
                     }
                 }
                 {
@@ -211,13 +221,11 @@ impl Actions {
             &name,
             t("Se borra para siempre (no va a la Papelera) y se baja otra vez con la calidad de Ajustes."),
         );
-        self.confirm(
-            question,
-            on_yes(move |a: &Actions| {
-                a.remote.redownload(id);
-                (a.on_close.borrow().clone())();
-            }),
-        );
+        let answer = on_yes(move |a: &Actions| {
+            a.remote.redownload(id);
+            (a.on_close)();
+        });
+        self.sheet.ask(&self.ui, question, false, answer); // deletes the file: Enter answers No
     }
 
     /// For good, not to the Trash; the row stays in the list (shown as gone). The window then shows the file gone.
@@ -229,21 +237,20 @@ impl Actions {
             let st = self.st.borrow();
             (view::delete_file_question(&st.job), st.job.id)
         };
-        self.confirm(
-            question,
-            on_yes(move |a: &Actions| {
-                a.remote.delete_files(id);
-                a.inspect();
-            }),
+        let answer = on_yes(move |a: &Actions| {
+            a.remote.delete_files(id);
+            a.inspect();
+        });
+        self.sheet.ask(&self.ui, question, false, answer); // Enter answers No
+    }
+
+    /// As tall as its content, never taller than the screen (then it scrolls).
+    fn fit(&self) {
+        placement::fit_shown(
+            &self.ui,
+            self.ui.get_fit_height(),
+            self.ui.get_fit_width(),
+            ActionsWindow::set_height_cap,
         );
-    }
-
-    /// Both questions here delete files: Enter answers No.
-    fn confirm(&self, question: crate::Question, answer: Answer<Actions>) {
-        self.sheet.ask(&self.ui, question, false, answer);
-    }
-
-    pub fn fit(&self) {
-        placement::fit_shown(&self.ui, self.ui.get_fit_height(), 614.0, ActionsWindow::set_height_cap);
     }
 }

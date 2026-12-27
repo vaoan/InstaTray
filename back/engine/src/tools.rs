@@ -21,7 +21,8 @@ pub trait Tools {
 fn default_environment<T: Tools + ?Sized>(tools: &T) -> Vec<(String, String)> {
     let mut dirs: Vec<String> = Vec::new();
     for tool in [tools.yt_dlp(), tools.gallery_dl(), tools.ffmpeg()].into_iter().flatten() {
-        if let Some(parent) = Path::new(&tool).parent() {
+        // a bare name ("yt-dlp") has the parent "" here and none in Java: no entry (an empty one means ".")
+        if let Some(parent) = Path::new(&tool).parent().filter(|p| !p.as_os_str().is_empty()) {
             let d = parent.to_string_lossy().to_string();
             if !dirs.contains(&d) {
                 dirs.push(d);
@@ -70,5 +71,8 @@ mod tests {
         assert!(env.contains(&("PYTHONUTF8".to_string(), "1".to_string())));
         assert!(env.contains(&("PYTHONIOENCODING".to_string(), "utf-8".to_string())));
         assert!(Only(None).environment().iter().any(|(k, v)| k == "PATH" && !v.starts_with(&*dir.to_string_lossy())));
+        let bare = Only(Some("yt-dlp".to_string())).environment();
+        let bare_path = &bare.iter().find(|(k, _)| k == "PATH").unwrap().1;
+        assert_eq!(bare_path, &std::env::var("PATH").unwrap_or_default(), "a bare name adds no folder");
     }
 }

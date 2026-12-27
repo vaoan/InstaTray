@@ -3,7 +3,6 @@ package instatray.core;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -19,12 +18,12 @@ final class Leftovers {
      * reused by the next run, even one at another quality, which mixed resolutions in one file.
      */
     static void deletePartials(List<String> destinations, int fragments, Fetch.Listener l) {
-        for (String d : copyOf(destinations)) {
+        for (String d : destinations) {
             for (String candidate : new String[]{d, d + ".part", d + ".ytdl", d + ".part.ytdl"}) {
                 try {
                     if (Files.deleteIfExists(Path.of(candidate))) l.log("Deleted partial " + candidate);
                 } catch (IOException | RuntimeException e) {
-                    l.log("ERROR deleting " + candidate + ": " + e);
+                    l.log("ERROR deleting " + candidate + ": " + e); // the JDK's words (Rust logs the system's)
                 }
             }
             int deleted = 0;
@@ -58,7 +57,7 @@ final class Leftovers {
     }
 
     /** Free space below this is "the disk is full" for a failure that doesn't say why. */
-    static final long MIN_FREE_BYTES = 512L * 1024 * 1024;
+    private static final long MIN_FREE_BYTES = 512L * 1024 * 1024;
 
     /**
      * A failure with this little space left is the disk's: a run needs room for its biggest file again (a fixup or a
@@ -68,10 +67,10 @@ final class Leftovers {
         return usableBytes >= 0 && usableBytes < Math.max(MIN_FREE_BYTES, biggestFile);
     }
 
-    /** lowOnSpace for the output folder and the files the run announced; false when the space can't be read. */
-    static boolean lowOnSpace(Path outDir, List<String> destinations) {
+    /** lowOnSpace for the output folder and the files the run worked on; false when the space can't be read. */
+    static boolean lowOnSpace(Path outDir, List<String> files) {
         long biggest = 0;
-        for (String d : copyOf(destinations)) {
+        for (String d : files) {
             for (String f : new String[]{d, d + ".part"}) {
                 try {
                     Path p = Path.of(f);
@@ -84,13 +83,6 @@ final class Leftovers {
             return lowOnSpace(Files.getFileStore(outDir).getUsableSpace(), biggest);
         } catch (IOException | RuntimeException e) {
             return false;
-        }
-    }
-
-    /** A copy of a list the output reader may still be adding to (a synchronized list). */
-    static List<String> copyOf(List<String> list) {
-        synchronized (list) {
-            return new ArrayList<>(list);
         }
     }
 }

@@ -2,6 +2,37 @@
 //! behaviour module for module. Finds video links in text (`links`), picks cookie files (`cookies`), asks the tools'
 //! libraries about other URLs (`probe`) and downloads with yt-dlp or gallery-dl (`fetch`).
 
+/// An enum of Java-style constants: the variants, `values()` (every one, in declaration order: Java's `values()`),
+/// `name()` (the constant's name, as saved in jobs and settings) and `from_name` (Java's `valueOf`, None for an
+/// unknown name), all from one list.
+macro_rules! named_enum {
+    ($(#[$attr:meta])* pub enum $name:ident { $($(#[$vattr:meta])* $variant:ident,)+ }) => {
+        $(#[$attr])*
+        pub enum $name {
+            $($(#[$vattr])* $variant,)+
+        }
+
+        impl $name {
+            /// Every value, in declaration order (Java's `values()`).
+            pub fn values() -> &'static [$name] {
+                &[$($name::$variant),+]
+            }
+
+            /// The constant's name ("`OTHER_GALLERY`"), as saved in jobs and settings.
+            pub fn name(&self) -> &'static str {
+                match self {
+                    $($name::$variant => stringify!($variant),)+
+                }
+            }
+
+            /// The value with this exact name (Java's `valueOf`), or None.
+            pub fn from_name(name: &str) -> Option<$name> {
+                Self::values().iter().copied().find(|v| v.name() == name)
+            }
+        }
+    };
+}
+
 pub mod cancel;
 mod commands;
 mod cookie_copy;
@@ -12,6 +43,8 @@ pub mod fetch;
 mod fetch_output;
 #[cfg(test)]
 mod fetch_test;
+#[cfg(test)]
+mod java_parity;
 mod jre;
 mod leftovers;
 pub mod link;
@@ -36,10 +69,6 @@ pub use progress::Progress;
 pub use quality::Quality;
 pub use site::Site;
 pub use tools::Tools;
-
-pub fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
-}
 
 #[cfg(test)]
 pub(crate) mod test_support {

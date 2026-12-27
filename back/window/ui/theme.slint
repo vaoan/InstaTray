@@ -1,5 +1,6 @@
-// The Liquid Glass look (macOS 26 style), ported from Theme.java and Glass.java. The two palettes come from Rust
-// (theme.rs, where they are tested); the glass surfaces' own shades are here, keyed by Theme.dark.
+// The Liquid Glass look (macOS 26 style). The two palettes come from Rust (theme.rs, where their contrast is
+// tested, glass shades included); the decorative shades that carry no text or control state are here, keyed by
+// Theme.dark.
 
 import { Palette as Std } from "std-widgets.slint";
 
@@ -17,7 +18,14 @@ export struct Colors {
     button: color,
     button-border: color,
     button-text: color,
-    chip-on-text: color,
+    // the glass shades whose contrast theme.rs tests: alpha included
+    chip-off: color,
+    field: color,
+    field-rim: color,
+    selection: color,
+    focus: color,
+    track: color,
+    bar: color,
 }
 
 // Ajustes → Apariencia → Tema (theme.rs sets it from the "appearance" pref).
@@ -31,8 +39,8 @@ export global Theme {
     out property <bool> system-dark: Std.color-scheme == ColorScheme.dark;
     out property <bool> dark: mode == ThemeMode.system ? system-dark : mode == ThemeMode.dark;
     out property <Colors> c: dark ? dark-colors : light-colors;
-    // "Menlo" / "Consolas": Detalles shows the tools' output in a fixed-width font
-    in property <string> mono-family: "Menlo";
+    // "Menlo" / "Consolas" (theme.rs): Detalles shows the tools' output in a fixed-width font
+    in property <string> mono-family;
 }
 
 // The sizes of everything the app paints.
@@ -47,36 +55,32 @@ export global Fonts {
     out property <length> mono: 11px;
 }
 
-// The glass surfaces and controls, light and dark (ported from Glass.java).
+// How strongly light passes through a glass shape (widgets.slint's Sheen): the sheen on its top half and its rim's
+// top and bottom, as alphas 0..255.
+export struct SheenLevels {
+    sheen: float,
+    rim-top: float,
+    rim-bottom: float,
+}
+
+// The glass surfaces and controls, light and dark.
 export global Glass {
-    // theme.rs's palettes (their contrast is tested there)
-    out property <color> accent: Theme.c.accent;
     // toolbar ("chrome"): frosted, a highlight on its top edge and a hairline under it
     out property <brush> chrome: Theme.dark ? @linear-gradient(180deg, #2C2C30 0%, #232326 100%) : @linear-gradient(180deg, #FDFDFF 0%, #F4F4F8 100%);
     out property <color> chrome-top: Theme.dark ? #ffffff16 : #ffffff;
     out property <color> hairline: Theme.dark ? #00000096 : #00000018;
-    // the band under the toolbar: the plain window colour
-    out property <color> band: Theme.c.window;
     out property <brush> footer: Theme.dark ? @linear-gradient(180deg, #262629 0%, #202023 100%) : @linear-gradient(180deg, #FAFAFC 0%, #F2F2F6 100%);
     out property <color> footer-light: Theme.dark ? #ffffff0e : #ffffffc8;
-    // a selected row: rounded accent tint
-    out property <color> selection: accent.with-alpha(Theme.dark ? 56 / 255 : 30 / 255);
-    out property <color> selection-rim: accent.with-alpha(Theme.dark ? 110 / 255 : 70 / 255);
-    out property <color> track: Theme.dark ? #ffffff1a : #00000012;
+    // a selected row: rounded accent tint (the tint is the palette's), a stronger rim
+    out property <color> selection-rim: Theme.c.accent.with-alpha(Theme.dark ? 110 / 255 : 70 / 255);
     // the light on the top half of a progress bar's fill and of the indeterminate block
     out property <brush> bar-sheen: @linear-gradient(180deg, #ffffff5a 0%, #ffffff00 50%);
-    // the progress fill's end: the accent, lighter on dark (3:1 against the track)
-    out property <color> bar: Theme.dark ? #3D9BFF : accent;
     out property <color> progress-start: Theme.dark ? #64D2FF : #5AC8FA;
     out property <color> shimmer: Theme.dark ? #ffffff50 : #ffffff6e;
     out property <color> thumb: Theme.dark ? #ffffff46 : #0000003c;
     out property <color> switch-off: Theme.dark ? #ffffff2e : #0000001e;
-    out property <color> chip-off: Theme.dark ? #ffffff14 : #0000000d;
-    out property <color> field: Theme.dark ? #ffffff12 : #ffffff;
-    // a text field's edge and an off switch's: 3:1 against what is around them (WCAG 1.4.11; theme.rs tests it)
-    out property <color> field-rim: Theme.dark ? #ffffff5c : #00000070;
     // selected text in a field (the link and search boxes, Detalles)
-    out property <color> text-selection: accent.with-alpha(0.35);
+    out property <color> text-selection: Theme.c.accent.with-alpha(0.35);
     // pill buttons and menus (PillBody): the soft shadow under the body (stronger under a primary one), the clear
     // glass body and, light, its hairline edge; each a step stronger under the pointer
     out property <color> pill-shadow: #000000.with-alpha((Theme.dark ? 70 : 22) / 255);
@@ -90,8 +94,6 @@ export global Glass {
     out property <color> knob-shadow: #00000032;
     // the hairline edge of a settings card
     out property <color> card-rim: Theme.dark ? #ffffff14 : #00000016;
-    // the keyboard focus ring, 3:1 against the window too (a lighter blue on dark)
-    out property <color> focus: Theme.dark ? #3D9BFFE0 : #0071E3E0;
     // the body of pop-up menus and tooltips, their edges and the menus' shadow
     out property <color> popup: Theme.dark ? #2C2C2E : #FFFFFF;
     out property <color> tip-rim: Theme.dark ? #ffffff30 : #00000026;
@@ -101,16 +103,36 @@ export global Glass {
     out property <color> sheet-shadow: #00000050;
     // pop-up menus and the confirm sheet
     out property <color> scrim: Theme.dark ? #00000070 : #00000038;
+    // the light through a primary pill, a clear pill on dark, a switch that is on, the chip that is on
+    out property <SheenLevels> sheen-primary: { sheen: 60, rim-top: 150, rim-bottom: 20 };
+    out property <SheenLevels> sheen-clear: { sheen: 18, rim-top: 70, rim-bottom: 8 };
+    out property <SheenLevels> sheen-switch: { sheen: 40, rim-top: 110, rim-bottom: 15 };
+    out property <SheenLevels> sheen-chip: { sheen: 50, rim-top: 140, rim-bottom: 20 };
 }
 
-// The rows' fixed button column (rows.slint), which the toolbar's two buttons line up with (downloads.slint).
+// The sizes the windows share: the rows' fixed button column (rows.slint), which the toolbar's two buttons line up
+// with (downloads.slint), and the controls' heights.
 export global Grid {
-    out property <length> right-inset: 14px;
+    // the window's side margin (the toolbar, the band, the footer, the rows' tiles)
+    out property <length> inset: 14px;
+    out property <length> right-inset: inset;
     out property <length> button-w: 150px;
-    out property <length> button-h: 24px;
+    // WCAG's smallest target: the rows' buttons, icon buttons, menu rows
+    out property <length> target: 24px;
+    out property <length> button-h: target;
     out property <length> gap: 6px;
     out property <length> trash-w: 26px;
     out property <length> row-h: 54px;
+    // a field, a pill button or a tab of their own
+    out property <length> control-h: 28px;
+    // the chips, the search box and its menus
+    out property <length> small-h: 26px;
+    // a site's tile in the rows and the notice card
+    out property <length> tile: 28px;
+    // the search box's three menus
+    out property <length> site-menu-w: 150px;
+    out property <length> author-menu-w: 160px;
+    out property <length> sort-menu-w: 170px;
 }
 
 // The progress bars' animation (glass.rs): phases 0..1 moved by a 40 ms timer that runs only while a download shows.

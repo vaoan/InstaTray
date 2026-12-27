@@ -2,8 +2,7 @@
 //! `Prefs` keep their choices in. Same file format as Java's Properties (the old Java back wrote it; launcher.sh
 //! and the Windows scripts read "language=" from it), so a user's settings carry over.
 
-pub use instatray_shared::prefs::Props;
-use instatray_shared::prefs::Store;
+use instatray_shared::prefs::{Props, Store};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -23,7 +22,7 @@ impl Store for Disk {
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-pub fn file() -> PathBuf {
+fn file() -> PathBuf {
     crate::platform::state_dir().join("settings.properties")
 }
 
@@ -31,7 +30,7 @@ pub fn load() -> Props {
     load_from(&file())
 }
 
-pub fn load_from(path: &Path) -> Props {
+fn load_from(path: &Path) -> Props {
     std::fs::read(path).map(|b| parse(&String::from_utf8_lossy(&b))).unwrap_or_default()
 }
 
@@ -40,7 +39,7 @@ pub fn save(key: &str, value: Option<&str>) {
     save_to(&file(), key, value);
 }
 
-pub fn save_to(path: &Path, key: &str, value: Option<&str>) {
+fn save_to(path: &Path, key: &str, value: Option<&str>) {
     let _guard = LOCK.lock().unwrap();
     let mut props = load_from(path);
     match value {
@@ -56,7 +55,7 @@ pub fn save_to(path: &Path, key: &str, value: Option<&str>) {
 
 /// Java's Properties.load: "key=value" / "key: value" / "key value", # and ! comments, backslash line
 /// continuations, \t \n \r \f \uXXXX escapes, escaped separators.
-pub fn parse(text: &str) -> Props {
+fn parse(text: &str) -> Props {
     let mut props = Props::new();
     let mut logical = String::new();
     let mut continuing = false;
@@ -155,7 +154,7 @@ fn unescape(s: &str) -> String {
 
 /// Java's Properties.store: a comment line, the date, then one escaped "key=value" per line (ISO-8859-1 with
 /// \uXXXX for everything else, as Java writes it).
-pub fn store(props: &Props) -> String {
+fn store(props: &Props) -> String {
     let mut out = String::from("#InstaTray settings\n");
     out.push('#');
     out.push_str(&crate::time::properties_stamp());
@@ -222,8 +221,7 @@ mod tests {
 
     #[test]
     fn save_one_key() {
-        let dir = std::env::temp_dir().join(format!("instatray-settings-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testkit::temp_dir("settings");
         let f = dir.join("settings.properties");
         save_to(&f, "language", Some("en"));
         save_to(&f, "fast", Some("true"));

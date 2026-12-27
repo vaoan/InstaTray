@@ -20,7 +20,6 @@ final class FetchOutput {
     private static final Pattern MENTIONED_FILE =
             Pattern.compile("^\\[download\\] (.+) has already been downloaded$|^\\[Fixup\\w*\\] .* of \"(.+)\"$");
     private static final Pattern TOTAL_FRAGMENTS = Pattern.compile("^\\[\\w+\\] Total fragments: (\\d{1,6})");
-    private static final String DESTINATION = "[download] Destination: ";
     private static final int MAX_LINES = 400;
     private final boolean gallery;
     private final Fetch.Listener l;
@@ -124,7 +123,9 @@ final class FetchOutput {
         if (fm.find()) fragments = Math.max(fragments, Integer.parseInt(fm.group(1)));
         Matcher mm = MENTIONED_FILE.matcher(line);
         if (mm.find()) mentioned.add(mm.group(1) != null ? mm.group(1) : mm.group(2));
-        if (line.startsWith(DESTINATION)) announce(line.substring(DESTINATION.length()).trim());
+        if (line.startsWith(Progress.DESTINATION + " ")) {
+            announce(line.substring(Progress.DESTINATION.length() + 1).trim());
+        }
     }
 
     /** A finished file: yt-dlp prints its path alone on a line; gallery-dl marks the ones it already has with "# ". */
@@ -139,9 +140,21 @@ final class FetchOutput {
 
     /** Every file the run wrote or touched (announced, already there, being fixed): for sizes only. */
     List<String> workedOn() {
-        List<String> worked = Leftovers.copyOf(destinations);
-        worked.addAll(Leftovers.copyOf(mentioned));
+        List<String> worked = snapshot(destinations);
+        worked.addAll(snapshot(mentioned));
         return worked;
+    }
+
+    /** The files announced so far: a copy, as the reader may still be adding to them. */
+    List<String> announced() {
+        return snapshot(destinations);
+    }
+
+    /** A copy of one of the synchronized lists the reader may still be adding to. */
+    private static List<String> snapshot(List<String> list) {
+        synchronized (list) {
+            return new ArrayList<>(list);
+        }
     }
 
     private void announce(String path) {

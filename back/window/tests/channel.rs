@@ -43,10 +43,7 @@ struct Front {
 
 impl Handoff for Front {
     fn take(&self, socket: TcpStream, input: BufReader<TcpStream>, hello: &str) -> bool {
-        if !hello.contains("\"front\"") {
-            return false;
-        }
-        let Ok(link) = BackLink::new(&socket, self.back.clone()) else { return false };
+        let Some((link, _)) = BackLink::accept(&socket, hello, self.back.clone()) else { return false };
         *self.link.lock().unwrap() = Some(link.clone());
         std::thread::spawn(move || link.serve(input, || {}));
         true
@@ -69,6 +66,11 @@ impl Drop for World {
 
 /// The back's parts in a folder of their own; one finished download (with its file) already in the list.
 fn world(name: &str) -> World {
+    world_with(name, &[])
+}
+
+/// `world`, with more finished downloads saved before that one in jobs.tsv.
+fn world_with(name: &str, earlier: &[&instatray::job::JobRef]) -> World {
     instatray::log::to(None);
     let dir = std::env::temp_dir().join(format!("instatray-channel-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -86,7 +88,9 @@ fn world(name: &str) -> World {
         s.title = "Baile viral".into();
         s.files = vec![video.to_string_lossy().into_owned()];
     }
-    std::fs::write(dir.join("jobs.tsv"), format!("{}\n", instatray::jobline::to_line(&done))).unwrap();
+    let lines: Vec<String> =
+        earlier.iter().map(|j| instatray::jobline::to_line(j)).chain([instatray::jobline::to_line(&done)]).collect();
+    std::fs::write(dir.join("jobs.tsv"), lines.join("\n") + "\n").unwrap();
     std::fs::write(dir.join("downloaded.txt"), "tt:3\n").unwrap();
 
     let mut start = instatray_shared::prefs::Props::new();
@@ -146,9 +150,22 @@ fn id_of(r: &Remote, key: &str) -> u64 {
 }
 
 #[test]
+fn finished_rows_come_newest_first() {
+    // saved oldest first: the state still lists the finished rows newest first (PROTOCOL.md)
+    let old = Job::new(Link::new(Site::X, "x:1".into(), "https://x.com/a/status/1".into()), 1_000);
+    old.state().status = Status::FAILED;
+    let w = world_with("order", &[&old]);
+    let r = connect(&w);
+    r.start(|_| {}, || {});
+    assert!(r.first_state());
+    let keys: Vec<String> = r.with_mirror(|m| m.finished_jobs().iter().map(|j| j.link.key.clone()).collect());
+    assert_eq!(keys, ["tt:3", "x:1"]);
+}
+
+#[test]
 fn text_commands_still_answer() {
     let w = world("text");
-    let mut s = TcpStream::connect(("127.0.0.1", w.port)).unwrap();
+    let mut s = TcpStream::connect(channel::loopback(w.port)).unwrap();
     s.write_all(b"queue\n").unwrap();
     let mut line = String::new();
     BufReader::new(s).read_line(&mut line).unwrap();
@@ -181,7 +198,7 @@ fn the_window_drives_the_back() {
     r.submit("https://www.youtube.com/watch?v=aaaaaaaaaaa", || {});
     shows(&r, "a second row", |r| r.with_mirror(|m| m.queue.len() == 2));
     let second = id_of(&r, "yt:aaaaaaaaaaa");
-    r.move_job(second, None);
+    r.move_to_top(second);
     shows(&r, "moved first", |r| r.with_mirror(|m| m.queue.first() == Some(&second)));
     let first = id_of(&r, "yt:dQw4w9WgXcQ");
     r.cancel(first);

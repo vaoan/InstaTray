@@ -30,6 +30,11 @@ impl Selection {
         shown.iter().copied().find(|id| self.ids.contains(id))
     }
 
+    /// Where the first selected row is in `shown` (the row the keyboard's menu opens on).
+    pub fn first_index(&self, shown: &[u64]) -> Option<usize> {
+        shown.iter().position(|id| self.ids.contains(id))
+    }
+
     /// A press on the row at `index` of `shown`.
     pub fn press(&mut self, shown: &[u64], index: usize, shift: bool, toggle: bool) {
         let Some(&id) = shown.get(index) else { return };
@@ -116,6 +121,7 @@ mod tests {
         s.press(&[1, 2], 0, false, false);
         s.retain(&[2, 1]);
         assert_eq!(s.first(&[2, 1]), Some(1));
+        assert_eq!(s.first_index(&[2, 1]), Some(1), "where the menu key opens the menu");
         // it leaves the "Descargando" filter: nothing stays selected
         s.press(&[3, 4], 0, false, false);
         s.retain(&[4]);
