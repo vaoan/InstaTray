@@ -29,13 +29,15 @@ LangTest). Keep the channel language-neutral and documented.
   - `front.rs` (Front): process, connection, `show`/`quit` events, window closing; `remote.rs` (RemoteHost): channel
     client (requests, replies by id on a reader thread, callbacks on the UI thread via `Dispatch`) + `Mirror` of the
     back's rows, `Query` (chip/search/menus sent with each `state`), `Remote::offline` for previews; `wire.rs` (Wire):
-    the shapes as the front reads them; `prefs.rs`: the choices from each `state`, changes sent as `set` (shown at once).
+    the shapes as the front reads them. The choices are the back's own `Prefs` (`remote.rs` `sent_prefs`): `reload`ed
+    from each `state`, a change shown at once and sent as `set` by its `on_change` listener (no second copy of the keys).
   - `view.rs` (JobView: row buttons, grey line, chips, footer, notice texts, the two-step trash; pure, tested);
     `selection.rs` (by id; click / ⌘-Ctrl-click / Shift range); `downloads.rs` (DownloadsWindow + JobRows' mouse).
   - `settings.rs` + `settings_view.rs` (SettingsDialog: behaviour / pure texts), `actions.rs` + `actions_view.rs`
     (ActionsDialog), `placement.rs` (centred over the downloads window, capped at the screen height, `raise`).
   - `look.rs` (language), `theme.rs` (Theme palettes, tested), `glass.rs` (Glass shimmer/sweep math), `tiles.rs` (site
-    tiles + app icon from the `instatray-icon` crate, made once per site), `pickers.rs` (`rfd` native dialogs),
+    tiles + app icon from the `instatray-icon` crate, made once per site), `pickers.rs` (`rfd` native dialogs + the
+    two Ajustes choices they set),
     `preview.rs`, `lang_check.rs` (test).
   - `back/window/ui/*.slint`: `app` (entry), `theme` (globals Theme/Glass/Fonts/Grid/Anim, set per window),
     `glyph`, `widgets` (PillButton, IconButton, Switch, Chip, Choice, MenuList, Field, ProgressBar, GlassScroll),
@@ -133,8 +135,8 @@ reason constants mapped in `queue.rs` `reason_text`).
 - The back is small modules wired in `back/app/src/main.rs` (user asked for clean/DRY/SOLID/KISS, 2026-12-21).
   Keep it so: a new feature goes in the module that owns it, or a new one; nothing but wiring and the control
   channel's commands goes into `main.rs`. Modules (the Java classes they replaced, for older notes):
-  - `prefs.rs` (`Prefs`; `read` = the one place keys get their defaults; the window's mirror, `back/window/src/prefs.rs`,
-    reads each state with it) + `settings.rs` (settings.properties).
+  - `prefs.rs` (`Prefs`; `read` = the one place keys get their defaults; the window uses this same
+    `Prefs`, `reload`ed from each state) + `settings.rs` (settings.properties).
   - `tray/` (`TrayUi`, `Ui`, `NativeBar`): `mod.rs` = icon, menu, status line, badge, tooltip, notifications, the
     `Backend` trait; `mac.rs` = the Swift helper; `windows.rs` = `Shell_NotifyIconW`, menu, balloons, clipboard.
     Icons come from the `back/icon` crate (port of `AeroIcon`'s tray renders).
@@ -424,6 +426,13 @@ sea posible sin comprometer la ram". Keep all of this when adding UI:
 `./test.sh` must exit 0 before committing; each failing step prints `FAIL <step>` (missing tool = `SKIP`).
 - Format: `cargo fmt --all` (`back/rustfmt.toml`: 120 cols, small heuristics Max, stable options only) and
   `slint-lsp format -i back/window/ui/*.slint` (slint-lsp 1.19.1 in `~/.cargo/bin`; test.sh diffs its output).
+- Slint compiler warnings are errors (`build.rs` sets `SLINT_COMPILER_DENY_WARNINGS`), like clippy's.
+- .slint DRY (no linter does it; checked by hand 2026-12-27): button keys = `PressKeys`, pill bodies = `PillBody`,
+  scroll bars = `ScrollThumb`, icons = glyph.slint's `Drawing`, Ajustes/Acciones pages = form.slint's `FormPage`,
+  colours in `Theme`/`Glass` (popup bodies = `Glass.popup`), the button column only in theme.slint's `Grid`. In the
+  window's Rust: `on!` (callback wiring) and `window_slot!` (the open window of a kind) in lib.rs,
+  `placement::fit_shown`, `view::entry`. Reuse them; a change of look must leave the `--preview` PNGs identical
+  unless it means to change them (compare before/after with `cmp`; `settings-keys-scrolled-*` vary run to run).
 - Clippy pedantic + rust `unsafe_op_in_unsafe_fn`/`unused_qualifications`, `-D warnings`, macOS and
   x86_64-pc-windows-gnu. Fix warnings for real; the workspace allow list (`back/Cargo.toml`) is short and each line
   says why. A local exception is `#[expect(lint, reason = "…")]`, never a bare allow. Product names for

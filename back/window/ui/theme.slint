@@ -72,17 +72,19 @@ export global Glass {
     out property <color> field-rim: Theme.dark ? #ffffff5c : #00000070;
     // the keyboard focus ring, 3:1 against the window too (a lighter blue on dark)
     out property <color> focus: Theme.dark ? #3D9BFFE0 : #0071E3E0;
+    // the body of pop-up menus and tooltips
+    out property <color> popup: Theme.dark ? #2C2C2E : #FFFFFF;
     // pop-up menus and the confirm sheet
     out property <color> scrim: Theme.dark ? #00000070 : #00000038;
 }
 
-// The rows' fixed button column (JobView.buttonBounds; view.rs::button_bounds is the tested copy and sets these).
+// The rows' fixed button column (rows.slint), which the toolbar's two buttons line up with (downloads.slint).
 export global Grid {
-    in property <length> right-inset: 14px;
-    in property <length> button-w: 150px;
-    in property <length> button-h: 24px;
-    in property <length> gap: 6px;
-    in property <length> trash-w: 26px;
+    out property <length> right-inset: 14px;
+    out property <length> button-w: 150px;
+    out property <length> button-h: 24px;
+    out property <length> gap: 6px;
+    out property <length> trash-w: 26px;
     out property <length> row-h: 54px;
 }
 

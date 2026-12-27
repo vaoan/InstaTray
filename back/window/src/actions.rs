@@ -6,7 +6,7 @@ use crate::actions_view as av;
 use crate::remote::Remote;
 use crate::wire::Job;
 use crate::{placement, theme, tiles, view};
-use crate::{ActionsWindow, Grid, Theme};
+use crate::{ActionsWindow, Theme};
 use instatray::hosts::{AudioOutcome, AudioResult, Inspection};
 use instatray::lang::t;
 use instatray::names;
@@ -37,23 +37,7 @@ pub struct Actions {
     pub on_close: RefCell<Rc<dyn Fn()>>,
 }
 
-thread_local! {
-    static CURRENT: RefCell<Option<Rc<Actions>>> = const { RefCell::new(None) };
-}
-
-pub fn with(f: impl FnOnce(&Rc<Actions>)) {
-    if let Some(a) = CURRENT.with(|c| c.borrow().clone()) {
-        f(&a);
-    }
-}
-
-pub fn forget() {
-    CURRENT.with(|c| *c.borrow_mut() = None);
-}
-
-pub fn is_open() -> bool {
-    CURRENT.with(|c| c.borrow().is_some())
-}
+window_slot!(Actions);
 
 impl Actions {
     /// Builds the window for a download (not shown); None when the back doesn't list it any more.
@@ -63,7 +47,7 @@ impl Actions {
             Ok(ui) => ui,
             Err(e) => return Some(Err(e)),
         };
-        theme::install(&ui.global::<Theme>(), &ui.global::<Grid>(), remote.prefs().appearance());
+        theme::install(&ui.global::<Theme>(), remote.prefs().appearance());
         ui.set_app_icon(tiles::app_icon(128));
         let a = Rc::new(Actions {
             ui,
@@ -72,38 +56,27 @@ impl Actions {
             on_close: RefCell::new(Rc::new(|| {})),
         });
         a.wire();
-        CURRENT.with(|c| *c.borrow_mut() = Some(a.clone()));
+        keep(&a);
         remote.on_state("actions", || with(|a| a.reload()));
         a.render();
         Some(Ok(a))
     }
 
     fn wire(self: &Rc<Self>) {
-        let ui = &self.ui;
-        macro_rules! on {
-            ($set:ident, |$a:ident $(, $x:ident)*| $body:expr) => {{
-                let w = Rc::downgrade(self);
-                ui.$set(move |$($x),*| {
-                    if let Some($a) = w.upgrade() {
-                        $body
-                    }
-                });
-            }};
-        }
-        on!(on_watch, |a| {
+        on!(self, on_watch, |a| {
             if let Some(f) = a.present_file() {
                 a.remote.open(&f);
             }
         });
-        on!(on_reveal, |a| {
+        on!(self, on_reveal, |a| {
             if let Some(f) = a.present_file() {
                 a.remote.reveal(Path::new(&f));
             }
         });
-        on!(on_extract, |a| a.extract());
-        on!(on_redownload, |a| a.redownload());
-        on!(on_delete_file, |a| a.delete_file());
-        on!(on_confirm_answered, |a, yes| {
+        on!(self, on_extract, |a| a.extract());
+        on!(self, on_redownload, |a| a.redownload());
+        on!(self, on_delete_file, |a| a.delete_file());
+        on!(self, on_confirm_answered, |a, yes| {
             a.ui.set_confirm_open(false);
             a.ui.invoke_focus_keys();
             let answer = a.st.borrow_mut().answer.take();
@@ -111,8 +84,8 @@ impl Actions {
                 f(&a);
             }
         });
-        on!(on_close_window, |a| (a.on_close.borrow().clone())());
-        on!(on_refit, |a| a.fit());
+        on!(self, on_close_window, |a| (a.on_close.borrow().clone())());
+        on!(self, on_refit, |a| a.fit());
         let w = Rc::downgrade(self);
         self.ui.window().on_close_requested(move || {
             if let Some(a) = w.upgrade() {
@@ -180,10 +153,7 @@ impl Actions {
     fn render(&self) {
         let st = self.st.borrow();
         let (j, i) = (&st.job, st.shown.as_ref());
-        let finished = matches!(
-            j.status,
-            instatray::job::Status::DONE | instatray::job::Status::FAILED | instatray::job::Status::CANCELLED
-        );
+        let finished = j.is_finished();
         let exists = i.is_some_and(|i| i.exists);
         let ui = &self.ui;
         ui.set_video_title(view::title(j).into());
@@ -254,8 +224,7 @@ impl Actions {
         let (name, id) = {
             let st = self.st.borrow();
             let Some(i) = st.shown.as_ref().filter(|i| i.can_redownload()) else { return };
-            let name = i.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned());
-            (name.unwrap_or_default(), st.job.id)
+            (i.file.as_deref().map(names::file_name).unwrap_or_default(), st.job.id)
         };
         let question = view::question(
             t("¿Borrar el archivo y volver a bajarlo?"),
@@ -298,14 +267,6 @@ impl Actions {
     }
 
     pub fn fit(&self) {
-        if !self.ui.window().is_visible() {
-            return;
-        }
-        let ui = self.ui.as_weak();
-        placement::fit(self.ui.window(), self.ui.get_fit_height(), 614.0, move |cap| {
-            if let Some(ui) = ui.upgrade() {
-                ui.set_height_cap(cap);
-            }
-        });
+        placement::fit_shown(&self.ui, self.ui.get_fit_height(), 614.0, ActionsWindow::set_height_cap);
     }
 }

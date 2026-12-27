@@ -5,12 +5,13 @@
 //! It refreshes every 500 ms while visible (a state round trip, nothing when hidden), and moves the progress bars
 //! every 40 ms only while a download row shows.
 
-use crate::remote::{Query, Remote};
+use crate::remote::{Mirror, Query, Remote};
 use crate::selection::Selection;
-use crate::view::{self, Action, Bar, FooterAction, Glyph, Tone};
+use crate::view::{self, entry, Action, Bar, FooterAction, Glyph, Tone};
+use crate::wire::Filtered;
 use crate::wire::Job;
 use crate::{glass, theme, tiles};
-use crate::{Anim, ChipData, DownloadsWindow, FooterItem, GlyphKind, Grid, MenuEntry, RowData, Theme};
+use crate::{Anim, ChipData, DownloadsWindow, FooterItem, GlyphKind, MenuEntry, RowData, Theme};
 use instatray::job::{Filter, Status};
 use instatray::lang::{self, t};
 use instatray::names;
@@ -99,27 +100,13 @@ pub struct Downloads {
     pub on_close: RefCell<Rc<dyn Fn()>>,
 }
 
-thread_local! {
-    static CURRENT: RefCell<Option<Rc<Downloads>>> = const { RefCell::new(None) };
-}
-
-/// Lets the window go (the previews build one per picture).
-pub fn forget() {
-    CURRENT.with(|c| *c.borrow_mut() = None);
-}
-
-/// The window, if it was built (work that arrives from the reader thread finds it here).
-pub fn with(f: impl FnOnce(&Rc<Downloads>)) {
-    if let Some(d) = CURRENT.with(|c| c.borrow().clone()) {
-        f(&d);
-    }
-}
+window_slot!(Downloads);
 
 impl Downloads {
     /// Builds the window (not shown) and wires it.
     pub fn new(remote: &Arc<Remote>) -> Result<Rc<Downloads>, slint::PlatformError> {
         let ui = DownloadsWindow::new()?;
-        theme::install(&ui.global::<Theme>(), &ui.global::<Grid>(), remote.prefs().appearance());
+        theme::install(&ui.global::<Theme>(), remote.prefs().appearance());
         ui.set_app_icon(tiles::app_icon(128));
         let rows = Rc::new(VecModel::<RowData>::default());
         ui.set_rows(ModelRc::from(rows.clone()));
@@ -139,7 +126,7 @@ impl Downloads {
             on_close: RefCell::new(Rc::new(|| {})),
         });
         d.wire();
-        CURRENT.with(|c| *c.borrow_mut() = Some(d.clone()));
+        keep(&d);
         remote.on_state("downloads", || with(|d| d.reload()));
         let mut q = remote.query();
         q.sort = remote.prefs().sort();
@@ -150,72 +137,61 @@ impl Downloads {
 
     #[expect(clippy::too_many_lines, reason = "one line per callback of downloads.slint: the window's wiring table")]
     fn wire(self: &Rc<Self>) {
-        let ui = &self.ui;
-        macro_rules! on {
-            ($set:ident, |$d:ident $(, $a:ident)*| $body:expr) => {{
-                let w = Rc::downgrade(self);
-                ui.$set(move |$($a),*| {
-                    if let Some($d) = w.upgrade() {
-                        $body
-                    }
-                });
-            }};
-        }
-        on!(on_submit, |d| d.submit());
-        on!(on_open_settings, |d| (d.on_settings.borrow().clone())());
-        on!(on_close_window, |d| (d.on_close.borrow().clone())());
-        on!(on_chip_clicked, |d, i| d.set_filter(Filter::VALUES[i as usize]));
-        on!(on_search_edited, |d| d.query_changed());
-        on!(on_site_picked, |d, i| {
+        on!(self, on_submit, |d| d.submit());
+        on!(self, on_open_settings, |d| (d.on_settings.borrow().clone())());
+        on!(self, on_close_window, |d| (d.on_close.borrow().clone())());
+        on!(self, on_chip_clicked, |d, i| d.set_filter(Filter::VALUES[i as usize]));
+        on!(self, on_search_edited, |d| d.query_changed());
+        on!(self, on_site_picked, |d, i| {
             let v = d.st.borrow().site_values.get(i as usize).copied();
             if let Some(v) = v {
                 d.st.borrow_mut().site = v;
                 d.query_changed();
             }
         });
-        on!(on_author_picked, |d, i| {
+        on!(self, on_author_picked, |d, i| {
             let v = d.st.borrow().author_values.get(i as usize).cloned();
             if let Some(v) = v {
                 d.st.borrow_mut().author = v;
                 d.query_changed();
             }
         });
-        on!(on_sort_picked, |d, i| {
+        on!(self, on_sort_picked, |d, i| {
             d.remote.prefs().set_sort(Sort::VALUES[i as usize]);
             d.query_changed();
         });
-        on!(on_notice_accept, |d| {
+        on!(self, on_notice_accept, |d| {
             d.remote.accept_notice();
             d.reload();
         });
-        on!(on_notice_dismiss, |d| {
+        on!(self, on_notice_dismiss, |d| {
             d.remote.dismiss_notice();
             d.reload();
         });
-        on!(on_row_button, |d, row, which| d.row_button(row as usize, which));
-        on!(on_row_pressed, |d, row, shift, toggle| {
+        on!(self, on_row_button, |d, row, which| d.row_button(row as usize, which));
+        on!(self, on_row_pressed, |d, row, shift, toggle| {
             let shown = d.st.borrow().shown.clone();
             d.st.borrow_mut().selection.press(&shown, row as usize, shift, toggle);
             d.reload();
         });
-        on!(on_row_double_clicked, |d, row| {
+        on!(self, on_row_double_clicked, |d, row| {
             if let Some(j) = d.job_at(row as usize) {
                 if let Some(a) = view::primary(&j) {
                     d.run(a, &j);
                 }
             }
         });
-        on!(on_row_menu, |d, row, x, y| d.show_menu(row as usize, x, y));
-        on!(on_menu_picked, |d, i| d.menu_picked(i as usize));
-        on!(on_list_enter, |d| {
+        on!(self, on_row_menu, |d, row, x, y| d.show_menu(row as usize, x, y));
+        on!(self, on_menu_picked, |d, i| d.menu_picked(i as usize));
+        on!(self, on_list_enter, |d| {
             if let Some(j) = d.first_selected() {
                 if let Some(a) = view::primary(&j) {
                     d.run(a, &j);
                 }
             }
         });
-        on!(on_list_delete, |d| d.delete_selected());
-        on!(on_list_move, |d, delta, extend| {
+        on!(self, on_list_delete, |d| d.delete_selected());
+        on!(self, on_list_move, |d, delta, extend| {
             let shown = d.st.borrow().shown.clone();
             let at = d.st.borrow_mut().selection.step(&shown, delta, extend);
             d.reload();
@@ -223,12 +199,12 @@ impl Downloads {
                 d.ui.invoke_scroll_to_row(i as i32);
             }
         });
-        on!(on_list_select_all, |d| {
+        on!(self, on_list_select_all, |d| {
             let shown = d.st.borrow().shown.clone();
             d.st.borrow_mut().selection.all(&shown);
             d.reload();
         });
-        on!(on_list_focused, |d| {
+        on!(self, on_list_focused, |d| {
             // Tab brought the keyboard: something to act on, like a list control
             let (empty, shown) = {
                 let st = d.st.borrow();
@@ -240,7 +216,7 @@ impl Downloads {
                 d.ui.invoke_scroll_to_row(0);
             }
         });
-        on!(on_list_menu, |d| {
+        on!(self, on_list_menu, |d| {
             let at = {
                 let st = d.st.borrow();
                 st.selection.first(&st.shown).and_then(|id| st.shown.iter().position(|&x| x == id))
@@ -250,28 +226,28 @@ impl Downloads {
                 d.ui.invoke_menu_for_row(i as i32);
             }
         });
-        on!(on_chip_step, |d, delta| {
+        on!(self, on_chip_step, |d, delta| {
             let now = d.st.borrow().filter;
             d.set_filter(view::chip_step(now, delta));
         });
-        on!(on_footer_action, |d, i| {
+        on!(self, on_footer_action, |d, i| {
             let actions = view::footer(d.st.borrow().filter);
             if let Some(a) = actions.get(i as usize) {
                 d.footer_action(*a);
             }
         });
-        on!(on_toggle_watch, |d| {
+        on!(self, on_toggle_watch, |d| {
             let p = d.remote.prefs();
             p.set_watching(!p.is_watching());
             d.reload();
         });
-        on!(on_open_folder, |d| d.remote.open_folder());
-        on!(on_copy_details, |d| {
+        on!(self, on_open_folder, |d| d.remote.open_folder());
+        on!(self, on_copy_details, |d| {
             let text = d.st.borrow().details_text.clone();
             d.remote.copy(&text);
         });
-        on!(on_close_details, |d| d.footer_action(FooterAction::DETAILS));
-        on!(on_confirm_answered, |d, yes| {
+        on!(self, on_close_details, |d| d.footer_action(FooterAction::DETAILS));
+        on!(self, on_confirm_answered, |d, yes| {
             d.ui.set_confirm_open(false);
             let pending = d.st.borrow_mut().pending.take();
             if let (true, Some(f)) = (yes, pending) {
@@ -450,8 +426,19 @@ impl Downloads {
         }
         let downloading = shown.iter().any(|j| j.status == Status::DOWNLOADING);
         st.shown = ids;
+        self.reload_filters(&mut st, &filtered);
+        self.reload_notice(&m);
+        let details_open = self.reload_footer(&st, &m);
+        let first = st.selection.first(&st.shown).and_then(|id| m.job(id).cloned());
+        drop(st);
+        drop(m);
+        self.animate(downloading);
+        self.refresh_details(details_open, first);
+    }
 
-        // chips, menus, summary
+    /// The chips, the site / author / order menus, the summary and the empty list's text.
+    fn reload_filters(&self, st: &mut State, filtered: &Filtered) {
+        let ui = &self.ui;
         let chips: Vec<ChipData> = Filter::VALUES
             .iter()
             .map(|f| ChipData {
@@ -460,29 +447,28 @@ impl Downloads {
                 on: *f == st.filter,
             })
             .collect();
-        changed(&self.ui.get_chips(), &chips).then(|| self.ui.set_chips(ModelRc::new(VecModel::from(chips))));
+        update(&ui.get_chips(), chips, |c| ui.set_chips(c));
         let (site_values, site_entries, site_text) = site_menu(st.site, &filtered.sites);
         let (author_values, author_entries, author_text) = author_menu(&st.author, &filtered.authors);
         st.site_values = site_values;
         st.author_values = author_values;
-        changed(&self.ui.get_site_options(), &site_entries)
-            .then(|| self.ui.set_site_options(ModelRc::new(VecModel::from(site_entries))));
-        self.ui.set_site_text(site_text.into());
-        changed(&self.ui.get_author_options(), &author_entries)
-            .then(|| self.ui.set_author_options(ModelRc::new(VecModel::from(author_entries))));
-        self.ui.set_author_text(author_text.into());
-        let sort = prefs.sort();
+        update(&ui.get_site_options(), site_entries, |e| ui.set_site_options(e));
+        ui.set_site_text(site_text.into());
+        update(&ui.get_author_options(), author_entries, |e| ui.set_author_options(e));
+        ui.set_author_text(author_text.into());
+        let sort = self.remote.prefs().sort();
         let sorts: Vec<MenuEntry> = Sort::VALUES.iter().map(|s| entry(&t(view::sort_label(*s)), *s == sort)).collect();
-        changed(&self.ui.get_sort_options(), &sorts)
-            .then(|| self.ui.set_sort_options(ModelRc::new(VecModel::from(sorts))));
-        self.ui.set_sort_text(t(view::sort_label(sort)).into());
-        self.ui.set_summary(filtered.summary.clone().into());
-        let searching = !self.ui.get_search_text().trim().is_empty();
-        self.ui.set_empty_text(
+        update(&ui.get_sort_options(), sorts, |e| ui.set_sort_options(e));
+        ui.set_sort_text(t(view::sort_label(sort)).into());
+        ui.set_summary(filtered.summary.clone().into());
+        let searching = !ui.get_search_text().trim().is_empty();
+        ui.set_empty_text(
             if searching { t("Nada coincide con la búsqueda.") } else { view::empty_text(st.filter) }.into(),
         );
+    }
 
-        // the notice card
+    /// The card of links the watcher skipped.
+    fn reload_notice(&self, m: &Mirror) {
         match &m.notice {
             Some(n) => {
                 let titles: HashMap<&str, &str> =
@@ -495,8 +481,11 @@ impl Downloads {
             }
             None => self.ui.set_has_notice(false),
         }
+    }
 
-        // footer
+    /// The footer (the watch switch, the folder, the chip's actions); whether Detalles is open.
+    fn reload_footer(&self, st: &State, m: &Mirror) -> bool {
+        let prefs = self.remote.prefs();
         let watching = prefs.is_watching();
         self.ui.set_watching(watching);
         self.ui.set_watch_text(if watching { t("Vigilando portapapeles") } else { t("Portapapeles en pausa") }.into());
@@ -511,13 +500,8 @@ impl Downloads {
                 FooterItem { label: label.into(), mark }
             })
             .collect();
-        changed(&self.ui.get_footer_actions(), &footer)
-            .then(|| self.ui.set_footer_actions(ModelRc::new(VecModel::from(footer))));
-        let first = st.selection.first(&st.shown).and_then(|id| m.job(id).cloned());
-        drop(st);
-        drop(m);
-        self.animate(downloading);
-        self.refresh_details(details_open, first);
+        update(&self.ui.get_footer_actions(), footer, |f| self.ui.set_footer_actions(f));
+        details_open
     }
 
     /// The bars move only while a download row shows and the window is visible.
@@ -618,8 +602,9 @@ impl Downloads {
             Action::REMOVE => r.remove(j.id),
             Action::PLAY | Action::REVEAL => {
                 let Some(file) = j.files.first() else { return };
-                if !Path::new(file).exists() {
-                    // Explorer would show an unrelated folder
+                // the back checks the files (checkFiles): the front never touches the disk, whose first access
+                // may stop this thread on a macOS permission prompt; Explorer would show an unrelated folder
+                if j.missing {
                     self.show_field_message(&t("No encuentro el archivo; quizá lo moviste o lo borraste."));
                     r.open_folder();
                 } else if a == Action::PLAY {
@@ -851,41 +836,26 @@ fn row_data(j: &Job, queue_position: usize, now: i64, tools_busy: bool, selected
     }
 }
 
-pub(crate) fn entry(label: &str, checked: bool) -> MenuEntry {
-    MenuEntry { label: label.into(), checked, separator: false }
-}
-
-/// The site menu: all, then what the back counted (most first); the chosen one stays even at 0.
-fn site_menu(chosen: Option<Site>, found: &[(Site, usize)]) -> (Vec<Option<Site>>, Vec<MenuEntry>, String) {
-    let mut values: Vec<Option<Site>> = vec![None];
-    values.extend(found.iter().map(|(s, _)| Some(*s)));
-    if !values.contains(&chosen) {
-        values.push(chosen);
+/// A menu of what the back counted (most first) after "all" (`all`, labelled `all_label`); the chosen value stays
+/// even at 0. (values in the menu's order, its entries, the chosen one's label)
+fn count_menu<T: PartialEq + Clone>(
+    all: &T,
+    all_label: &str,
+    chosen: &T,
+    found: &[(T, usize)],
+    name: impl Fn(&T) -> String,
+) -> (Vec<T>, Vec<MenuEntry>, String) {
+    let mut values = vec![all.clone()];
+    values.extend(found.iter().map(|(v, _)| v.clone()));
+    if !values.contains(chosen) {
+        values.push(chosen.clone());
     }
-    let label = |v: &Option<Site>| match v {
-        None => t("Todos los sitios"),
-        Some(s) => {
-            let n = found.iter().find(|(x, _)| x == s).map_or(0, |(_, n)| *n);
-            format!("{} ({n})", names::display(*s))
-        }
-    };
-    let entries = values.iter().map(|v| entry(&label(v), *v == chosen)).collect();
-    (values, entries, label(&chosen))
-}
-
-/// The author menu, the same way.
-fn author_menu(chosen: &str, found: &[(String, usize)]) -> (Vec<String>, Vec<MenuEntry>, String) {
-    let mut values = vec![String::new()];
-    values.extend(found.iter().map(|(a, _)| a.clone()));
-    if !values.iter().any(|v| v == chosen) {
-        values.push(chosen.to_string());
-    }
-    let label = |v: &str| {
-        if v.is_empty() {
-            t("Todos los autores")
+    let label = |v: &T| {
+        if v == all {
+            all_label.to_string()
         } else {
             let n = found.iter().find(|(x, _)| x == v).map_or(0, |(_, n)| *n);
-            format!("{v} ({n})")
+            format!("{} ({n})", name(v))
         }
     };
     let entries = values.iter().map(|v| entry(&label(v), v == chosen)).collect();
@@ -893,10 +863,26 @@ fn author_menu(chosen: &str, found: &[(String, usize)]) -> (Vec<String>, Vec<Men
     (values, entries, text)
 }
 
+fn site_menu(chosen: Option<Site>, found: &[(Site, usize)]) -> (Vec<Option<Site>>, Vec<MenuEntry>, String) {
+    let found: Vec<(Option<Site>, usize)> = found.iter().map(|(s, n)| (Some(*s), *n)).collect();
+    count_menu(&None, &t("Todos los sitios"), &chosen, &found, |s| s.map(names::display).unwrap_or_default())
+}
+
+fn author_menu(chosen: &str, found: &[(String, usize)]) -> (Vec<String>, Vec<MenuEntry>, String) {
+    count_menu(&String::new(), &t("Todos los autores"), &chosen.to_string(), found, Clone::clone)
+}
+
 /// A list property differs from these values: a new model always counts as a change (models compare by identity),
 /// and every change repaints the whole window, so the 500 ms poll replaces only what changed.
 fn changed<T: Clone + PartialEq + 'static>(current: &ModelRc<T>, new: &[T]) -> bool {
     current.row_count() != new.len() || current.iter().zip(new).any(|(a, b)| a != *b)
+}
+
+/// Sets a list property (through `set`) only when it changed.
+fn update<T: Clone + PartialEq + 'static>(current: &ModelRc<T>, new: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
+    if changed(current, &new) {
+        set(ModelRc::new(VecModel::from(new)));
+    }
 }
 
 #[cfg(test)]

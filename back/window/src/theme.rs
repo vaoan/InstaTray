@@ -2,7 +2,7 @@
 //! into every window's `Theme` global; Ajustes → Tema ("appearance": system/light/dark) picks one, and with
 //! "system" the window follows the system's appearance by itself (winit tells Slint when it switches).
 
-use crate::{Colors, Grid, Theme};
+use crate::{Colors, Theme};
 use instatray::prefs::Appearance;
 use slint::Color;
 
@@ -127,13 +127,12 @@ pub fn is_dark(a: Appearance, system_dark: bool) -> bool {
     }
 }
 
-/// Sets up a window's globals: both palettes, the choice, the fixed-width font and the rows' button grid.
-pub fn install(theme: &Theme, grid: &Grid, appearance: Appearance) {
+/// Sets up a window's Theme global: both palettes, the choice, the fixed-width font.
+pub fn install(theme: &Theme, appearance: Appearance) {
     theme.set_light_colors(colors(&LIGHT));
     theme.set_dark_colors(colors(&DARK));
     theme.set_mode(mode(appearance));
     theme.set_mono_family(if cfg!(windows) { "Consolas" } else { "Menlo" }.into());
-    crate::view::install_grid(grid);
 }
 
 #[cfg(test)]

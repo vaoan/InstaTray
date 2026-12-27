@@ -13,7 +13,7 @@ import {
     OptionSwitch,
     OptionChoice,
     Tab,
-    FormScroll,
+    FormPage,
 } from "form.slint";
 import { ConfirmSheet, Question } from "confirm.slint";
 
@@ -44,7 +44,7 @@ export component SettingsWindow inherits Window {
     // pack(), capped at the screen: settings.rs sets the cap and resizes when the General tab's height changes
     in property <length> height-cap: 100000px;
     preferred-height: min(fit-height, height-cap);
-    out property <length> fit-height: tabs.preferred-height + general.preferred-height;
+    out property <length> fit-height: tabs.preferred-height + general.fit-height;
 
     in property <image> app-icon;
     in-out property <int> page;
@@ -171,232 +171,223 @@ export component SettingsWindow inherits Window {
             Rectangle {
                 vertical-stretch: 1;
                 // ------------------------------------------------ General
-                general-scroll := FormScroll {
+                general := FormPage {
                     visible: page == 0;
-                    content-height: general.preferred-height;
 
-                    general := VerticalLayout {
-                        x: Form.side;
-                        y: 0;
-                        width: general-scroll.content-width;
-                        height: self.preferred-height;
-                        padding-bottom: 20px;
+                    Header {
+                        text: @tr("Apariencia");
+                    }
 
-                        Header {
-                            text: @tr("Apariencia");
+                    Card {
+                        OptionChoice {
+                            title: @tr("Tema");
+                            help: @tr("Claro, oscuro o igual que el sistema.");
+                            text: theme-text;
+                            options: theme-options;
+                            picked(i) => { root.theme-picked(i); }
                         }
 
-                        Card {
-                            OptionChoice {
-                                title: @tr("Tema");
-                                help: @tr("Claro, oscuro o igual que el sistema.");
-                                text: theme-text;
-                                options: theme-options;
-                                picked(i) => { root.theme-picked(i); }
-                            }
-
-                            OptionChoice {
-                                first: false;
-                                title: @tr("Idioma");
-                                help: @tr("Español, inglés o el del sistema.");
-                                text: language-text;
-                                options: language-options;
-                                picked(i) => { root.language-picked(i); }
-                            }
+                        OptionChoice {
+                            first: false;
+                            title: @tr("Idioma");
+                            help: @tr("Español, inglés o el del sistema.");
+                            text: language-text;
+                            options: language-options;
+                            picked(i) => { root.language-picked(i); }
                         }
+                    }
 
-                        Header {
-                            text: @tr("Carpeta");
-                        }
+                    Header {
+                        text: @tr("Carpeta");
+                    }
 
-                        Card {
-                            Option {
-                                title: @tr("Carpeta de videos");
-                                help: folder-text;
+                    Card {
+                        Option {
+                            title: @tr("Carpeta de videos");
+                            help: folder-text;
 
-                                PillButton {
-                                    description: @tr("Carpeta de videos");
-                                    width: Form.control-w;
-                                    text: @tr("Cambiar…");
-                                    clicked => { root.change-folder(); }
-                                }
-                            }
-
-                            OptionSwitch {
-                                first: false;
-                                title: @tr("Una subcarpeta por red social");
-                                help: @tr("Videos/Instagram, Videos/YouTube…");
-                                on: subfolders;
-                                toggled => { root.flip("subfolders"); }
+                            PillButton {
+                                description: @tr("Carpeta de videos");
+                                width: Form.control-w;
+                                text: @tr("Cambiar…");
+                                clicked => { root.change-folder(); }
                             }
                         }
 
-                        Header {
-                            text: @tr("Descargas");
+                        OptionSwitch {
+                            first: false;
+                            title: @tr("Una subcarpeta por red social");
+                            help: @tr("Videos/Instagram, Videos/YouTube…");
+                            on: subfolders;
+                            toggled => { root.flip("subfolders"); }
+                        }
+                    }
+
+                    Header {
+                        text: @tr("Descargas");
+                    }
+
+                    Card {
+                        OptionSwitch {
+                            title: @tr("Vigilar portapapeles");
+                            help: @tr("Descarga sola cada enlace de video que copies.");
+                            on: watching;
+                            toggled => { root.flip("watching"); }
                         }
 
-                        Card {
-                            OptionSwitch {
-                                title: @tr("Vigilar portapapeles");
-                                help: @tr("Descarga sola cada enlace de video que copies.");
-                                on: watching;
-                                toggled => { root.flip("watching"); }
-                            }
-
-                            OptionSwitch {
-                                first: false;
-                                title: @tr("Buscar video embebido en otras páginas");
-                                help: @tr("Reproductores, HLS y <video> de sitios que no están en la lista.");
-                                on: embeds;
-                                toggled => { root.flip("embeds"); }
-                            }
-
-                            OptionSwitch {
-                                first: false;
-                                title: @tr("Descarga rápida");
-                                help: @tr("Baja en paralelo los pedazos de los videos largos (Twitch, Kick…).");
-                                on: fast;
-                                toggled => { root.flip("fast"); }
-                            }
-
-                            OptionChoice {
-                                first: false;
-                                title: @tr("Si falla, reintentar");
-                                help: @tr("Solo errores temporales: red, servidor, límite de peticiones.");
-                                text: retries-text;
-                                options: retries-options;
-                                picked(i) => { root.retries-picked(i); }
-                            }
-
-                            OptionChoice {
-                                first: false;
-                                title: @tr("Espera entre reintentos");
-                                help: @tr("Cada reintento espera un poco más.");
-                                text: delay-text;
-                                options: delay-options;
-                                picked(i) => { root.delay-picked(i); }
-                            }
+                        OptionSwitch {
+                            first: false;
+                            title: @tr("Buscar video embebido en otras páginas");
+                            help: @tr("Reproductores, HLS y <video> de sitios que no están en la lista.");
+                            on: embeds;
+                            toggled => { root.flip("embeds"); }
                         }
 
-                        Header {
-                            text: @tr("Inicio");
+                        OptionSwitch {
+                            first: false;
+                            title: @tr("Descarga rápida");
+                            help: @tr("Baja en paralelo los pedazos de los videos largos (Twitch, Kick…).");
+                            on: fast;
+                            toggled => { root.flip("fast"); }
                         }
 
-                        Card {
-                            OptionSwitch {
-                                title: @tr("Abrir al iniciar sesión");
-                                help: startup-help;
-                                help-tip: startup-tip;
-                                on: startup;
-                                toggled => { root.startup-toggled(); }
-                            }
-
-                            OptionSwitch {
-                                first: false;
-                                title: @tr("Cargar también la ventana");
-                                help: @tr("Apagada, solo arranca lo que descarga: la ventana tarda un poco más en abrir.");
-                                on: front-at-start;
-                                toggled => { root.flip("frontAtStart"); }
-                            }
+                        OptionChoice {
+                            first: false;
+                            title: @tr("Si falla, reintentar");
+                            help: @tr("Solo errores temporales: red, servidor, límite de peticiones.");
+                            text: retries-text;
+                            options: retries-options;
+                            picked(i) => { root.retries-picked(i); }
                         }
 
-                        Header {
-                            text: @tr("Avisos");
+                        OptionChoice {
+                            first: false;
+                            title: @tr("Espera entre reintentos");
+                            help: @tr("Cada reintento espera un poco más.");
+                            text: delay-text;
+                            options: delay-options;
+                            picked(i) => { root.delay-picked(i); }
+                        }
+                    }
+
+                    Header {
+                        text: @tr("Inicio");
+                    }
+
+                    Card {
+                        OptionSwitch {
+                            title: @tr("Abrir al iniciar sesión");
+                            help: startup-help;
+                            help-tip: startup-tip;
+                            on: startup;
+                            toggled => { root.startup-toggled(); }
                         }
 
-                        Card {
-                            OptionSwitch {
-                                title: @tr("Avisar si una descarga falla");
-                                help: @tr("Las descargas que salen bien nunca avisan.");
-                                on: notify;
-                                toggled => { root.flip("notifications"); }
-                            }
+                        OptionSwitch {
+                            first: false;
+                            title: @tr("Cargar también la ventana");
+                            help: @tr("Apagada, solo arranca lo que descarga: la ventana tarda un poco más en abrir.");
+                            on: front-at-start;
+                            toggled => { root.flip("frontAtStart"); }
                         }
+                    }
 
-                        Header {
-                            text: @tr("Cookies");
+                    Header {
+                        text: @tr("Avisos");
+                    }
+
+                    Card {
+                        OptionSwitch {
+                            title: @tr("Avisar si una descarga falla");
+                            help: @tr("Las descargas que salen bien nunca avisan.");
+                            on: notify;
+                            toggled => { root.flip("notifications"); }
                         }
+                    }
 
-                        Card {
-                            Option {
-                                title: cookies-summary;
-                                help: @tr("Exporta las cookies de cada sitio a Descargas para videos privados.");
-                            }
+                    Header {
+                        text: @tr("Cookies");
+                    }
+
+                    Card {
+                        Option {
+                            title: cookies-summary;
+                            help: @tr("Exporta las cookies de cada sitio a Descargas para videos privados.");
                         }
+                    }
 
-                        Header {
-                            text: @tr("Mantenimiento");
-                        }
+                    Header {
+                        text: @tr("Mantenimiento");
+                    }
 
-                        Card {
-                            Option {
-                                title: @tr("Limpiar residuos");
-                                help: clean-help;
+                    Card {
+                        Option {
+                            title: @tr("Limpiar residuos");
+                            help: clean-help;
 
-                                PillButton {
-                                    description: @tr("Limpiar residuos");
-                                    width: Form.control-w;
-                                    text: @tr("Limpiar…");
-                                    enabled: clean-enabled;
-                                    clicked => { root.clean(); }
-                                }
-                            }
-                        }
-
-                        Header {
-                            text: @tr("Requisitos");
-                        }
-
-                        Card {
-                            Option {
-                                title: tools-text;
-                                help: windows ? @tr("Instala lo que falte con winget y actualiza yt-dlp, gallery-dl, ffmpeg y deno.")
-                                    : @tr("Instala lo que falte con Homebrew y actualiza yt-dlp, gallery-dl, ffmpeg y deno.");
-
-                                PillButton {
-                                    description: tools-text;
-                                    text: @tr("Instalar o actualizar");
-                                    primary: true;
-                                    enabled: install-enabled;
-                                    clicked => { root.install(); }
-                                }
+                            PillButton {
+                                description: @tr("Limpiar residuos");
+                                width: Form.control-w;
+                                text: @tr("Limpiar…");
+                                enabled: clean-enabled;
+                                clicked => { root.clean(); }
                             }
                         }
+                    }
+
+                    Header {
+                        text: @tr("Requisitos");
+                    }
+
+                    Card {
+                        Option {
+                            title: tools-text;
+                            help: windows ? @tr("Instala lo que falte con winget y actualiza yt-dlp, gallery-dl, ffmpeg y deno.")
+                                : @tr("Instala lo que falte con Homebrew y actualiza yt-dlp, gallery-dl, ffmpeg y deno.");
+
+                            PillButton {
+                                description: tools-text;
+                                text: @tr("Instalar o actualizar");
+                                primary: true;
+                                enabled: install-enabled;
+                                clicked => { root.install(); }
+                            }
+                        }
+                    }
                         // Slint's royalty-free license asks for its "About" widget in the app's About screen
                         Header {
-                            text: @tr("Acerca de");
+                        text: @tr("Acerca de");
+                    }
+
+                    Card {
+                        Option {
+                            title: "InstaTray";
+                            help: version-text;
                         }
 
-                        Card {
-                            Option {
-                                title: "InstaTray";
-                                help: version-text;
-                            }
+                        Rectangle {
+                            min-height: about.min-height + 20px;
 
                             Rectangle {
-                                min-height: about.min-height + 20px;
-
-                                Rectangle {
-                                    x: Form.pad;
-                                    y: 0;
-                                    width: parent.width - 2 * Form.pad;
-                                    height: 1px;
-                                    background: Theme.c.separator;
-                                }
+                                x: Form.pad;
+                                y: 0;
+                                width: parent.width - 2 * Form.pad;
+                                height: 1px;
+                                background: Theme.c.separator;
+                            }
                                 // the logo follows the system's light/dark (Slint's palette), not Ajustes → Tema:
                                 // on a badge of the palette's own background it reads well either way
                                 Rectangle {
-                                    width: 300px;
-                                    height: about.min-height;
-                                    x: (parent.width - self.width) / 2;
-                                    y: 10px;
-                                    border-radius: 8px;
-                                    background: Std.background;
+                                width: 300px;
+                                height: about.min-height;
+                                x: (parent.width - self.width) / 2;
+                                y: 10px;
+                                border-radius: 8px;
+                                background: Std.background;
 
-                                    about := AboutSlint {
-                                        width: parent.width;
-                                        height: parent.height;
-                                    }
+                                about := AboutSlint {
+                                    width: parent.width;
+                                    height: parent.height;
                                 }
                             }
                         }
@@ -404,110 +395,92 @@ export component SettingsWindow inherits Window {
                 }
 
                 // ------------------------------------------------ Calidad
-                quality-scroll := FormScroll {
+                quality := FormPage {
                     visible: page == 1;
-                    content-height: quality.preferred-height;
 
-                    quality := VerticalLayout {
-                        x: Form.side;
-                        y: 0;
-                        width: quality-scroll.content-width;
-                        height: self.preferred-height;
-                        padding-bottom: 20px;
+                    Hint {
+                        text: @tr("La resolución más alta que se descarga. Si el video no la tiene más baja, se baja la que haya.");
+                    }
 
-                        Hint {
-                            text: @tr("La resolución más alta que se descarga. Si el video no la tiene más baja, se baja la que haya.");
+                    Header {
+                        text: @tr("General");
+                    }
+
+                    Card {
+                        OptionChoice {
+                            title: @tr("Calidad predeterminada");
+                            help: @tr("La usan todas las redes sin una propia.");
+                            text: quality-text;
+                            options: quality-options;
+                            picked(i) => { root.quality-picked(i); }
                         }
+                    }
 
-                        Header {
-                            text: @tr("General");
-                        }
+                    Header {
+                        text: @tr("Por red social");
+                    }
 
-                        Card {
-                            OptionChoice {
-                                title: @tr("Calidad predeterminada");
-                                help: @tr("La usan todas las redes sin una propia.");
-                                text: quality-text;
-                                options: quality-options;
-                                picked(i) => { root.quality-picked(i); }
-                            }
-                        }
+                    Card {
+                        for row[r] in site-qualities: Option {
+                            first: r == 0;
+                            title: row.name;
 
-                        Header {
-                            text: @tr("Por red social");
-                        }
-
-                        Card {
-                            for row[r] in site-qualities: Option {
-                                first: r == 0;
-                                title: row.name;
-
-                                Choice {
-                                    label: row.name;
-                                    width: 190px;
-                                    text: row.text;
-                                    options: row.options;
-                                    picked(i) => { root.site-quality-picked(r, i); }
-                                }
+                            Choice {
+                                label: row.name;
+                                width: 190px;
+                                text: row.text;
+                                options: row.options;
+                                picked(i) => { root.site-quality-picked(r, i); }
                             }
                         }
                     }
                 }
 
                 // ------------------------------------------------ Cookies
-                cookies-scroll := FormScroll {
+                cookies := FormPage {
                     visible: page == 2;
-                    content-height: cookies.preferred-height;
 
-                    cookies := VerticalLayout {
-                        x: Form.side;
-                        y: 0;
-                        width: cookies-scroll.content-width;
-                        height: self.preferred-height;
-                        padding-bottom: 20px;
+                    Hint {
+                        text: @tr("Elige el archivo de cookies de cada red social. Sin elegir, se usa el de Descargas.");
+                    }
 
-                        Hint {
-                            text: @tr("Elige el archivo de cookies de cada red social. Sin elegir, se usa el de Descargas.");
-                        }
+                    Hint {
+                        top: 2px;
+                        bottom: 8px;
+                        text: @tr("Apaga una red para que sus enlaces copiados no se bajen.");
+                    }
 
-                        Hint {
-                            top: 2px;
-                            bottom: 8px;
-                            text: @tr("Apaga una red para que sus enlaces copiados no se bajen.");
-                        }
+                    if cookie-rows.length > 0: Card {
+                        for row[r] in cookie-rows: Option {
+                            first: r == 0;
+                            title: row.name;
+                            help: row.file;
+                            help-tip: row.tip;
 
-                        if cookie-rows.length > 0: Card {
-                            for row[r] in cookie-rows: Option {
-                                first: r == 0;
-                                title: row.name;
-                                help: row.file;
-                                help-tip: row.tip;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: end;
+                                if row.chosen: PillButton {
+                                    description: row.name;
+                                    text: @tr("Quitar");
+                                    clicked => { root.cookie-remove(r); }
+                                }
+                                PillButton {
+                                    description: row.name;
+                                    text: @tr("Elegir…");
+                                    clicked => { root.cookie-choose(r); }
+                                }
 
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    alignment: end;
-                                    if row.chosen: PillButton {
-                                        description: row.name;
-                                        text: @tr("Quitar");
-                                        clicked => { root.cookie-remove(r); }
-                                    }
-                                    PillButton {
-                                        description: row.name;
-                                        text: @tr("Elegir…");
-                                        clicked => { root.cookie-choose(r); }
-                                    }
+                                VerticalLayout {
+                                    padding-left: 6px;
+                                    alignment: center;
 
-                                    VerticalLayout {
-                                        padding-left: 6px;
-                                        alignment: center;
-
-                                        Switch {
-                                            label: row.name;
-                                            description: row.file;
-                                            on: row.on;
-                                            tip: @tr("Bajar los enlaces de esta red social");
-                                            toggled => { root.cookie-toggled(r); }
-                                        }
+                                    Switch {
+                                        label: row.name;
+                                        description: row.file;
+                                        on: row.on;
+                                        tip: @tr("Bajar los enlaces de esta red social");
+                                        toggled => { root.cookie-toggled(r); }
                                     }
                                 }
                             }

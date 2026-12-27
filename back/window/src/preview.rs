@@ -108,10 +108,6 @@ pub fn fixture(q: &Query, f: &Fixture) -> (Obj, HashMap<u64, String>) {
     let all = job::ordered(&queue, &finished);
     let menus = Menus { site: q.site, author: q.author.clone() };
     let r = query::run(q.status, &q.text, q.sort, &menus, &all, now);
-    let mut counts = Obj::new();
-    for x in Filter::VALUES {
-        counts.insert(x.name().into(), r.counts.get(&x).copied().unwrap_or(0).into());
-    }
     let notice = f.notice.then(|| Notice {
         kind: NoticeKind::ALREADY_DONE,
         links: vec![Link::new(Site::TIKTOK, "tt:3".into(), "https://www.tiktok.com/@a/video/3".into())],
@@ -130,13 +126,7 @@ pub fn fixture(q: &Query, f: &Fixture) -> (Obj, HashMap<u64, String>) {
         "queue": queue.iter().map(|j| j.id).collect::<Vec<_>>(),
         "finished": finished.iter().map(|j| j.id).collect::<Vec<_>>(),
         "jobs": all.iter().map(instatray::wire::job).collect::<Vec<Value>>(),
-        "filtered": {
-            "shown": r.shown.iter().map(|j| j.id).collect::<Vec<_>>(),
-            "counts": counts,
-            "summary": r.summary,
-            "sites": r.sites.iter().map(|(s, n)| json!({"site": s.name(), "count": n})).collect::<Vec<_>>(),
-            "authors": r.authors.iter().map(|(a, n)| json!({"name": a, "count": n})).collect::<Vec<_>>(),
-        },
+        "filtered": instatray::wire::filtered(&r),
     }));
     (state, outputs)
 }

@@ -2,7 +2,6 @@
 //! labels; the notice card's lines (port of JobView.java). Pure functions over the front's rows, tested headless.
 
 use crate::wire::Job;
-use crate::Grid;
 use instatray::job::{Filter, Notice, NoticeKind, Status, ALREADY_THERE};
 use instatray::lang::{self, key, t};
 use instatray::names;
@@ -137,7 +136,7 @@ pub fn primary(j: &Job) -> Option<Action> {
     match j.status {
         Status::DOWNLOADING => None,
         Status::QUEUED => Some(Action::TOP),
-        Status::DONE if j.files.is_empty() || j.missing => Some(Action::OPEN_PAGE),
+        Status::DONE if gone(j) => Some(Action::OPEN_PAGE),
         Status::DONE => Some(Action::PLAY),
         Status::FAILED | Status::CANCELLED => Some(Action::OPEN_PAGE),
     }
@@ -147,7 +146,7 @@ pub fn primary(j: &Job) -> Option<Action> {
 pub fn secondary(j: &Job) -> Action {
     match j.status {
         Status::DOWNLOADING | Status::QUEUED => Action::OPEN_PAGE,
-        Status::DONE if j.files.is_empty() || j.missing => Action::RETRY, // gone: like a failure
+        Status::DONE if gone(j) => Action::RETRY, // like a failure
         Status::DONE => Action::REVEAL,
         Status::FAILED | Status::CANCELLED => Action::RETRY,
     }
@@ -165,9 +164,19 @@ pub fn dismiss(j: &Job) -> Action {
     }
 }
 
+/// A download that ended without a file, or whose file is no longer where it was saved.
+fn gone(j: &Job) -> bool {
+    j.files.is_empty() || j.missing
+}
+
 /// "Borrar archivo" (Acciones, context menu): a finished download whose file is still there.
 pub fn can_delete_file(j: &Job) -> bool {
-    j.status == Status::DONE && !j.files.is_empty() && !j.missing
+    j.status == Status::DONE && !gone(j)
+}
+
+/// A menu entry (not a separator).
+pub fn entry(label: &str, checked: bool) -> crate::MenuEntry {
+    crate::MenuEntry { label: label.into(), checked, separator: false }
 }
 
 /// A sheet's texts: the bold question, what it is about (a file name, a title: "" for none), the grey line under.
@@ -388,44 +397,6 @@ pub fn detail(n: &Notice, title_of: impl Fn(&str) -> Option<String>) -> String {
     format!("{} · {shown}", names::label(l))
 }
 
-// ---------------------------------------------------------------- the button column
-
-pub const RIGHT_INSET: i32 = 14;
-pub const BUTTON_W: i32 = 150;
-pub const BUTTON_H: i32 = 24;
-pub const GAP: i32 = 6;
-pub const TRASH_W: i32 = 26;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rect {
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub h: i32,
-}
-
-/// [primary, secondary, trash, actions] in a row of this size: the same column for every row. Left to right: ⋯
-/// (Acciones), icon, blue, plain, so the two wide buttons end flush with the window edge like the toolbar's.
-/// rows.slint places them with the same arithmetic from the Grid global (`install_grid`).
-pub fn button_bounds(row_w: i32, row_h: i32) -> [Rect; 4] {
-    let y = (row_h - BUTTON_H) / 2;
-    let second_x = row_w - RIGHT_INSET - BUTTON_W;
-    let first_x = second_x - GAP - BUTTON_W;
-    let trash_x = first_x - GAP - TRASH_W;
-    let actions_x = trash_x - GAP - TRASH_W;
-    let r = |x, w| Rect { x, y, w, h: BUTTON_H };
-    [r(first_x, BUTTON_W), r(second_x, BUTTON_W), r(trash_x, TRASH_W), r(actions_x, TRASH_W)]
-}
-
-/// The Grid global from the constants above.
-pub fn install_grid(g: &Grid) {
-    g.set_right_inset(RIGHT_INSET as f32);
-    g.set_button_w(BUTTON_W as f32);
-    g.set_button_h(BUTTON_H as f32);
-    g.set_gap(GAP as f32);
-    g.set_trash_w(TRASH_W as f32);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -616,18 +587,6 @@ mod tests {
         assert_eq!(bar_mode(&job(Status::DOWNLOADING)), Bar::Indeterminate);
         assert_eq!(bar_mode(&job(Status::QUEUED)), Bar::None);
         assert_eq!(bar_mode(&job(Status::DONE)), Bar::None);
-    }
-
-    #[test]
-    fn button_column() {
-        for w in [600, 900] {
-            let b = button_bounds(w, 52);
-            assert!(b[3].x + b[3].w + 6 == b[2].x && b[3].y == b[2].y && b[3].w == b[2].w, "{b:?}");
-            assert!(b[0].w == b[1].w && b[0].w == 150 && b[1].x + b[1].w == w - 14, "{b:?}");
-            assert!(b[0].y == b[1].y && b[1].y == b[2].y && b[2].x + b[2].w + 6 == b[0].x, "{b:?}");
-            assert!(b[0].x + b[0].w + 6 == b[1].x && b[0].h == 24 && b[0].y == (52 - 24) / 2, "{b:?}");
-        }
-        assert_eq!(button_bounds(700, 52), button_bounds(700, 52));
     }
 
     #[test]

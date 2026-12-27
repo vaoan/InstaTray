@@ -5,19 +5,19 @@
 //! The rows are kept by id in `Mirror` (only changed rows travel); the window's chip, search and menus (`Query`)
 //! go with every state and the back answers which rows to list. The choices are `Prefs`, whose changes are "set".
 
-use crate::prefs::Prefs;
 use crate::wire::{self, Filtered, Job, Obj};
 use instatray::hosts::{AudioResult, CookieRow, Inspection, Residue};
 use instatray::job::{Filter, Notice};
+use instatray::prefs::Prefs;
 use instatray::query::Sort;
 use instatray::settings::Props;
-use instatray::{autostart, channel, lang};
+use instatray::{autostart, channel};
 use instatray_engine::Site;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -146,6 +146,20 @@ pub struct Remote {
     again: AtomicBool,
 }
 
+/// The back's choices as the window sees them: the back's own Prefs (its defaults and keys), refreshed from each
+/// state, its changes shown at once and sent as "set" (PROTOCOL.md), which the back saves and applies.
+fn sent_prefs(remote: Weak<Remote>) -> Prefs {
+    let prefs = Prefs::memory(Props::new());
+    prefs.on_change(move |key| {
+        if let Some(r) = remote.upgrade() {
+            let value = r.prefs.snapshot().get(key).cloned(); // None: back to the default
+                                                              // the mirror has nothing to change: Prefs shows it; the back's labels (the folder) follow
+            r.local_change("set", json!({"key": key, "value": value}), |_| {});
+        }
+    });
+    prefs
+}
+
 impl Remote {
     fn build(
         out: Option<TcpStream>,
@@ -163,16 +177,7 @@ impl Remote {
                 waiting: Mutex::new(HashMap::new()),
                 mirror: Mutex::new(Mirror::default()),
                 query: Mutex::new(Query::default()),
-                prefs: Prefs::new(
-                    Props::new(),
-                    Box::new(move |key, value| {
-                        if let Some(r) = me.upgrade() {
-                            let id = r.send("set", json!({"key": key, "value": value}));
-                            r.mirror.lock().unwrap().changed_at = id;
-                            r.refresh(); // labels the back computes (the folder) change
-                        }
-                    }),
-                ),
+                prefs: sent_prefs(me),
                 dispatch,
                 on_state: Mutex::new(Vec::new()),
                 in_flight: AtomicBool::new(false),
@@ -314,12 +319,46 @@ impl Remote {
         }
     }
 
+    /// One reply, read with `read`, to `answer` on the UI thread.
+    fn ask_once<T: 'static>(
+        &self,
+        op: &str,
+        fields: Value,
+        read: fn(&Obj) -> T,
+        answer: impl FnOnce(T) + Send + 'static,
+    ) {
+        let mut a = Some(answer);
+        self.ask(op, fields, false, move |m| {
+            if let Some(a) = a.take() {
+                a(read(&m));
+            }
+        });
+    }
+
+    /// A change the window shows at once: sent, the mirror changed to match (a state that left before it is not
+    /// applied over it), and a state asked for behind it.
+    fn local_change(self: &Arc<Self>, op: &str, fields: Value, change: impl FnOnce(&mut Mirror)) {
+        let id = self.send(op, fields);
+        {
+            let mut m = self.mirror.lock().unwrap();
+            change(&mut m);
+            m.changed_at = id;
+        }
+        self.refresh();
+    }
+
     // ---------------------------------------------------------------- state
+
+    /// A state request with the window's filter: (its id, the line).
+    fn state_request(&self) -> (i64, Value) {
+        let filter = self.query.lock().unwrap().to_json();
+        self.request("state", json!({"filter": filter}))
+    }
 
     fn apply_state(&self, id: i64, m: &Obj) {
         let props = self.mirror.lock().unwrap().apply(id, m);
         if let Some(p) = props {
-            self.prefs.refresh(p);
+            self.prefs.reload(&p);
         }
     }
 
@@ -332,8 +371,7 @@ impl Remote {
             self.again.store(true, Ordering::Release);
             return;
         }
-        let filter = self.query.lock().unwrap().to_json();
-        let (id, m) = self.request("state", json!({"filter": filter}));
+        let (id, m) = self.state_request();
         let me = Arc::downgrade(self);
         self.waiting.lock().unwrap().insert(
             id,
@@ -358,8 +396,7 @@ impl Remote {
     /// The first state, waited for (before any window shows): false when the back did not answer in time.
     pub fn first_state(self: &Arc<Self>) -> bool {
         let (tx, rx) = std::sync::mpsc::channel();
-        let filter = self.query.lock().unwrap().to_json();
-        let (id, m) = self.request("state", json!({"filter": filter}));
+        let (id, m) = self.state_request();
         self.waiting.lock().unwrap().insert(
             id,
             Box::new(move |reply| {
@@ -433,13 +470,7 @@ impl Remote {
     }
 
     pub fn set_paused(self: &Arc<Self>, on: bool) {
-        let id = self.send("set", json!({"key": "paused", "value": on.to_string()}));
-        {
-            let mut m = self.mirror.lock().unwrap();
-            m.paused = on;
-            m.changed_at = id;
-        }
-        self.refresh();
+        self.local_change("set", json!({"key": "paused", "value": on.to_string()}), |m| m.paused = on);
     }
 
     /// Re-checks finished rows' files (missing, bytes in later states).
@@ -474,35 +505,19 @@ impl Remote {
 
     /// The tool output of a row, for Detalles (asked only while Detalles shows it).
     pub fn output(&self, job: u64, answer: impl FnOnce(String) + Send + 'static) {
-        let mut answer = Some(answer);
-        self.ask("output", json!({"job": job}), false, move |m| {
-            if let Some(a) = answer.take() {
-                a(wire::str_or(&m, "text", "").into());
-            }
-        });
+        self.ask_once("output", json!({"job": job}), |m| wire::str_or(m, "text", "").to_string(), answer);
     }
 
     // ---------------------------------------------------------------- links coming in (IntakeHost)
 
     /// Downloads every link in text (re-downloads allowed); the back answers only when it found none.
     pub fn submit(self: &Arc<Self>, text: &str, on_nothing_found: impl FnOnce() + Send + 'static) {
-        let mut f = Some(on_nothing_found);
-        self.ask("submit", json!({"text": text}), false, move |_| {
-            if let Some(f) = f.take() {
-                f();
-            }
-        });
+        self.ask_once("submit", json!({"text": text}), |_| (), |()| on_nothing_found());
         self.refresh();
     }
 
     fn clear_notice(self: &Arc<Self>, op: &str) {
-        let id = self.send(op, json!({}));
-        {
-            let mut m = self.mirror.lock().unwrap();
-            m.notice = None;
-            m.changed_at = id;
-        }
-        self.refresh();
+        self.local_change(op, json!({}), |m| m.notice = None);
     }
 
     /// Downloads the notice's links and clears it.
@@ -531,30 +546,10 @@ impl Remote {
     }
 
     pub fn extract_audio(&self, job: u64, answer: impl FnOnce(AudioResult) + Send + 'static) {
-        let mut a = Some(answer);
-        self.ask("extractAudio", json!({"job": job}), false, move |m| {
-            if let Some(a) = a.take() {
-                a(wire::audio(&m));
-            }
-        });
+        self.ask_once("extractAudio", json!({"job": job}), wire::audio, answer);
     }
 
     // ---------------------------------------------------------------- Ajustes (SetupHost)
-
-    fn ask_once<T: 'static>(
-        &self,
-        op: &str,
-        fields: Value,
-        read: fn(&Obj) -> T,
-        answer: impl FnOnce(T) + Send + 'static,
-    ) {
-        let mut a = Some(answer);
-        self.ask(op, fields, false, move |m| {
-            if let Some(a) = a.take() {
-                a(read(&m));
-            }
-        });
-    }
 
     pub fn cookies_summary(&self, answer: impl FnOnce(String) + Send + 'static) {
         self.ask_once("cookiesSummary", json!({}), |m| wire::str_or(m, "text", "").to_string(), answer);
@@ -602,27 +597,6 @@ impl Remote {
                 progress(wire::str_or(&m, "progress", "").into());
             }
         });
-    }
-
-    /// The folder picker shows here (this process has the windows); the back gets the folder as a choice.
-    pub fn choose_videos_dir(&self) {
-        let start = self.prefs.videos_dir();
-        if let Some(dir) = crate::pickers::folder(&lang::t("Elige la carpeta para los videos"), &start) {
-            self.prefs.set_videos_dir(&dir);
-        }
-    }
-
-    /// A cookie file for the site, starting where the chosen one is, else in Downloads.
-    pub fn choose_cookie_file(&self, site: Site) {
-        let start: PathBuf = self
-            .prefs
-            .chosen_cookies(site)
-            .and_then(|f| f.parent().map(Path::to_path_buf))
-            .unwrap_or_else(instatray::platform::downloads_dir);
-        let title = lang::f("Elige el archivo de cookies de %s", &[&instatray::names::display(site)]);
-        if let Some(file) = crate::pickers::cookie_file(&title, &start) {
-            self.prefs.set_chosen_cookies(site, Some(&file));
-        }
     }
 }
 
@@ -844,5 +818,63 @@ pub mod tests {
         assert!(m.apply(3, &next).is_none(), "older than a local change");
         assert_eq!(m.jobs.len(), keep.len());
         assert!(m.apply(6, &next).is_some());
+    }
+
+    #[test]
+    fn choices_read_from_states_and_sent_as_set() {
+        use instatray::prefs::Appearance;
+        use instatray::query::Sort;
+        use instatray_engine::Quality;
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let s = sent.clone();
+        let mut state = Obj::new();
+        state.insert("prefs".into(), json!({"quality": "P1080", "site.KICK": "off"}));
+        let r = Remote::offline(
+            &state,
+            Query::default(),
+            Box::new(move |op, m| {
+                if op == "set" {
+                    let v = m.get("value").and_then(Value::as_str).unwrap_or("null");
+                    s.lock().unwrap().push(format!("{}={v}", wire::str_or(m, "key", "")));
+                }
+                None
+            }),
+        );
+        let p = r.prefs();
+        assert!(p.is_watching() && p.notifications() && p.fast() && !p.front_at_start() && !p.details_open());
+        assert_eq!((p.max_retries(), p.retry_delay_sec(), p.quality()), (2, 30, Quality::P1080));
+        assert_eq!(p.site_quality(Site::YOUTUBE), None);
+        assert!(!p.site_on(Site::KICK) && p.site_on(Site::YOUTUBE));
+        assert_eq!(p.sort(), Sort::NEWEST);
+        p.set_watching(false);
+        p.set_sort(Sort::TITLE);
+        p.set_chosen_cookies(Site::X, None);
+        assert!(!p.is_watching() && p.sort() == Sort::TITLE, "shown at once");
+        assert_eq!(*sent.lock().unwrap(), ["watching=false", "sort=TITLE", "cookies.X=null"]);
+        // a newer state is the back's word
+        let mut newer = Props::new();
+        newer.insert("details".into(), "true".into());
+        p.reload(&newer);
+        assert!(p.details_open() && p.is_watching() && p.site_on(Site::KICK));
+        sent.lock().unwrap().clear();
+        p.set_site_on(Site::KICK, false);
+        p.set_site_quality(Site::YOUTUBE, Some(Quality::P720));
+        p.set_max_retries(4);
+        p.set_appearance(Appearance::Dark);
+        p.set_site_on(Site::KICK, true);
+        p.set_site_quality(Site::YOUTUBE, None);
+        assert!(p.site_on(Site::KICK) && p.site_quality(Site::YOUTUBE).is_none() && p.max_retries() == 4);
+        assert_eq!(p.appearance(), Appearance::Dark);
+        assert_eq!(
+            *sent.lock().unwrap(),
+            [
+                "site.KICK=off",
+                "quality.YOUTUBE=P720",
+                "maxRetries=4",
+                "appearance=dark",
+                "site.KICK=null",
+                "quality.YOUTUBE=null"
+            ]
+        );
     }
 }

@@ -30,6 +30,9 @@ fn main() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join(format!("{}.po", env::var("CARGO_PKG_NAME").unwrap())), po).unwrap();
 
+    // A Slint warning fails the build, as clippy's do (-D warnings): otherwise cargo only shows it and test.sh passes.
+    // slint-build reads this variable from its own process, the build script.
+    env::set_var("SLINT_COMPILER_DENY_WARNINGS", "1");
     let config = slint_build::CompilerConfiguration::new()
         .with_bundled_translations(out)
         .with_default_translation_context(slint_build::DefaultTranslationContext::None)

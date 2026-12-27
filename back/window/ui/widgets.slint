@@ -37,7 +37,7 @@ export component Tip inherits Rectangle {
     preferred-height: h;
     max-height: h;
     border-radius: 4px;
-    background: Theme.dark ? #2C2C2E : #FFFFFF;
+    background: Glass.popup;
     border-width: 1px;
     border-color: Theme.dark ? #ffffff30 : #00000026;
 
@@ -70,28 +70,35 @@ export component Ring inherits Rectangle {
     border-color: Glass.focus;
 }
 
-// A pill button body: accent glass (primary) or clear glass; icon + label centred. Tab reaches it (unless
-// tab-stop is false: the rows' buttons, whose list has its own keys); Space or Enter presses it. Screen readers
-// read `text` (or `label`), and `description` (else the tip).
-export component PillButton inherits Rectangle {
-    in property <string> text;
-    in property <GlyphKind> glyph: GlyphKind.none;
-    in property <bool> primary;
-    in property <bool> enabled: true;
-    in property <string> tip;
-    in property <string> label: text;
-    in property <string> description;
+// The keys of a control that presses like a button, laid over it: Tab reaches it (unless tab-stop is false),
+// Space or Enter press it (also ↓ with down-presses: a menu's pill), a click never focuses it, and a page that
+// scrolls brings it into view (FocusTrack). Screen readers' default action presses it too.
+export component PressKeys inherits FocusScope {
     in property <bool> tab-stop: true;
-    callback clicked;
-    out property <bool> hover: touch.has-hover && enabled;
-    out property <bool> focused: keys.has-focus;
-    property <length> icon-w: glyph == GlyphKind.none ? 0px : 18px;
-    public function focus-key() { keys.focus(); }
+    in property <bool> down-presses;
+    callback pressed;
+    focus-on-click: false;
+    focus-on-tab-navigation: tab-stop;
+    // a button unless the control says what it is (switch, combobox)
+    accessible-role: button;
+    accessible-action-default => { root.pressed(); }
+    focus-gained => {
+        FocusTrack.report(self.absolute-position.y, self.height);
+    }
+    key-pressed(e) => {
+        if e.text == " " || e.text == Key.Return || (down-presses && e.text == Key.DownArrow) {
+            root.pressed();
+            return accept;
+        }
+        reject
+    }
+}
 
-    preferred-width: label.preferred-width + 28px + icon-w;
-    preferred-height: 28px;
-    min-height: 22px;
-    opacity: enabled ? 1 : 0.45;
+// A pill's glass body over its soft shadow: accent glass (primary) or clear glass, lighter under the pointer.
+// The children go inside the body.
+component PillBody inherits Rectangle {
+    in property <bool> primary;
+    in property <bool> hover;
 
     // soft shadow under the raised body
     Rectangle {
@@ -103,7 +110,7 @@ export component PillButton inherits Rectangle {
         background: #000000.with-alpha((primary ? (Theme.dark ? 90 : 40) : (Theme.dark ? 70 : 22)) / 255);
     }
 
-    body := Rectangle {
+    Rectangle {
         x: 1px;
         y: 1px;
         width: parent.width - 2px;
@@ -120,6 +127,72 @@ export component PillButton inherits Rectangle {
             rim-top: primary ? 150 : 70;
             rim-bottom: primary ? 20 : 8;
         }
+        @children
+    }
+}
+
+// The thin translucent capsule of a list that scrolls, and its drag; as tall as the view it scrolls, 10 px wide.
+export component ScrollThumb inherits Rectangle {
+    in property <length> content-height;
+    in-out property <length> viewport-y;
+    width: 10px;
+    property <length> thumb-h: max(24px, root.height * root.height / content-height);
+    property <length> travel: root.height - thumb-h;
+    property <length> scroll-range: content-height - root.height;
+
+    Rectangle {
+        x: 2px;
+        y: 2px + (scroll-range > 0 ? -viewport-y / scroll-range * (travel - 4px) : 0);
+        width: 6px;
+        height: thumb-h;
+        border-radius: 3px;
+        background: Glass.thumb;
+    }
+
+    TouchArea {
+        property <length> start-y;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                self.start-y = viewport-y;
+            }
+        }
+        moved => {
+            if self.pressed && travel > 4px {
+                viewport-y = max(-scroll-range, min(0, self.start-y - (self.mouse-y - self.pressed-y) * scroll-range / (travel - 4px)));
+            }
+        }
+    }
+}
+
+// A pill button body: accent glass (primary) or clear glass; icon + label centred. Tab reaches it (unless
+// tab-stop is false: the rows' buttons, whose list has its own keys); Space or Enter presses it. Screen readers
+// read `text` (or `label`), and `description` (else the tip).
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <GlyphKind> glyph: GlyphKind.none;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    in property <string> label: text;
+    in property <string> description;
+    in property <bool> tab-stop: true;
+    // the ring without the focus: a tab of a group that is one Tab stop (form.slint's Tab)
+    in property <bool> ring;
+    callback clicked;
+    out property <bool> hover: touch.has-hover && enabled;
+    out property <bool> focused: keys.has-focus;
+    property <length> icon-w: glyph == GlyphKind.none ? 0px : 18px;
+    public function focus-key() { keys.focus(); }
+
+    preferred-width: label.preferred-width + 28px + icon-w;
+    preferred-height: 28px;
+    min-height: 22px;
+    opacity: enabled ? 1 : 0.45;
+
+    PillBody {
+        primary: root.primary;
+        hover: root.hover;
+
         HorizontalLayout {
             alignment: center;
             spacing: 6px;
@@ -152,28 +225,21 @@ export component PillButton inherits Rectangle {
         }
     }
 
-    keys := FocusScope {
+    keys := PressKeys {
         enabled: root.enabled;
-        focus-on-click: false;
-        focus-gained => {
-            FocusTrack.report(root.absolute-position.y, root.height);
-        }
-        focus-on-tab-navigation: root.tab-stop;
+        tab-stop: root.tab-stop;
         accessible-role: button;
         accessible-label: root.label;
         accessible-description: root.description != "" ? root.description : root.tip;
         accessible-enabled: root.enabled;
-        accessible-action-default => { if enabled { root.clicked(); } }
-        key-pressed(e) => {
-            if e.text == " " || e.text == Key.Return {
+        pressed => {
+            if enabled {
                 root.clicked();
-                return accept;
             }
-            reject
         }
     }
 
-    if keys.has-focus: Ring {
+    if keys.has-focus || root.ring: Ring {
         x: -2px;
         y: -2px;
         width: root.width + 4px;
@@ -214,22 +280,11 @@ export component IconButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    keys := FocusScope {
-        focus-on-click: false;
-        focus-gained => {
-            FocusTrack.report(root.absolute-position.y, root.height);
-        }
-        focus-on-tab-navigation: root.tab-stop;
+    keys := PressKeys {
+        tab-stop: root.tab-stop;
         accessible-role: button;
         accessible-label: root.tip;
-        accessible-action-default => { root.clicked(); }
-        key-pressed(e) => {
-            if e.text == " " || e.text == Key.Return {
-                root.clicked();
-                return accept;
-            }
-            reject
-        }
+        pressed => { root.clicked(); }
     }
 
     if keys.has-focus: Ring {
@@ -297,24 +352,13 @@ export component Switch inherits Rectangle {
         clicked => { root.toggled(); }
     }
 
-    keys := FocusScope {
-        focus-on-click: false;
-        focus-gained => {
-            FocusTrack.report(root.absolute-position.y, root.height);
-        }
+    keys := PressKeys {
         accessible-role: switch;
         accessible-label: root.label != "" ? root.label : root.tip;
         accessible-description: root.description;
         accessible-checkable: true;
         accessible-checked: root.on;
-        accessible-action-default => { root.toggled(); }
-        key-pressed(e) => {
-            if e.text == " " || e.text == Key.Return {
-                root.toggled();
-                return accept;
-            }
-            reject
-        }
+        pressed => { root.toggled(); }
     }
 
     if keys.has-focus: Ring {
@@ -457,7 +501,7 @@ export component MenuList inherits Rectangle {
     property <length> trail: 18px;
     width: max(min-list-width, list.preferred-width);
     height: min(list.preferred-height, max-list-height);
-    background: Theme.dark ? #2C2C2E : #FFFFFF;
+    background: Glass.popup;
     border-width: 1px;
     border-color: Theme.dark ? #ffffff24 : #0000001f;
     border-radius: 8px;
@@ -542,30 +586,8 @@ export component Choice inherits Rectangle {
     callback picked(int);
     preferred-height: 26px;
 
-    Rectangle {
-        x: 1px;
-        y: 2px;
-        width: parent.width - 2px;
-        height: parent.height - 3px;
-        border-radius: self.height / 2;
-        background: #000000.with-alpha((Theme.dark ? 70 : 22) / 255);
-    }
-
-    Rectangle {
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
-        height: parent.height - 3px;
-        border-radius: self.height / 2;
-        background: Theme.dark ? #ffffff.with-alpha((touch.has-hover ? 40 : 24) / 255) : (touch.has-hover ? #F6F6F9 : #ffffff);
-        border-width: Theme.dark ? 0px : 1px;
-        border-color: #000000.with-alpha((touch.has-hover ? 40 : 28) / 255);
-        if Theme.dark: Sheen {
-            border-radius: parent.border-radius;
-            sheen: 18;
-            rim-top: 70;
-            rim-bottom: 8;
-        }
+    PillBody {
+        hover: touch.has-hover;
     }
 
     Text {
@@ -591,25 +613,15 @@ export component Choice inherits Rectangle {
         clicked => { popup.show(); }
     }
 
-    keys := FocusScope {
-        focus-on-click: false;
-        focus-gained => {
-            FocusTrack.report(root.absolute-position.y, root.height);
-        }
+    keys := PressKeys {
+        down-presses: true;
         accessible-role: combobox;
         accessible-label: root.label != "" ? root.label : root.tip;
         accessible-value: root.text;
         accessible-description: root.description;
         accessible-expandable: true;
-        accessible-action-default => { popup.show(); }
         accessible-action-expand => { popup.show(); }
-        key-pressed(e) => {
-            if e.text == " " || e.text == Key.Return || e.text == Key.DownArrow {
-                popup.show();
-                return accept;
-            }
-            reject
-        }
+        pressed => { popup.show(); }
     }
 
     if keys.has-focus: Ring {
@@ -780,35 +792,10 @@ export component GlassScroll inherits Rectangle {
         @children
     }
 
-    if overflows: Rectangle {
+    if overflows: ScrollThumb {
         x: root.width - 10px;
-        width: 10px;
         background: Theme.c.row;
-        property <length> thumb-h: max(24px, root.height * root.height / content-height);
-        property <length> travel: root.height - thumb-h;
-        property <length> scroll-range: content-height - root.height;
-
-        thumb := Rectangle {
-            x: (parent.width - min(6px, parent.width - 4px)) / 2;
-            y: 2px + (scroll-range > 0 ? -flick.content-y / scroll-range * (travel - 4px) : 0);
-            width: min(6px, parent.width - 4px);
-            height: thumb-h;
-            border-radius: self.width / 2;
-            background: Glass.thumb;
-        }
-
-        TouchArea {
-            property <length> start-y;
-            pointer-event(e) => {
-                if e.kind == PointerEventKind.down {
-                    self.start-y = flick.content-y;
-                }
-            }
-            moved => {
-                if self.pressed && travel > 4px {
-                    flick.content-y = max(-scroll-range, min(0, self.start-y - (self.mouse-y - self.pressed-y) * scroll-range / (travel - 4px)));
-                }
-            }
-        }
+        content-height: root.content-height;
+        viewport-y <=> flick.content-y;
     }
 }

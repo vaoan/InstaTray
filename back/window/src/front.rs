@@ -5,7 +5,7 @@
 //! también la ventana" (frontAtStart) keeps it loaded, hidden, so the next show is instant.
 
 use crate::actions::{self, Actions};
-use crate::downloads::Downloads;
+use crate::downloads::{self, Downloads};
 use crate::placement;
 use crate::remote::{Dispatch, Remote};
 use crate::settings::{self, Settings};
@@ -18,7 +18,6 @@ use std::time::Duration;
 
 thread_local! {
     static REMOTE: RefCell<Option<Arc<Remote>>> = const { RefCell::new(None) };
-    static WINDOW: RefCell<Option<Rc<Downloads>>> = const { RefCell::new(None) };
 }
 
 /// What opens at start besides the downloads window (`--settings`, `--actions ID`: for checking them by hand).
@@ -96,8 +95,7 @@ fn remote_of() -> Arc<Remote> {
 
 fn show_window() {
     let Some(remote) = REMOTE.with(|r| r.borrow().clone()) else { return };
-    let existing = WINDOW.with(|w| w.borrow().clone());
-    let d = match existing {
+    let d = match downloads::current() {
         Some(d) => d,
         None => match Downloads::new(&remote) {
             Ok(d) => {
@@ -107,7 +105,6 @@ fn show_window() {
                 *d.on_settings.borrow_mut() = Rc::new(move || open_settings(&r));
                 let r = remote.clone();
                 *d.on_actions.borrow_mut() = Rc::new(move |job| open_actions(&r, job));
-                WINDOW.with(|w| *w.borrow_mut() = Some(d.clone()));
                 d
             }
             Err(e) => {
@@ -139,11 +136,7 @@ pub fn closing(front_at_start: bool) -> Closing {
 
 fn close_window(remote: &Arc<Remote>) {
     match closing(remote.prefs().front_at_start()) {
-        Closing::Hide => WINDOW.with(|w| {
-            if let Some(d) = w.borrow().as_ref() {
-                d.hide();
-            }
-        }),
+        Closing::Hide => downloads::with(|d| d.hide()),
         Closing::Exit => std::process::exit(0),
     }
 }
@@ -200,11 +193,7 @@ fn place<C: ComponentHandle + 'static>(ui: &C) {
     let weak = ui.as_weak();
     slint::Timer::single_shot(Duration::from_millis(50), move || {
         let Some(ui) = weak.upgrade() else { return };
-        WINDOW.with(|w| {
-            if let Some(d) = w.borrow().as_ref() {
-                placement::center_over(ui.window(), d.ui.window());
-            }
-        });
+        downloads::with(|d| placement::center_over(ui.window(), d.ui.window()));
     });
     placement::raise(ui);
 }

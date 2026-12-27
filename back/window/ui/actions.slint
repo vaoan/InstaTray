@@ -5,7 +5,7 @@
 import { Theme, Fonts } from "theme.slint";
 import { GlyphKind } from "glyph.slint";
 import { PillButton } from "widgets.slint";
-import { Form, Header, Card, Option, Value, FormScroll } from "form.slint";
+import { Header, Card, Option, Value, FormPage } from "form.slint";
 import { ConfirmSheet, Question } from "confirm.slint";
 
 export component ActionsWindow inherits Window {
@@ -18,7 +18,7 @@ export component ActionsWindow inherits Window {
     preferred-width: 614px;
     in property <length> height-cap: 100000px;
     preferred-height: min(fit-height, height-cap);
-    out property <length> fit-height: content.preferred-height;
+    out property <length> fit-height: content.fit-height;
 
     in property <image> app-icon;
     in property <string> video-title;
@@ -68,145 +68,136 @@ export component ActionsWindow inherits Window {
             reject
         }
 
-        scroll := FormScroll {
-            content-height: content.preferred-height;
+        content := FormPage {
 
-            content := VerticalLayout {
-                x: Form.side;
-                y: 0;
-                width: scroll.content-width;
-                height: self.preferred-height;
-                padding-bottom: 20px;
+            Header {
+                text: @tr("Video");
+            }
 
-                Header {
-                    text: @tr("Video");
-                }
+            Card {
+                Option {
+                    title: video-title;
+                    single-line: true;
+                    help: site-text;
+                    help-tip: video-tip;
 
-                Card {
-                    Option {
-                        title: video-title;
-                        single-line: true;
-                        help: site-text;
-                        help-tip: video-tip;
-
-                        HorizontalLayout {
-                            spacing: 6px;
-
-                            PillButton {
-                                description: video-title;
-                                text: reveal-text;
-                                glyph: GlyphKind.magnifier;
-                                enabled: can-watch;
-                                clicked => { root.reveal(); }
-                            }
-
-                            PillButton {
-                                description: video-title;
-                                width: self.preferred-width + 10px;
-                                text: @tr("Ver");
-                                glyph: GlyphKind.play;
-                                primary: true;
-                                enabled: can-watch;
-                                clicked => { root.watch(); }
-                            }
-                        }
-                    }
-                }
-
-                Header {
-                    text: @tr("Archivo");
-                }
-
-                Card {
-                    Option {
-                        title: file-state;
-                        title-color: file-gone ? Theme.c.bad : Theme.c.text;
-                        help: file-path;
-                        single-line: true;
-                        help-tip: file-tip;
+                    HorizontalLayout {
+                        spacing: 6px;
 
                         PillButton {
-                            description: file-state;
-                            text: @tr("Borrar archivo");
-                            glyph: GlyphKind.trash;
-                            enabled: can-delete;
-                            clicked => { root.delete-file(); }
+                            description: video-title;
+                            text: reveal-text;
+                            glyph: GlyphKind.magnifier;
+                            enabled: can-watch;
+                            clicked => { root.reveal(); }
                         }
-                    }
-                }
-
-                Header {
-                    text: @tr("Sonido");
-                }
-
-                Card {
-                    Option {
-                        title: @tr("Extraer sonido");
-                        help: sound-help;
-                        help-tip: sound-tip;
 
                         PillButton {
-                            description: @tr("Extraer sonido");
-                            width: max(self.preferred-width, 70px);
-                            text: @tr("Extraer");
-                            enabled: can-extract;
-                            clicked => { root.extract(); }
-                        }
-                    }
-                }
-
-                Header {
-                    text: @tr("Calidad");
-                }
-
-                Card {
-                    Option {
-                        title: @tr("Del archivo");
-                        help: @tr("La resolución del video que está en la carpeta.");
-
-                        Value {
-                            text: file-quality;
-                        }
-                    }
-
-                    Option {
-                        first: false;
-                        title: @tr("En Ajustes");
-                        help: setting-help;
-
-                        Value {
-                            text: setting-quality;
-                        }
-                    }
-
-                    Option {
-                        first: false;
-                        title: @tr("Si se baja hoy");
-                        help: @tr("Lo que el sitio ofrece ahora con la calidad de Ajustes.");
-
-                        Value {
-                            text: planned-quality;
-                        }
-                    }
-                }
-
-                Header {
-                    text: @tr("Volver a bajar");
-                }
-
-                Card {
-                    Option {
-                        title: @tr("Borrar y volver a bajar");
-                        help: redownload-help;
-
-                        PillButton {
-                            description: @tr("Borrar y volver a bajar");
-                            text: @tr("Volver a bajar");
-                            glyph: GlyphKind.retry;
+                            description: video-title;
+                            width: self.preferred-width + 10px;
+                            text: @tr("Ver");
+                            glyph: GlyphKind.play;
                             primary: true;
-                            enabled: can-redownload;
-                            clicked => { root.redownload(); }
+                            enabled: can-watch;
+                            clicked => { root.watch(); }
                         }
+                    }
+                }
+            }
+
+            Header {
+                text: @tr("Archivo");
+            }
+
+            Card {
+                Option {
+                    title: file-state;
+                    title-color: file-gone ? Theme.c.bad : Theme.c.text;
+                    help: file-path;
+                    single-line: true;
+                    help-tip: file-tip;
+
+                    PillButton {
+                        description: file-state;
+                        text: @tr("Borrar archivo");
+                        glyph: GlyphKind.trash;
+                        enabled: can-delete;
+                        clicked => { root.delete-file(); }
+                    }
+                }
+            }
+
+            Header {
+                text: @tr("Sonido");
+            }
+
+            Card {
+                Option {
+                    title: @tr("Extraer sonido");
+                    help: sound-help;
+                    help-tip: sound-tip;
+
+                    PillButton {
+                        description: @tr("Extraer sonido");
+                        width: max(self.preferred-width, 70px);
+                        text: @tr("Extraer");
+                        enabled: can-extract;
+                        clicked => { root.extract(); }
+                    }
+                }
+            }
+
+            Header {
+                text: @tr("Calidad");
+            }
+
+            Card {
+                Option {
+                    title: @tr("Del archivo");
+                    help: @tr("La resolución del video que está en la carpeta.");
+
+                    Value {
+                        text: file-quality;
+                    }
+                }
+
+                Option {
+                    first: false;
+                    title: @tr("En Ajustes");
+                    help: setting-help;
+
+                    Value {
+                        text: setting-quality;
+                    }
+                }
+
+                Option {
+                    first: false;
+                    title: @tr("Si se baja hoy");
+                    help: @tr("Lo que el sitio ofrece ahora con la calidad de Ajustes.");
+
+                    Value {
+                        text: planned-quality;
+                    }
+                }
+            }
+
+            Header {
+                text: @tr("Volver a bajar");
+            }
+
+            Card {
+                Option {
+                    title: @tr("Borrar y volver a bajar");
+                    help: redownload-help;
+
+                    PillButton {
+                        description: @tr("Borrar y volver a bajar");
+                        text: @tr("Volver a bajar");
+                        glyph: GlyphKind.retry;
+                        primary: true;
+                        enabled: can-redownload;
+                        clicked => { root.redownload(); }
                     }
                 }
             }

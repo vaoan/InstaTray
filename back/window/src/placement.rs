@@ -18,6 +18,19 @@ pub fn screen_height(w: &slint::Window) -> Option<f32> {
     .flatten()
 }
 
+/// `fit` for a window that shows (a hidden one is fitted when it shows); `set_cap` gets the window, not kept alive.
+pub fn fit_shown<C: ComponentHandle + 'static>(ui: &C, content: f32, min_width: f32, set_cap: fn(&C, f32)) {
+    if !ui.window().is_visible() {
+        return;
+    }
+    let weak = ui.as_weak();
+    fit(ui.window(), content, min_width, move |cap| {
+        if let Some(ui) = weak.upgrade() {
+            set_cap(&ui, cap);
+        }
+    });
+}
+
 /// `pack()` capped at the screen: the window's height becomes min(content, screen); its width stays at least
 /// `min_width` (winit may first show it at its minimum); after growing it is moved up if its bottom would leave the
 /// screen.

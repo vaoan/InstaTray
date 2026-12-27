@@ -14,6 +14,7 @@ import {
     MenuList,
     MenuEntry,
     Ring,
+    PressKeys,
 } from "widgets.slint";
 import { JobRow, RowData } from "rows.slint";
 import { NoticeCard } from "notice.slint";
@@ -44,18 +45,10 @@ component FooterLink inherits Text {
         clicked => { root.clicked(); }
     }
 
-    keys := FocusScope {
-        focus-on-click: false;
+    keys := PressKeys {
         accessible-role: button;
         accessible-label: root.text;
-        accessible-action-default => { root.clicked(); }
-        key-pressed(e) => {
-            if e.text == " " || e.text == Key.Return {
-                root.clicked();
-                return accept;
-            }
-            reject
-        }
+        pressed => { root.clicked(); }
     }
 
     if keys.has-focus: Ring {

@@ -3,14 +3,15 @@
 //! control saves what the user picks as a "set" at once; what looks at the machine is asked of the back and
 //! answers later. What it says is `settings_view.rs`; settings.slint paints it.
 
-use crate::downloads::entry;
 use crate::remote::Remote;
 use crate::settings_view::{self as sv, APPEARANCES, DELAYS, LANGUAGES, RETRIES};
-use crate::{placement, theme, tiles};
-use crate::{CookieLine, Grid, MenuEntry, PickRow, SettingsWindow, Theme};
+use crate::view::entry;
+use crate::{pickers, placement, theme, tiles};
+use crate::{CookieLine, MenuEntry, PickRow, SettingsWindow, Theme};
 use instatray::autostart::Status;
 use instatray::hosts::{CookieRow, Residue};
 use instatray::lang::{self, t};
+use instatray::prefs::Prefs;
 use instatray_engine::{Quality, Site};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
@@ -41,31 +42,13 @@ pub struct Settings {
     pub on_close: RefCell<Rc<dyn Fn()>>,
 }
 
-thread_local! {
-    static CURRENT: RefCell<Option<Rc<Settings>>> = const { RefCell::new(None) };
-}
-
-/// The window, if it is open (replies from the back find it here).
-pub fn with(f: impl FnOnce(&Rc<Settings>)) {
-    if let Some(s) = CURRENT.with(|c| c.borrow().clone()) {
-        f(&s);
-    }
-}
-
-/// Lets the window go.
-pub fn forget() {
-    CURRENT.with(|c| *c.borrow_mut() = None);
-}
-
-pub fn is_open() -> bool {
-    CURRENT.with(|c| c.borrow().is_some())
-}
+window_slot!(Settings);
 
 impl Settings {
     /// Builds the window (not shown). sites: the Calidad tab's (the yt-dlp sites; the previews pass a few).
     pub fn new(remote: &Arc<Remote>, sites: Vec<Site>) -> Result<Rc<Settings>, slint::PlatformError> {
         let ui = SettingsWindow::new()?;
-        theme::install(&ui.global::<Theme>(), &ui.global::<Grid>(), remote.prefs().appearance());
+        theme::install(&ui.global::<Theme>(), remote.prefs().appearance());
         ui.set_app_icon(tiles::app_icon(128));
         ui.set_windows(cfg!(windows));
         let s = Rc::new(Settings {
@@ -83,7 +66,7 @@ impl Settings {
             on_close: RefCell::new(Rc::new(|| {})),
         });
         s.wire();
-        CURRENT.with(|c| *c.borrow_mut() = Some(s.clone()));
+        keep(&s);
         remote.on_state("settings", || with(|s| s.reload()));
         s.load();
         s.ui.set_clean_help(sv::clean_help().into());
@@ -93,57 +76,46 @@ impl Settings {
     }
 
     fn wire(self: &Rc<Self>) {
-        let ui = &self.ui;
-        macro_rules! on {
-            ($set:ident, |$s:ident $(, $a:ident)*| $body:expr) => {{
-                let w = Rc::downgrade(self);
-                ui.$set(move |$($a),*| {
-                    if let Some($s) = w.upgrade() {
-                        $body
-                    }
-                });
-            }};
-        }
-        on!(on_theme_picked, |s, i| s.pick(&APPEARANCES, i, super::prefs::Prefs::set_appearance));
-        on!(on_language_picked, |s, i| s.pick(&LANGUAGES, i, super::prefs::Prefs::set_language));
-        on!(on_retries_picked, |s, i| s.pick(&RETRIES, i, super::prefs::Prefs::set_max_retries));
-        on!(on_delay_picked, |s, i| s.pick(&DELAYS, i, super::prefs::Prefs::set_retry_delay_sec));
-        on!(on_quality_picked, |s, i| s.pick(Quality::values(), i, super::prefs::Prefs::set_quality));
-        on!(on_site_quality_picked, |s, row, i| {
+        on!(self, on_theme_picked, |s, i| s.pick(&APPEARANCES, i, Prefs::set_appearance));
+        on!(self, on_language_picked, |s, i| s.pick(&LANGUAGES, i, Prefs::set_language));
+        on!(self, on_retries_picked, |s, i| s.pick(&RETRIES, i, Prefs::set_max_retries));
+        on!(self, on_delay_picked, |s, i| s.pick(&DELAYS, i, Prefs::set_retry_delay_sec));
+        on!(self, on_quality_picked, |s, i| s.pick(Quality::values(), i, Prefs::set_quality));
+        on!(self, on_site_quality_picked, |s, row, i| {
             let site = s.st.borrow().sites.get(row as usize).copied();
             if let (Some(site), Some(q)) = (site, sv::site_picks().get(i as usize)) {
                 s.remote.prefs().set_site_quality(site, *q);
                 s.load();
             }
         });
-        on!(on_flip, |s, key| s.flip(&key));
-        on!(on_change_folder, |s| {
-            s.remote.choose_videos_dir(); // the system's picker; blocks like a modal dialog
+        on!(self, on_flip, |s, key| s.flip(&key));
+        on!(self, on_change_folder, |s| {
+            pickers::choose_videos_dir(s.remote.prefs()); // the system's picker; blocks like a modal dialog
             s.load();
         });
-        on!(on_startup_toggled, |s| s.flip_autostart());
-        on!(on_clean, |s| s.clean());
-        on!(on_install, |s| s.install());
-        on!(on_cookie_remove, |s, i| {
+        on!(self, on_startup_toggled, |s| s.flip_autostart());
+        on!(self, on_clean, |s| s.clean());
+        on!(self, on_install, |s| s.install());
+        on!(self, on_cookie_remove, |s, i| {
             if let Some(site) = s.cookie_site(i) {
                 s.remote.prefs().set_chosen_cookies(site, None);
                 s.refresh_cookies();
             }
         });
-        on!(on_cookie_choose, |s, i| {
+        on!(self, on_cookie_choose, |s, i| {
             if let Some(site) = s.cookie_site(i) {
-                s.remote.choose_cookie_file(site);
+                pickers::choose_cookie_file(s.remote.prefs(), site);
                 s.refresh_cookies();
             }
         });
-        on!(on_cookie_toggled, |s, i| {
+        on!(self, on_cookie_toggled, |s, i| {
             let row = s.st.borrow().cookie_rows.get(i as usize).cloned();
             if let Some(row) = row {
                 s.remote.prefs().set_site_on(row.site, !row.on);
                 s.refresh_cookies();
             }
         });
-        on!(on_confirm_answered, |s, yes| {
+        on!(self, on_confirm_answered, |s, yes| {
             s.ui.set_confirm_open(false);
             s.ui.invoke_focus_keys();
             let answer = s.st.borrow_mut().answer.take();
@@ -151,8 +123,8 @@ impl Settings {
                 a(&s, yes);
             }
         });
-        on!(on_close_window, |s| (s.on_close.borrow().clone())());
-        on!(on_refit, |s| s.fit());
+        on!(self, on_close_window, |s| (s.on_close.borrow().clone())());
+        on!(self, on_refit, |s| s.fit());
         let w = Rc::downgrade(self);
         self.ui.window().on_close_requested(move || {
             if let Some(s) = w.upgrade() {
@@ -278,7 +250,7 @@ impl Settings {
     }
 
     /// A menu's choice saved, then every control again (e.g. "Predeterminada (…)" names the general cap).
-    fn pick<T: Copy>(&self, values: &[T], i: i32, save: impl Fn(&crate::prefs::Prefs, T)) {
+    fn pick<T: Copy>(&self, values: &[T], i: i32, save: impl Fn(&Prefs, T)) {
         if let Some(v) = values.get(i as usize) {
             save(self.remote.prefs(), *v);
             self.load();
@@ -416,15 +388,7 @@ impl Settings {
 
     /// `pack()`, never taller than the screen (the General tab then scrolls).
     pub fn fit(&self) {
-        if !self.ui.window().is_visible() {
-            return;
-        }
-        let ui = self.ui.as_weak();
-        placement::fit(self.ui.window(), self.ui.get_fit_height(), 640.0, move |cap| {
-            if let Some(ui) = ui.upgrade() {
-                ui.set_height_cap(cap);
-            }
-        });
+        placement::fit_shown(&self.ui, self.ui.get_fit_height(), 640.0, SettingsWindow::set_height_cap);
     }
 }
 

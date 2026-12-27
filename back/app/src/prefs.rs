@@ -171,6 +171,14 @@ impl Prefs {
         Prefs::new(Box::new(Memory(start)))
     }
 
+    /// Every value from a newer copy of the choices (the window's, read from each state), not saved and not told.
+    pub fn reload(&self, p: &Props) {
+        let mut v = read(p);
+        // never in the back's file (every start watches), but in every state the window gets
+        v.watching = flag(p, "watching", true);
+        *self.v.write().unwrap() = v;
+    }
+
     /// Called after a change with the key that changed ("watching", "notifications", …), on the changing thread.
     pub fn on_change(&self, l: impl Fn(&str) + Send + Sync + 'static) {
         self.listeners.lock().unwrap().push(Arc::new(Box::new(l)));

@@ -6,8 +6,8 @@ import { Theme, Glass, Fonts, FocusTrack } from "theme.slint";
 import {
     PillButton,
     Tip,
-    Ring,
     Switch,
+    ScrollThumb,
     Choice,
     MenuEntry,
 } from "widgets.slint";
@@ -177,7 +177,6 @@ export component Value inherits Text {
 // Not a tab stop itself: the tab row is one (settings.slint), whose ring is drawn on the tab that is on.
 export component Tab inherits PillButton {
     in property <bool> on;
-    in property <bool> ring;
     primary: on;
     tab-stop: false;
     width: self.preferred-width + 8px;
@@ -186,12 +185,6 @@ export component Tab inherits PillButton {
     accessible-label: self.text;
     accessible-item-selectable: true;
     accessible-item-selected: on;
-    if ring: Ring {
-        x: -2px;
-        y: -2px;
-        width: root.width + 4px;
-        height: root.height + 3px;
-    }
 }
 
 // A page that scrolls when it doesn't fit: the content keeps its width, the thin capsule sits in the right margin.
@@ -217,34 +210,28 @@ export component FormScroll inherits Rectangle {
         @children
     }
 
-    if overflows: Rectangle {
-        x: root.width - Form.side + (Form.side - 10px) / 2;
-        width: 10px;
-        property <length> thumb-h: max(24px, root.height * root.height / content-height);
-        property <length> travel: root.height - thumb-h;
-        property <length> scroll-range: content-height - root.height;
+    if overflows: ScrollThumb {
+        x: root.width - Form.side + (Form.side - self.width) / 2;
+        content-height: root.content-height;
+        viewport-y <=> flick.content-y;
+    }
+}
 
-        Rectangle {
-            x: 2px;
-            y: 2px + (scroll-range > 0 ? -flick.content-y / scroll-range * (travel - 4px) : 0);
-            width: 6px;
-            height: thumb-h;
-            border-radius: 3px;
-            background: Glass.thumb;
-        }
+// A tab's page (or Acciones' only one): the sections one under the other, inside the side margins, scrolling
+// when they don't fit. fit-height is what they need, for sizing the window to them.
+export component FormPage inherits Rectangle {
+    out property <length> fit-height: page.preferred-height;
 
-        TouchArea {
-            property <length> start-y;
-            pointer-event(e) => {
-                if e.kind == PointerEventKind.down {
-                    self.start-y = flick.content-y;
-                }
-            }
-            moved => {
-                if self.pressed && travel > 4px {
-                    flick.content-y = max(-scroll-range, min(0, self.start-y - (self.mouse-y - self.pressed-y) * scroll-range / (travel - 4px)));
-                }
-            }
+    scroll := FormScroll {
+        content-height: page.preferred-height;
+
+        page := VerticalLayout {
+            x: Form.side;
+            y: 0;
+            width: scroll.content-width;
+            height: self.preferred-height;
+            padding-bottom: 20px;
+            @children
         }
     }
 }
