@@ -8,3 +8,6 @@ description = "InstaTray's menu-bar icons (Liquid Glass tiles), ported from src/
 [dependencies]
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd", "png-format"] }
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

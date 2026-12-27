@@ -1,6 +1,6 @@
 //! What the user chose in Ajustes (and the tray's switches): read once from the store, kept in memory, each
 //! change saved at once under its key and told to the listeners. (Port of Prefs.java, back side: the front
-//! changes them through the channel's "set", which calls apply().)
+//! changes them through the channel's "set", which calls `apply()`.)
 
 use crate::lang;
 use crate::names;
@@ -26,7 +26,7 @@ impl Store for Disk {
     }
 
     fn save(&self, key: &str, value: Option<&str>) {
-        settings::save(key, value)
+        settings::save(key, value);
     }
 }
 
@@ -68,6 +68,7 @@ impl Appearance {
 }
 
 #[derive(Clone)]
+#[expect(clippy::struct_excessive_bools, reason = "independent switches of Ajustes, one field each")]
 struct Values {
     /// The clipboard is watched. Not saved: every start watches.
     watching: bool,
@@ -76,7 +77,7 @@ struct Values {
     subfolders: bool,
     /// Opt-in: pages no extractor knows go to yt-dlp's Generic extractor.
     embeds: bool,
-    /// Descarga rápida: fragments in parallel (fetch::FAST_FRAGMENTS).
+    /// Descarga rápida: fragments in parallel (`fetch::FAST_FRAGMENTS`).
     fast: bool,
     max_retries: u32,
     retry_delay_sec: u32,
@@ -106,7 +107,7 @@ pub struct Prefs {
 }
 
 fn flag(p: &Props, key: &str, default: bool) -> bool {
-    p.get(key).map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(default)
+    p.get(key).map_or(default, |v| v.eq_ignore_ascii_case("true"))
 }
 
 fn number(p: &Props, key: &str, default: u32) -> u32 {
@@ -139,16 +140,16 @@ fn read(p: &Props) -> Values {
         details_open: flag(p, "details", false),
         max_retries: number(p, "maxRetries", 2),
         retry_delay_sec: number(p, "retryDelaySec", 30),
-        videos_dir: p.get("videosDir").map(PathBuf::from).unwrap_or_else(crate::platform::default_videos_dir),
-        quality: Quality::parse(p.get("quality").map(String::as_str).unwrap_or("")),
+        videos_dir: p.get("videosDir").map_or_else(crate::platform::default_videos_dir, PathBuf::from),
+        quality: Quality::parse(p.get("quality").map_or("", String::as_str)),
         site_qualities,
         sites_off,
         chosen_cookies,
-        language: lang::Choice::parse(p.get("language").map(String::as_str).unwrap_or("system")),
-        appearance: Appearance::parse(p.get("appearance").map(String::as_str).unwrap_or("system")),
+        language: lang::Choice::parse(p.get("language").map_or("system", String::as_str)),
+        appearance: Appearance::parse(p.get("appearance").map_or("system", String::as_str)),
         // off by default (2026-12-26): the hidden front cost ~45 MB at rest; the user chose memory
         front_at_start: flag(p, "frontAtStart", false),
-        sort: Sort::parse(p.get("sort").map(String::as_str).unwrap_or("")),
+        sort: Sort::parse(p.get("sort").map_or("", String::as_str)),
     }
 }
 
@@ -171,12 +172,20 @@ impl Prefs {
         f(&self.v.read().unwrap())
     }
 
-    /// Changes the value, saves the key (unless session-only) and tells the listeners.
-    fn change(&self, key: &str, saved: Option<Option<String>>, f: impl FnOnce(&mut Values)) {
+    /// Changes the value, saves the key (None: removes it) and tells the listeners.
+    fn change(&self, key: &str, saved: Option<&str>, f: impl FnOnce(&mut Values)) {
         f(&mut self.v.write().unwrap());
-        if let Some(value) = saved {
-            self.store.save(key, value.as_deref());
-        }
+        self.store.save(key, saved);
+        self.tell(key);
+    }
+
+    /// Changes a session-only value (not saved) and tells the listeners.
+    fn change_unsaved(&self, key: &str, f: impl FnOnce(&mut Values)) {
+        f(&mut self.v.write().unwrap());
+        self.tell(key);
+    }
+
+    fn tell(&self, key: &str) {
         let ls: Vec<Arc<Listener>> = self.listeners.lock().unwrap().clone();
         for l in ls {
             l(key);
@@ -190,7 +199,7 @@ impl Prefs {
     }
 
     pub fn set_watching(&self, on: bool) {
-        self.change("watching", None, |v| v.watching = on);
+        self.change_unsaved("watching", |v| v.watching = on);
     }
 
     pub fn notifications(&self) -> bool {
@@ -198,7 +207,7 @@ impl Prefs {
     }
 
     pub fn set_notifications(&self, on: bool) {
-        self.change("notifications", Some(Some(on.to_string())), |v| v.notifications = on);
+        self.change("notifications", Some(&on.to_string()), |v| v.notifications = on);
         crate::log::write(format!("Notifications {}", on_off(on)));
     }
 
@@ -207,7 +216,7 @@ impl Prefs {
     }
 
     pub fn set_subfolders(&self, on: bool) {
-        self.change("subfolders", Some(Some(on.to_string())), |v| v.subfolders = on);
+        self.change("subfolders", Some(&on.to_string()), |v| v.subfolders = on);
         crate::log::write(format!("Subfolders {}", on_off(on)));
     }
 
@@ -216,7 +225,7 @@ impl Prefs {
     }
 
     pub fn set_embeds(&self, on: bool) {
-        self.change("embeds", Some(Some(on.to_string())), |v| v.embeds = on);
+        self.change("embeds", Some(&on.to_string()), |v| v.embeds = on);
         crate::log::write(format!("Embedded-video pages {}", on_off(on)));
     }
 
@@ -225,7 +234,7 @@ impl Prefs {
     }
 
     pub fn set_fast(&self, on: bool) {
-        self.change("fast", Some(Some(on.to_string())), |v| v.fast = on);
+        self.change("fast", Some(&on.to_string()), |v| v.fast = on);
     }
 
     pub fn details_open(&self) -> bool {
@@ -233,7 +242,7 @@ impl Prefs {
     }
 
     pub fn set_details_open(&self, open: bool) {
-        self.change("details", Some(Some(open.to_string())), |v| v.details_open = open);
+        self.change("details", Some(&open.to_string()), |v| v.details_open = open);
     }
 
     // ------------------------------------------------------------ retries
@@ -243,7 +252,7 @@ impl Prefs {
     }
 
     pub fn set_max_retries(&self, n: u32) {
-        self.change("maxRetries", Some(Some(n.to_string())), |v| v.max_retries = n);
+        self.change("maxRetries", Some(&n.to_string()), |v| v.max_retries = n);
     }
 
     pub fn retry_delay_sec(&self) -> u32 {
@@ -251,7 +260,7 @@ impl Prefs {
     }
 
     pub fn set_retry_delay_sec(&self, sec: u32) {
-        self.change("retryDelaySec", Some(Some(sec.to_string())), |v| v.retry_delay_sec = sec);
+        self.change("retryDelaySec", Some(&sec.to_string()), |v| v.retry_delay_sec = sec);
     }
 
     // ------------------------------------------------------------ quality
@@ -261,7 +270,7 @@ impl Prefs {
     }
 
     pub fn set_quality(&self, q: Quality) {
-        self.change("quality", Some(Some(q.name().to_string())), |v| v.quality = q);
+        self.change("quality", Some(q.name()), |v| v.quality = q);
     }
 
     /// The sites a quality applies to (yt-dlp's; gallery-dl takes the original file).
@@ -276,7 +285,7 @@ impl Prefs {
 
     /// q None: back to the general one.
     pub fn set_site_quality(&self, site: Site, q: Option<Quality>) {
-        self.change(&format!("quality.{}", site.name()), Some(q.map(|q| q.name().to_string())), |v| match q {
+        self.change(&format!("quality.{}", site.name()), q.map(|q| q.name()), |v| match q {
             Some(q) => {
                 v.site_qualities.insert(site.name(), q);
             }
@@ -299,7 +308,7 @@ impl Prefs {
 
     pub fn set_videos_dir(&self, chosen: &Path) {
         let s = chosen.to_string_lossy().into_owned();
-        self.change("videosDir", Some(Some(s)), |v| v.videos_dir = chosen.to_path_buf());
+        self.change("videosDir", Some(&s), |v| v.videos_dir = chosen.to_path_buf());
         crate::log::write(format!("Videos folder -> {}", chosen.display()));
     }
 
@@ -322,8 +331,8 @@ impl Prefs {
 
     /// Off: the clipboard watcher ignores the site's links (with or without cookies); the window field still works.
     pub fn set_site_on(&self, site: Site, on: bool) {
-        let saved = if on { None } else { Some("off".to_string()) };
-        self.change(&format!("site.{}", site.name()), Some(saved), |v| {
+        let saved = if on { None } else { Some("off") };
+        self.change(&format!("site.{}", site.name()), saved, |v| {
             if on {
                 v.sites_off.remove(site.name());
             } else {
@@ -341,7 +350,7 @@ impl Prefs {
     /// file None: forgets the choice.
     pub fn set_chosen_cookies(&self, site: Site, file: Option<&Path>) {
         let saved = file.map(|f| f.to_string_lossy().into_owned());
-        self.change(&format!("cookies.{}", site.name()), Some(saved), |v| match file {
+        self.change(&format!("cookies.{}", site.name()), saved.as_deref(), |v| match file {
             Some(f) => {
                 v.chosen_cookies.insert(site.name(), f.to_path_buf());
             }
@@ -352,7 +361,7 @@ impl Prefs {
         crate::log::write(format!(
             "Cookies of {} -> {}",
             site.name(),
-            file.map(|f| f.display().to_string()).unwrap_or_else(|| "Downloads".into())
+            file.map_or_else(|| "Downloads".into(), |f| f.display().to_string())
         ));
     }
 
@@ -362,10 +371,10 @@ impl Prefs {
         self.get(|v| v.language)
     }
 
-    /// Saves the choice and applies it (lang::set): the tray menu relabels itself; the front reads it from state.
+    /// Saves the choice and applies it (`lang::set)`: the tray menu relabels itself; the front reads it from state.
     pub fn set_language(&self, choice: lang::Choice) {
         lang::set(choice);
-        self.change("language", Some(Some(choice.name().into())), |v| v.language = choice);
+        self.change("language", Some(choice.name()), |v| v.language = choice);
     }
 
     pub fn appearance(&self) -> Appearance {
@@ -373,7 +382,7 @@ impl Prefs {
     }
 
     pub fn set_appearance(&self, mode: Appearance) {
-        self.change("appearance", Some(Some(mode.name().into())), |v| v.appearance = mode);
+        self.change("appearance", Some(mode.name()), |v| v.appearance = mode);
     }
 
     // ------------------------------------------------------------ the front (PROTOCOL.md: "prefs" and "set")
@@ -383,7 +392,7 @@ impl Prefs {
     }
 
     pub fn set_front_at_start(&self, on: bool) {
-        self.change("frontAtStart", Some(Some(on.to_string())), |v| v.front_at_start = on);
+        self.change("frontAtStart", Some(&on.to_string()), |v| v.front_at_start = on);
     }
 
     pub fn sort(&self) -> Sort {
@@ -391,7 +400,7 @@ impl Prefs {
     }
 
     pub fn set_sort(&self, s: Sort) {
-        self.change("sort", Some(Some(s.name().into())), |v| v.sort = s);
+        self.change("sort", Some(s.name()), |v| v.sort = s);
     }
 
     /// Every choice as settings.properties writes it ("watching" too, which is not saved).
@@ -439,17 +448,17 @@ impl Prefs {
             "details" => self.set_details_open(on),
             "maxRetries" => {
                 if let Some(n) = num() {
-                    self.set_max_retries(n)
+                    self.set_max_retries(n);
                 }
             }
             "retryDelaySec" => {
                 if let Some(n) = num() {
-                    self.set_retry_delay_sec(n)
+                    self.set_retry_delay_sec(n);
                 }
             }
             "videosDir" => {
                 if let Some(v) = value.filter(|v| !v.trim().is_empty()) {
-                    self.set_videos_dir(Path::new(v))
+                    self.set_videos_dir(Path::new(v));
                 }
             }
             "quality" => self.set_quality(Quality::parse(value.unwrap_or(""))),

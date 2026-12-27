@@ -29,7 +29,12 @@ fn answer<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, to: Once
 }
 
 impl Setup {
-    pub fn new(prefs: Arc<Prefs>, cookies: Arc<CookieFiles>, tools: Arc<ToolSetup>, queue: Arc<DownloadQueue>) -> Setup {
+    pub fn new(
+        prefs: Arc<Prefs>,
+        cookies: Arc<CookieFiles>,
+        tools: Arc<ToolSetup>,
+        queue: Arc<DownloadQueue>,
+    ) -> Setup {
         Setup { prefs, cookies, tools, queue }
     }
 }
@@ -104,7 +109,11 @@ impl SetupHost for Setup {
         answer(
             move || {
                 let status = autostart::set(on);
-                crate::log::write(format!("Open at login {} -> {}", if on { "on" } else { "off" }, status.state.name()));
+                crate::log::write(format!(
+                    "Open at login {} -> {}",
+                    if on { "on" } else { "off" },
+                    status.state.name()
+                ));
                 status
             },
             to,

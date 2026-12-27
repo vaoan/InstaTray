@@ -142,7 +142,7 @@ mod tests {
 
     fn luminance(rgb: u32) -> f64 {
         let ch = |shift: u32| {
-            let v = ((rgb >> shift) & 0xFF) as f64 / 255.0;
+            let v = f64::from((rgb >> shift) & 0xFF) / 255.0;
             if v <= 0.03928 {
                 v / 12.92
             } else {
@@ -210,8 +210,18 @@ mod tests {
             need(&format!("{name} button text"), p.button_text, p.row, 4.5);
             need(&format!("{name} field / off switch edge"), rim, field, 3.0);
             need(&format!("{name} focus ring on rows"), focus, p.row, 3.0);
-            need(&format!("{name} focus ring on band"), if dark { over(0x3D9BFF, 0xE0, band) } else { over(0x0071E3, 0xE0, band) }, band, 3.0);
-            need(&format!("{name} progress"), if dark { 0x3D9BFF } else { p.accent }, over(if dark { white } else { black }, if dark { 0x1a } else { 0x12 }, p.row), 3.0);
+            need(
+                &format!("{name} focus ring on band"),
+                if dark { over(0x3D9BFF, 0xE0, band) } else { over(0x0071E3, 0xE0, band) },
+                band,
+                3.0,
+            );
+            need(
+                &format!("{name} progress"),
+                if dark { 0x3D9BFF } else { p.accent },
+                over(if dark { white } else { black }, if dark { 0x1a } else { 0x12 }, p.row),
+                3.0,
+            );
         }
         assert!(bad.is_empty(), "\n  {}", bad.join("\n  "));
     }

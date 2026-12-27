@@ -24,7 +24,7 @@ pub struct LinkIntake {
     probe: Probe,
     last_clip: Mutex<String>,
     notice: Mutex<Option<Notice>>,
-    /// Set once skip_what_is_copied has seen what was on the clipboard at start: the watcher waits for it, or a
+    /// Set once `skip_what_is_copied` has seen what was on the clipboard at start: the watcher waits for it, or a
     /// "changed" from the helper's start would download (or report) what was copied before the app ran.
     started: AtomicBool,
 }
@@ -88,7 +88,7 @@ impl LinkIntake {
             if *last == clip {
                 return;
             }
-            *last = clip.clone();
+            last.clone_from(&clip);
         }
         self.handle_with(&clip, &html, false);
     }
@@ -214,5 +214,190 @@ impl IntakeHost for LinkIntake {
         if let Some(c) = self.clipboard.get() {
             c.write(text);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cookiefiles::CookieFiles;
+    use crate::hosts::QueueHost;
+    use crate::job::Status;
+    use instatray_engine::Site;
+    use std::path::PathBuf;
+
+    #[derive(Default)]
+    struct Said(Mutex<Vec<String>>);
+
+    impl Ui for Said {
+        fn status(&self, es: &str, args: &[String]) {
+            self.0.lock().unwrap().push(format!("{es} {}", args.join(" ")));
+        }
+        fn status_idle(&self) {}
+        fn notify(&self, _: &str, _: &str) {}
+        fn refresh(&self) {}
+        fn refresh_tooltip(&self) {}
+    }
+
+    /// The clipboard: (plain text, HTML), whether the helper said it changed, and what was written to it.
+    #[derive(Default)]
+    struct Board {
+        now: Mutex<(String, String)>,
+        changed: AtomicBool,
+        written: Mutex<Vec<String>>,
+    }
+
+    impl Board {
+        fn copy(&self, text: &str, html: &str) {
+            *self.now.lock().unwrap() = (text.into(), html.into());
+            self.changed.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl Clipboard for Board {
+        fn read(&self) -> (String, String) {
+            self.now.lock().unwrap().clone()
+        }
+        fn write(&self, text: &str) {
+            self.written.lock().unwrap().push(text.into());
+        }
+        fn may_have_changed(&self) -> bool {
+            self.changed.swap(false, Ordering::SeqCst)
+        }
+    }
+
+    struct World {
+        dir: PathBuf,
+        intake: Arc<LinkIntake>,
+        queue: Arc<DownloadQueue>,
+        prefs: Arc<Prefs>,
+        board: Arc<Board>,
+        said: Arc<Said>,
+    }
+
+    impl Drop for World {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// yt:done0000001 was downloaded before; the clipboard starts with `copied`.
+    fn world(name: &str, copied: &str) -> World {
+        crate::log::to(None);
+        let dir = std::env::temp_dir().join(format!("instatray-intake-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("downloaded.txt"), "yt:done0000001\n").unwrap();
+        let prefs = Arc::new(Prefs::memory(crate::settings::Props::new()));
+        let cookies = Arc::new(CookieFiles::new(prefs.clone(), dir.join("Downloads")));
+        let said = Arc::new(Said::default());
+        let queue = DownloadQueue::new(&dir, prefs.clone(), cookies, said.clone());
+        queue.load();
+        let intake = LinkIntake::new(prefs.clone(), queue.clone(), said.clone());
+        let board = Arc::new(Board::default());
+        board.copy(copied, "");
+        intake.set_clipboard(board.clone());
+        World { dir, intake, queue, prefs, board, said }
+    }
+
+    const NEW: &str = "https://www.youtube.com/watch?v=new00000001";
+    const DONE: &str = "https://www.youtube.com/watch?v=done0000001";
+
+    fn keys(w: &World) -> Vec<String> {
+        w.queue.queue_snapshot().iter().map(|j| j.link.key.clone()).collect()
+    }
+
+    #[test]
+    fn what_was_copied_before_is_offered_not_downloaded() {
+        let w = world("before", &format!("{NEW} {DONE}"));
+        w.intake.poll();
+        assert!(keys(&w).is_empty(), "the watcher waits for the first look");
+        w.intake.skip_what_is_copied();
+        let n = w.intake.notice().expect("a notice");
+        assert_eq!(n.kind, NoticeKind::COPIED_BEFORE);
+        assert_eq!(n.links.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(), ["yt:new00000001"], "not the done one");
+        w.intake.poll(); // the helper's "changed" at its start: the same text, nothing new
+        assert_eq!(keys(&w), [] as [String; 0]);
+        w.intake.accept_notice();
+        for _ in 0..200 {
+            if !keys(&w).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(keys(&w), ["yt:new00000001"]);
+        assert!(w.intake.notice().is_none());
+    }
+
+    #[test]
+    fn the_watcher_downloads_what_is_new() {
+        let w = world("watch", "");
+        w.intake.skip_what_is_copied();
+        assert!(w.intake.notice().is_none());
+        w.board.copy(&format!("mira {NEW}"), "");
+        w.intake.poll();
+        assert_eq!(keys(&w), ["yt:new00000001"]);
+        assert_eq!(w.queue.queue_snapshot()[0].status(), Status::QUEUED);
+        // the same text again: no second download; no "changed" from the helper: not even read
+        w.board.copy(&format!("mira {NEW}"), "");
+        w.intake.poll();
+        w.intake.poll();
+        assert_eq!(keys(&w).len(), 1);
+
+        // already downloaded: left alone, with a notice and a status line
+        w.board.copy(DONE, "");
+        w.intake.poll();
+        assert_eq!(keys(&w).len(), 1);
+        assert_eq!(w.intake.notice().map(|n| n.kind), Some(NoticeKind::ALREADY_DONE));
+        assert!(w.said.0.lock().unwrap().iter().any(|s| s.starts_with("Ya descargado")));
+        w.intake.dismiss_notice();
+        assert!(w.intake.notice().is_none());
+
+        // watching off: nothing happens
+        w.prefs.set_watching(false);
+        w.board.copy("https://www.youtube.com/watch?v=off00000001", "");
+        w.intake.poll();
+        assert_eq!(keys(&w).len(), 1);
+    }
+
+    #[test]
+    fn sites_turned_off_and_explicit_requests() {
+        let w = world("force", "");
+        w.intake.skip_what_is_copied();
+        w.prefs.set_site_on(Site::YOUTUBE, false);
+        w.board.copy(NEW, "");
+        w.intake.poll();
+        assert!(keys(&w).is_empty(), "the watcher ignores a site turned off");
+        // the window's field (force): taken anyway, even what was downloaded before
+        let nothing = Arc::new(AtomicBool::new(false));
+        let n = nothing.clone();
+        w.intake.submit(&format!("{NEW}\n{DONE}"), Box::new(move |()| n.store(true, Ordering::SeqCst)));
+        assert_eq!(keys(&w), ["yt:new00000001", "yt:done0000001"]);
+        assert!(!nothing.load(Ordering::SeqCst));
+        let n = nothing.clone();
+        w.intake.submit("hola", Box::new(move |()| n.store(true, Ordering::SeqCst)));
+        assert!(nothing.load(Ordering::SeqCst), "nothing found is said");
+
+        // the tray's "Descargar enlace copiado ahora" with no link copied: the status line says so
+        w.board.copy("sin enlaces", "");
+        w.intake.download_copied_now();
+        assert!(w.said.0.lock().unwrap().iter().any(|s| s.starts_with("No hay un enlace")));
+    }
+
+    #[test]
+    fn a_copied_page_and_a_silent_copy() {
+        let w = world("page", "");
+        w.intake.skip_what_is_copied();
+        // a rich copy: the plain text has no link, its HTML has a YouTube player
+        let html = r#"<p>mira</p><iframe src="https://www.youtube.com/embed/page0000001"></iframe>"#;
+        w.board.copy("mira", html);
+        w.intake.poll();
+        assert_eq!(keys(&w), ["yt:page0000001"]);
+        // "Copiar enlace": on the clipboard, but the watcher doesn't take it as new
+        w.intake.copy_to_clipboard_silently(NEW);
+        assert_eq!(w.board.written.lock().unwrap().as_slice(), [NEW]);
+        w.board.copy(NEW, "");
+        w.intake.poll();
+        assert_eq!(keys(&w).len(), 1);
     }
 }

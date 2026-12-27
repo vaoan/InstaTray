@@ -126,7 +126,7 @@ impl Site {
         Self::NAMED
     }
 
-    fn data(&self) -> Data {
+    fn data(self) -> Data {
         match self {
             Site::INSTAGRAM => yt(
                 "Instagram",
@@ -173,7 +173,7 @@ impl Site {
         }
     }
 
-    /// The Java constant's name ("OTHER_GALLERY"), as saved in jobs and settings.
+    /// The Java constant's name ("`OTHER_GALLERY`"), as saved in jobs and settings.
     pub fn name(&self) -> &'static str {
         match self {
             Site::INSTAGRAM => "INSTAGRAM",
@@ -255,7 +255,7 @@ impl Site {
         cookies::line_in(line, self.domains())
     }
 
-    /// True if a cookie file's lower-case name says it is this site's (e.g. "www.youtube.com_cookies.txt").
+    /// True if a cookie file's lower-case name says it is this site's (e.g. "`www.youtube.com_cookies.txt`").
     pub fn matches_cookie_file(&self, lower_name: &str) -> bool {
         self.cookie_keys().iter().any(|k| {
             // keys with a dot are whole domains ("x.com", "kick.com"): they must start the file name,

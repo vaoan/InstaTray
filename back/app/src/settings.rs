@@ -3,6 +3,7 @@
 //! "language=" from it), so a user's settings carry over.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -129,7 +130,7 @@ fn unescape(s: &str) -> String {
                             }
                         }
                     }
-                } else if let Some(ch) = char::from_u32(unit as u32) {
+                } else if let Some(ch) = char::from_u32(u32::from(unit)) {
                     out.push(ch);
                 }
             }
@@ -172,7 +173,7 @@ fn escape(s: &str, key: bool) -> String {
             c if (c as u32) < 0x20 || (c as u32) > 0x7e => {
                 let mut buf = [0u16; 2];
                 for unit in c.encode_utf16(&mut buf) {
-                    out.push_str(&format!("\\u{:04X}", unit));
+                    _ = write!(out, "\\u{unit:04X}");
                 }
             }
             c => out.push(c),

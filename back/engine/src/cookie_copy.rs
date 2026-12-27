@@ -49,7 +49,7 @@ fn create_temp() -> io::Result<PathBuf> {
     let dir = std::env::temp_dir();
     let mut last = None;
     for _ in 0..100 {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let seed = nanos ^ (u64::from(std::process::id()) << 32) ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let path = dir.join(format!("instatray-cookies-{}.txt", mix(seed)));

@@ -3,10 +3,11 @@
 //! `trim`/`strip`/`isBlank`, `\R` and line splitting, `%.Nf` rounding, and `java.net.URI`'s parsing and resolution.
 
 use regex::Regex;
+use std::fmt::Write as _;
 
 /// Java's `.` outside a class: anything but a line terminator.
 const DOT: &str = r"[^\n\r\x{85}\x{2028}\x{2029}]";
-/// Java's `\s` (without UNICODE_CHARACTER_CLASS), as class members.
+/// Java's `\s` (without `UNICODE_CHARACTER_CLASS`), as class members.
 const SPACE: &str = r"\t\n\x0B\x0C\r ";
 const DIGIT: &str = "0-9";
 const WORD: &str = "A-Za-z0-9_";
@@ -26,12 +27,12 @@ pub(crate) fn translate(p: &str) -> String {
                     break;
                 };
                 match (e, in_class) {
-                    ('s', false) => out.push_str(&format!("[{SPACE}]")),
-                    ('S', false) => out.push_str(&format!("[^{SPACE}]")),
-                    ('d', false) => out.push_str(&format!("[{DIGIT}]")),
-                    ('D', false) => out.push_str(&format!("[^{DIGIT}]")),
-                    ('w', false) => out.push_str(&format!("[{WORD}]")),
-                    ('W', false) => out.push_str(&format!("[^{WORD}]")),
+                    ('s', false) => _ = write!(out, "[{SPACE}]"),
+                    ('S', false) => _ = write!(out, "[^{SPACE}]"),
+                    ('d', false) => _ = write!(out, "[{DIGIT}]"),
+                    ('D', false) => _ = write!(out, "[^{DIGIT}]"),
+                    ('w', false) => _ = write!(out, "[{WORD}]"),
+                    ('W', false) => _ = write!(out, "[^{WORD}]"),
                     ('b', false) => out.push_str(r"(?-u:\b)"),
                     ('B', false) => out.push_str(r"(?-u:\B)"),
                     ('s', true) => out.push_str(SPACE),
@@ -73,7 +74,7 @@ pub(crate) fn re(p: &str) -> Regex {
     Regex::new(&translate(p)).unwrap_or_else(|e| panic!("bad pattern {p}: {e}"))
 }
 
-/// A Java pattern with CASE_INSENSITIVE.
+/// A Java pattern with `CASE_INSENSITIVE`.
 pub(crate) fn re_i(p: &str) -> Regex {
     Regex::new(&format!("(?i){}", translate(p))).unwrap_or_else(|e| panic!("bad pattern {p}: {e}"))
 }
@@ -85,7 +86,7 @@ pub(crate) fn full(p: &str) -> Regex {
 
 /// `String.hashCode()`: over UTF-16 code units, wrapping.
 pub(crate) fn hash_code(s: &str) -> i32 {
-    s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32))
+    s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c)))
 }
 
 /// `Integer.toHexString(s.hashCode())`.
@@ -241,7 +242,7 @@ pub(crate) fn cut_query(s: &str) -> String {
     for (i, c) in s.char_indices().filter(|&(_, c)| c == '?' || c == '#') {
         let from = i + c.len_utf8();
         // greedy ".*": the farthest "$" reachable without crossing a line terminator
-        let reach = s[from..].find(is_line_terminator).map(|k| from + k).unwrap_or(s.len());
+        let reach = s[from..].find(is_line_terminator).map_or(s.len(), |k| from + k);
         if let Some(&e) = ends.iter().filter(|&&e| e >= from && e <= reach).max() {
             return format!("{}{}", &s[..i], &s[e..]);
         }
@@ -253,7 +254,7 @@ pub(crate) fn cut_query(s: &str) -> String {
 pub(crate) fn strip_trailing_run(s: &str, set: impl Fn(char) -> bool) -> String {
     let ends = dollar_positions(s);
     for (i, _) in s.char_indices().filter(|&(_, c)| set(c)) {
-        let run_end = s[i..].char_indices().find(|&(_, c)| !set(c)).map(|(k, _)| i + k).unwrap_or(s.len());
+        let run_end = s[i..].char_indices().find(|&(_, c)| !set(c)).map_or(s.len(), |(k, _)| i + k);
         if let Some(&e) = ends.iter().filter(|&&e| e > i && e <= run_end).max() {
             return format!("{}{}", &s[..i], &s[e..]);
         }
@@ -263,7 +264,7 @@ pub(crate) fn strip_trailing_run(s: &str, set: impl Fn(char) -> bool) -> String 
 
 /// `s.replaceFirst("^.*/", "")`: drops everything up to the last '/' before any line terminator.
 pub(crate) fn cut_through_last_slash(s: &str) -> String {
-    let line = s.find(is_line_terminator).map(|k| &s[..k]).unwrap_or(s);
+    let line = s.find(is_line_terminator).map_or(s, |k| &s[..k]);
     match line.rfind('/') {
         Some(k) => s[k + 1..].to_string(),
         None => s.to_string(),
@@ -442,15 +443,15 @@ impl Uri {
             ..Uri::default()
         };
         if child.authority.is_none() {
-            ru.authority = self.authority.clone();
+            ru.authority.clone_from(&self.authority);
             if child.path.starts_with('/') {
-                ru.path = child.path.clone();
+                ru.path.clone_from(&child.path);
             } else {
                 ru.path = resolve_path(&self.path, &child.path, self.scheme.is_some());
             }
         } else {
-            ru.authority = child.authority.clone();
-            ru.path = child.path.clone();
+            ru.authority.clone_from(&child.authority);
+            ru.path.clone_from(&child.path);
         }
         ru
     }
@@ -487,7 +488,7 @@ fn authority(s: &[char], p: usize, q: usize) -> Option<String> {
     }
     // "[::1]", "user@[v6]:8080": brackets around hex digits, ':' and '.'
     let text = sub(s, p, q);
-    let at = text.rfind('@').map(|i| i + 1).unwrap_or(0);
+    let at = text.rfind('@').map_or(0, |i| i + 1);
     let (user, rest) = text.split_at(at);
     if !user.chars().all(|c| (c as u32) > 128 || in_set(c, &format!("{UNRESERVED};:&=+$,%@"))) {
         return None;
@@ -509,7 +510,7 @@ fn resolve_path(base: &str, child: &str, absolute: bool) -> String {
     let path = if child.is_empty() {
         i.map(|i| base[..=i].to_string()).unwrap_or_default()
     } else if i.is_some() || !absolute {
-        format!("{}{}", i.map(|i| &base[..=i]).unwrap_or(""), child)
+        format!("{}{}", i.map_or("", |i| &base[..=i]), child)
     } else {
         format!("/{child}")
     };

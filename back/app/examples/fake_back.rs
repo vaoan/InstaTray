@@ -1,4 +1,4 @@
-//! A back for trying the window without the real one: the real BackLink serving fake parts with fixed rows,
+//! A back for trying the window without the real one: the real `BackLink` serving fake parts with fixed rows,
 //! recording what the front asks for (`instatray-window --port N --show` against it). `fake_back PORT` (0 = any
 //! free port) prints the port it took, then serves. Besides the front's hello it answers text lines, to look
 //! inside and change things:
@@ -14,7 +14,10 @@
 
 use instatray::backlink::{Back, BackLink};
 use instatray::channel::{self, Handoff};
-use instatray::hosts::*;
+use instatray::hosts::{
+    ActionsHost, AudioOutcome, AudioResult, CookieRow, Inspection, IntakeHost, Many, Once, QueueHost, Residue,
+    SetupHost,
+};
 use instatray::job::{Job, JobRef, Notice, Status};
 use instatray::prefs::Prefs;
 use instatray::{autostart, time};
@@ -229,7 +232,13 @@ fn main() {
     let prefs = Arc::new(Prefs::memory(start));
     let f = fake.clone();
     prefs.on_change(move |key| f.call(format!("pref {key}")));
-    let back = Back { queue: fake.clone(), intake: fake.clone(), actions: fake.clone(), setup: fake.clone(), prefs: prefs.clone() };
+    let back = Back {
+        queue: fake.clone(),
+        intake: fake.clone(),
+        actions: fake.clone(),
+        setup: fake.clone(),
+        prefs: prefs.clone(),
+    };
     let front = Arc::new(Front { back, link: Mutex::new(None) });
 
     let listener = channel::bind(port).expect("port");

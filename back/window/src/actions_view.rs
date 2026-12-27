@@ -64,7 +64,9 @@ pub struct QualityView {
 
 pub fn quality_view(i: Option<&Inspection>, site: Site) -> QualityView {
     let Some(i) = i else {
-        return QualityView { file: "…".into(), setting: "…".into(), setting_help: String::new(), planned: "…".into() };
+        return QualityView {
+            file: "…".into(), setting: "…".into(), setting_help: String::new(), planned: "…".into()
+        };
     };
     let file = if i.exists { height_text(i.file_height) } else { "—".into() };
     if i.original {
@@ -115,13 +117,16 @@ pub fn redownload_reason(i: Option<&Inspection>, finished: bool) -> String {
 /// The grey line under "Extraer sonido": what it does, then what it did.
 pub fn sound_text(r: Option<&AudioResult>) -> String {
     let Some(r) = r else { return t("Guarda solo el sonido junto al video, con la calidad con que se bajó.") };
-    let name = r.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name =
+        r.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let name = keep_end(&name, 40);
     match r.outcome {
         AudioOutcome::SAVED if r.encoder == "copy" => {
             lang::f("Guardado %s: %s tal como se bajó, sin recomprimir.", &[&name, &r.codec.to_uppercase()])
         }
-        AudioOutcome::SAVED => lang::f("Guardado %s: sin pérdida con %s, el más pequeño de %d.", &[&name, &r.encoder, &r.tried]),
+        AudioOutcome::SAVED => {
+            lang::f("Guardado %s: sin pérdida con %s, el más pequeño de %d.", &[&name, &r.encoder, &r.tried])
+        }
         AudioOutcome::ALREADY_THERE => lang::f("Ya estaba en la carpeta: %s", &[&name]),
         AudioOutcome::NO_AUDIO => t("Este video no tiene sonido."),
         AudioOutcome::NO_FFMPEG => t("Falta ffmpeg: pulsa «Instalar o actualizar» en Ajustes."),
@@ -134,7 +139,7 @@ pub fn sound_text(r: Option<&AudioResult>) -> String {
 mod tests {
     use super::*;
     use instatray_engine::Quality;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     fn ins(exists: bool, file_height: i32, setting: Quality, planned: i32, original: bool) -> Inspection {
         Inspection {
@@ -148,7 +153,7 @@ mod tests {
         }
     }
 
-    /// JobViewTest's "inspect…" cases: when "Borrar y volver a bajar" is offered.
+    /// `JobViewTest`'s "inspect…" cases: when "Borrar y volver a bajar" is offered.
     #[test]
     fn can_redownload_rule() {
         let (q720, best) = (Quality::P720, Quality::BEST);
@@ -172,19 +177,48 @@ mod tests {
         assert_eq!(file_view(Some(&none), false).state, "Todavía no se ha bajado");
         let gone = file_view(Some(&ins(false, 1080, Quality::P720, 720, false)), true);
         assert!(gone.gone && gone.state == "Ya no está en esa ruta" && gone.path == gone.tip);
-        let long = Inspection { file: Some(PathBuf::from(format!("/x/{}.mp4", "a".repeat(80)))), ..ins(true, 1080, Quality::P720, 720, false) };
+        let long = Inspection {
+            file: Some(PathBuf::from(format!("/x/{}.mp4", "a".repeat(80)))),
+            ..ins(true, 1080, Quality::P720, 720, false)
+        };
         let v = file_view(Some(&long), true);
-        assert!(!v.gone && v.path.chars().count() == PATH_CHARS && v.path.starts_with('…') && v.path.ends_with(".mp4"));
+        assert!(
+            !v.gone
+                && v.path.chars().count() == PATH_CHARS
+                && v.path.starts_with('…')
+                && Path::new(&v.path).extension().is_some_and(|e| e == "mp4")
+        );
 
         assert_eq!(redownload_reason(None, false), "Todavía no ha terminado de bajar.");
         assert_eq!(redownload_reason(None, true), "Revisando…");
-        assert_eq!(redownload_reason(Some(&ins(true, 1080, Quality::P720, 720, true)), true), "Esta red siempre baja el archivo original.");
-        assert_eq!(redownload_reason(Some(&ins(false, 1080, Quality::P720, 720, false)), true), "El archivo ya no está: usa Reintentar en su fila.");
-        assert_eq!(redownload_reason(Some(&ins(true, 0, Quality::P720, 720, false)), true), "No se pudo leer la calidad del archivo.");
-        assert_eq!(redownload_reason(Some(&ins(true, 1080, Quality::P720, 720, false)), true), "Borra el archivo (1080p) y lo baja en 720p.");
-        assert_eq!(redownload_reason(Some(&ins(true, 1080, Quality::P720, -1, false)), true), "Borra el archivo (1080p) y lo baja en 720p.");
-        assert_eq!(redownload_reason(Some(&ins(true, 720, Quality::P1080, -1, false)), true), "Revisando qué ofrece el sitio…");
-        assert_eq!(redownload_reason(Some(&ins(true, 720, Quality::P1080, 720, false)), true), "El archivo ya tiene la calidad de Ajustes.");
+        assert_eq!(
+            redownload_reason(Some(&ins(true, 1080, Quality::P720, 720, true)), true),
+            "Esta red siempre baja el archivo original."
+        );
+        assert_eq!(
+            redownload_reason(Some(&ins(false, 1080, Quality::P720, 720, false)), true),
+            "El archivo ya no está: usa Reintentar en su fila."
+        );
+        assert_eq!(
+            redownload_reason(Some(&ins(true, 0, Quality::P720, 720, false)), true),
+            "No se pudo leer la calidad del archivo."
+        );
+        assert_eq!(
+            redownload_reason(Some(&ins(true, 1080, Quality::P720, 720, false)), true),
+            "Borra el archivo (1080p) y lo baja en 720p."
+        );
+        assert_eq!(
+            redownload_reason(Some(&ins(true, 1080, Quality::P720, -1, false)), true),
+            "Borra el archivo (1080p) y lo baja en 720p."
+        );
+        assert_eq!(
+            redownload_reason(Some(&ins(true, 720, Quality::P1080, -1, false)), true),
+            "Revisando qué ofrece el sitio…"
+        );
+        assert_eq!(
+            redownload_reason(Some(&ins(true, 720, Quality::P1080, 720, false)), true),
+            "El archivo ya tiene la calidad de Ajustes."
+        );
     }
 
     #[test]
@@ -201,7 +235,10 @@ mod tests {
         assert_eq!((q.file.as_str(), q.setting.as_str(), q.planned.as_str()), ("—", "Máxima", "Revisando…"));
         assert_eq!(q.setting_help, "La general (esta red no tiene una propia).");
         let q = quality_view(Some(&ins(true, 0, Quality::P720, 0, true)), Site::PIXIV);
-        assert_eq!((q.file.as_str(), q.setting.as_str(), q.planned.as_str()), ("No se pudo leer", "Original", "Original"));
+        assert_eq!(
+            (q.file.as_str(), q.setting.as_str(), q.planned.as_str()),
+            ("No se pudo leer", "Original", "Original")
+        );
     }
 
     #[test]
@@ -217,7 +254,10 @@ mod tests {
             tried,
         };
         assert_eq!(sound_text(Some(&saved("copy", 1))), "Guardado clip.m4a: AAC tal como se bajó, sin recomprimir.");
-        assert_eq!(sound_text(Some(&saved("FLAC", 4))), "Guardado clip.m4a: sin pérdida con FLAC, el más pequeño de 4.");
+        assert_eq!(
+            sound_text(Some(&saved("FLAC", 4))),
+            "Guardado clip.m4a: sin pérdida con FLAC, el más pequeño de 4."
+        );
         let there = AudioResult { outcome: AudioOutcome::ALREADY_THERE, ..saved("copy", 1) };
         assert_eq!(sound_text(Some(&there)), "Ya estaba en la carpeta: clip.m4a");
         assert_eq!(sound_text(Some(&AudioResult::of(AudioOutcome::NO_AUDIO))), "Este video no tiene sonido.");

@@ -4,7 +4,7 @@
 //! literal passed to t!/f!-style calls has its line, with the same placeholders.
 //!
 //! Ajustes "Idioma" (setting "language"): Sistema follows the system's first preferred language (Spanish only if
-//! it is Spanish), or a fixed Español/English. Until set() is called the language is Spanish.
+//! it is Spanish), or a fixed Español/English. Until `set()` is called the language is Spanish.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -90,7 +90,7 @@ pub fn add_listener(l: impl Fn() + Send + Sync + 'static) {
     LISTENERS.lock().unwrap().push(Box::new(l));
 }
 
-/// Marks a Spanish key translated later, where it is shown (LangTest finds it).
+/// Marks a Spanish key translated later, where it is shown (`LangTest` finds it).
 pub const fn key(es: &'static str) -> &'static str {
     es
 }
@@ -103,7 +103,7 @@ pub fn t(es: &str) -> String {
     map.get(es).cloned().unwrap_or_else(|| es.to_string())
 }
 
-/// t() then the placeholders (%s, %d, %%) filled in order.
+/// `t()` then the placeholders (%s, %d, %%) filled in order.
 pub fn f(es: &str, args: &[&dyn std::fmt::Display]) -> String {
     format(&t(es), args)
 }
@@ -118,8 +118,8 @@ pub fn format(template: &str, args: &[&dyn std::fmt::Display]) -> String {
             continue;
         }
         match it.next() {
-            Some('%') => out.push('%'),
-            Some('s') | Some('d') => {
+            Some('%') | None => out.push('%'),
+            Some('s' | 'd') => {
                 if let Some(a) = args.get(n) {
                     out.push_str(&a.to_string());
                 }
@@ -129,7 +129,6 @@ pub fn format(template: &str, args: &[&dyn std::fmt::Display]) -> String {
                 out.push('%');
                 out.push(other);
             }
-            None => out.push('%'),
         }
     }
     out
@@ -183,7 +182,9 @@ mod tests {
     #[test]
     fn formats_and_translates() {
         assert_eq!(format("%s de %d — 100%%", &[&"a", &3]), "a de 3 — 100%");
-        assert!(english_for(Choice::System, "en") && !english_for(Choice::System, "es") && english_for(Choice::En, "es"));
+        assert!(
+            english_for(Choice::System, "en") && !english_for(Choice::System, "es") && english_for(Choice::En, "es")
+        );
         assert_eq!(Choice::parse("EN"), Choice::En);
         assert_eq!(Choice::parse("whatever"), Choice::System);
         assert!(table().contains_key("Salir del todo"));

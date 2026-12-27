@@ -1,5 +1,5 @@
 //! Writes the icon cases used to compare with AeroIcon.java: `cargo run -p instatray-icon --example cases -- DIR`
-use instatray_icon::*;
+use instatray_icon::{render, render_tray_arrow, Palette, TRAY_PX};
 
 fn main() {
     let dir = std::path::PathBuf::from(std::env::args().nth(1).expect("output dir"));

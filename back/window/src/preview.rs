@@ -5,8 +5,8 @@
 
 use crate::actions::{self, Actions};
 use crate::downloads::{self, Downloads};
-use crate::settings::{self, Settings};
 use crate::remote::{Query, Remote};
+use crate::settings::{self, Settings};
 use crate::wire::Obj;
 use instatray::autostart;
 use instatray::hosts::{AudioOutcome, AudioResult, CookieRow, Inspection, Residue};
@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 /// What a picture shows besides the sample rows.
 #[derive(Clone, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent traits of a sample picture")]
 pub struct Fixture {
     pub jobs: bool,
     pub dark: bool,
@@ -52,7 +53,7 @@ impl Default for Fixture {
 
 /// Java's String.hashCode, so the sample links read as the Java previews' did.
 fn java_hash(s: &str) -> i32 {
-    s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32))
+    s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c)))
 }
 
 fn job(site: Site, key: &str, at: i64, status: Status, title: &str) -> JobRef {
@@ -95,7 +96,7 @@ fn sample(f: &Fixture, now: i64) -> (Vec<JobRef>, Vec<JobRef>) {
     (vec![dl, waiting], vec![done, f1, f2])
 }
 
-/// A whole "state" reply as the back would send it for this query (backlink.rs's state()).
+/// A whole "state" reply as the back would send it for this query (backlink.rs's `state()`).
 pub fn fixture_state(q: &Query, f: &Fixture) -> Obj {
     fixture(q, f).0
 }
@@ -250,7 +251,8 @@ pub fn run(dir: &Path) -> Result<(), String> {
         remove: None,
         pointer: &[],
     };
-    let narrow = Fixture { folder: "/Volumes/Disco externo/Mis videos descargados/<red social>".into(), ..light.clone() };
+    let narrow =
+        Fixture { folder: "/Volumes/Disco externo/Mis videos descargados/<red social>".into(), ..light.clone() };
     let notice = Fixture { notice: true, ..light.clone() };
     let shots = [
         shot("downloads-light.png", &light, Filter::ALL, 720, ""),
@@ -308,15 +310,17 @@ fn render(window: &Rc<MinimalSoftwareWindow>, s: &Shot, out: &Path) -> Result<()
         q,
         Box::new(move |op, req| {
             let id = crate::wire::num(req, "job", 0) as u64;
-            (op == "output").then(|| instatray::wire::obj(json!({"text": outputs.get(&id).cloned().unwrap_or_default()})))
+            (op == "output")
+                .then(|| instatray::wire::obj(json!({"text": outputs.get(&id).cloned().unwrap_or_default()})))
         }),
     );
-    let d = Downloads::new(remote).map_err(|e| e.to_string())?;
+    let d = Downloads::new(&remote).map_err(|e| e.to_string())?;
     let (w, h) = (s.width, 488);
     window.set_size(PhysicalSize::new(w * 2, h * 2));
     d.ui.set_search_text(s.search.into());
     d.preview(s.filter, s.select);
-    let sample = || crate::wire::Job::read(&instatray::wire::obj(json!({"id": 1, "site": "TIKTOK", "key": "tt:3"}))).unwrap();
+    let sample =
+        || crate::wire::Job::read(&instatray::wire::obj(json!({"id": 1, "site": "TIKTOK", "key": "tt:3"}))).unwrap();
     if let Some(file) = s.confirm {
         let mut j = sample();
         j.files = vec![file.into()];
@@ -401,7 +405,11 @@ fn setup_answer(op: &str, leftovers: bool) -> Option<Obj> {
         }
         "missingTools" => w(json!({"tools": ["ffmpeg", "deno"]})),
         "findResidue" => Some(instatray::wire::residue(&if leftovers {
-            Residue { files: vec!["/tmp/a.part".into(), "/tmp/b.part-Frag3".into()], bytes: 734_003_200, folder_unreadable: false }
+            Residue {
+                files: vec!["/tmp/a.part".into(), "/tmp/b.part-Frag3".into()],
+                bytes: 734_003_200,
+                folder_unreadable: false,
+            }
         } else {
             Residue::default()
         })),
@@ -430,7 +438,7 @@ fn settings_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) ->
         let state = fixture_state(&Query::default(), &fixture);
         let remote = Remote::offline(&state, Query::default(), Box::new(move |op, _| setup_answer(op, leftovers)));
         let sites = vec![Site::INSTAGRAM, Site::YOUTUBE, Site::TIKTOK, Site::TWITCH];
-        let s = Settings::new(remote, sites).map_err(|e| e.to_string())?;
+        let s = Settings::new(&remote, sites).map_err(|e| e.to_string())?;
         let _ = s.ui.show();
         s.open();
         s.ui.set_page(page);
@@ -483,7 +491,13 @@ fn actions_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> 
     ];
     for (name, answer, extract, delete, keys) in shots {
         crate::look::set_english(dark);
-        let j = job(Site::TWITCH, "twvod:2955796750", instatray::time::now_ms(), Status::DONE, "New beta patch - fool and necrobinder changes");
+        let j = job(
+            Site::TWITCH,
+            "twvod:2955796750",
+            instatray::time::now_ms(),
+            Status::DONE,
+            "New beta patch - fool and necrobinder changes",
+        );
         j.state().files = vec![file.into()];
         let mut state = fixture_state(&Query::default(), &Fixture { jobs: false, dark, ..Fixture::default() });
         state.insert("jobs".into(), json!([instatray::wire::job(&j)]));
@@ -498,7 +512,7 @@ fn actions_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> 
                 _ => None,
             }),
         );
-        let a = match Actions::new(remote, j.id) {
+        let a = match Actions::new(&remote, j.id) {
             Some(r) => r.map_err(|e| e.to_string())?,
             None => return Err("the sample row is not in the state".into()),
         };

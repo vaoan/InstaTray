@@ -1,0 +1,2 @@
+# Product and API names that are not code: clippy::doc_markdown would want them in backticks.
+doc-valid-idents = ["InstaTray", "InstaTrayBar", "YouTube", "TikTok", "QuickTime", "AppleScript", "LaunchAgent", "WindowsApps", "HttpOnly", "AppleLanguages", "FixupM3u8", "VoiceOver", "AccessKit", ".."]

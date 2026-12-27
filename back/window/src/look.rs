@@ -1,4 +1,4 @@
-//! The interface language, applied to both halves: the texts Rust builds (instatray::lang, the back's tables) and
+//! The interface language, applied to both halves: the texts Rust builds (`instatray::lang`, the back's tables) and
 //! the fixed texts of the .slint files (@tr, the same tables bundled by build.rs). Ajustes → Idioma ("language":
 //! system/es/en; "system" = Spanish only if the system's first preferred language is Spanish, like the back).
 
@@ -19,7 +19,7 @@ pub fn apply(choice: lang::Choice) -> bool {
 
 /// For the previews and tests: one language, whatever the system's.
 pub fn set_english(english: bool) -> bool {
-    if APPLIED.with(|a| a.get()) == Some(english) {
+    if APPLIED.with(Cell::get) == Some(english) {
         return false;
     }
     lang::force(english);
@@ -48,7 +48,7 @@ pub fn reduce_motion() -> bool {
         use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
         let mut on: i32 = 1;
         // SAFETY: the call writes one BOOL into `on`
-        let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&mut on as *mut i32).cast(), 0) };
+        let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
         ok != 0 && on == 0
     }
     #[cfg(not(any(target_os = "macos", windows)))]

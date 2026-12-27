@@ -1,5 +1,5 @@
 //! One download request: what was asked, what happened, and the tool's output for "Detalles". (Port of Job.java
-//! plus the parts of JobView.java the back uses: Filter, Notice, ordered, ALREADY_THERE.)
+//! plus the parts of JobView.java the back uses: Filter, Notice, ordered, `ALREADY_THERE`.)
 //!
 //! A Job is shared (Arc) between the queue's worker, the channel and the tray; its changing part sits behind one
 //! mutex (`state()`), taken briefly.
@@ -42,11 +42,11 @@ impl Status {
     /// Spanish key.
     pub fn label(self) -> &'static str {
         match self {
-            Status::QUEUED => crate::lang::key("En cola"),
-            Status::DOWNLOADING => crate::lang::key("Descargando"),
-            Status::DONE => crate::lang::key("Listo"),
-            Status::FAILED => crate::lang::key("Falló"),
-            Status::CANCELLED => crate::lang::key("Cancelado"),
+            Status::QUEUED => lang::key("En cola"),
+            Status::DOWNLOADING => lang::key("Descargando"),
+            Status::DONE => lang::key("Listo"),
+            Status::FAILED => lang::key("Falló"),
+            Status::CANCELLED => lang::key("Cancelado"),
         }
     }
 }
@@ -91,7 +91,7 @@ impl Filter {
 }
 
 /// Job.message of a download that finished without new data: its files were already in the folder.
-pub const ALREADY_THERE: &str = crate::lang::key("Ya estaba en la carpeta");
+pub const ALREADY_THERE: &str = lang::key("Ya estaba en la carpeta");
 /// Job.message of a job put back in the queue at start.
 pub const RESUMED: &str = "Retomado al abrir InstaTray";
 
@@ -327,7 +327,9 @@ impl Notice {
             NoticeKind::ALREADY_DONE if n > 1 => lang::f("%d enlaces ya descargados", &[&n]),
             NoticeKind::ALREADY_DONE => lang::f("Ya descargado: %s %s", &[&crate::names::label(l), &id]),
             NoticeKind::COPIED_BEFORE if n > 1 => lang::f("%d enlaces copiados antes de abrir InstaTray", &[&n]),
-            NoticeKind::COPIED_BEFORE => lang::f("Copiado antes de abrir InstaTray: %s %s", &[&crate::names::label(l), &id]),
+            NoticeKind::COPIED_BEFORE => {
+                lang::f("Copiado antes de abrir InstaTray: %s %s", &[&crate::names::label(l), &id])
+            }
         }
     }
 
@@ -363,9 +365,11 @@ mod tests {
         assert!(Job::from_line("1\ta\tb\tNOPE\tDONE\t\t").is_none());
         assert!(Job::from_line("short").is_none());
         // 8 columns (before the title): the pasted page
-        let eight = Job::from_line("1\tyt:abc\thttps://youtu.be/abc\tYOUTUBE\tDONE\t\t/v/a.mp4\thttps://page.example/x").unwrap();
+        let eight =
+            Job::from_line("1\tyt:abc\thttps://youtu.be/abc\tYOUTUBE\tDONE\t\t/v/a.mp4\thttps://page.example/x")
+                .unwrap();
         assert_eq!(eight.snapshot().page, "https://page.example/x");
-        assert!(eight.snapshot().title.is_empty());
+        assert_eq!(eight.snapshot().title, "");
         let j2 = Job::from_line(line).unwrap();
         assert_ne!(j.id, j2.id);
     }

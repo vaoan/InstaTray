@@ -1,0 +1,518 @@
+//! Behaviour tests of the real windows (downloads, Ajustes, Acciones), headless: Slint's testing platform (no
+//! screen, mock time) with the back replaced by `Remote::offline`, which records every request. Keys and clicks go
+//! through the window as the system would send them, so the .slint key handlers, focus and popups are what is
+//! tested, not only the Rust behind them.
+
+use crate::actions::Actions;
+use crate::downloads::{self, Downloads};
+use crate::preview::{fixture_state, Fixture};
+use crate::remote::{Query, Remote};
+use crate::settings::{self, Settings};
+use crate::wire::Obj;
+use crate::{actions, front, Theme};
+use i_slint_backend_testing::{self as testing, AccessibleRole, ElementHandle, ElementQuery};
+use instatray::hosts::{AudioOutcome, AudioResult, Inspection};
+use instatray::job::Filter;
+use instatray_engine::{Quality, Site};
+use serde_json::{json, Value};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, Model, SharedString};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+/// Every request the window sent: (op, the whole request).
+type Calls = Arc<Mutex<Vec<(String, Obj)>>>;
+
+/// One test's world: the language lock (texts are process-wide), Slint's testing platform on this thread, Spanish.
+fn start() -> MutexGuard<'static, ()> {
+    let guard = crate::LANG.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    testing::init_no_event_loop();
+    instatray::log::to(None);
+    crate::look::set_english(false);
+    guard
+}
+
+/// A back that answers `answer` and records each request.
+fn back(state: &Obj, answer: impl Fn(&str, &Obj) -> Option<Obj> + Send + Sync + 'static) -> (Arc<Remote>, Calls) {
+    let calls = Calls::default();
+    let seen = calls.clone();
+    let remote = Remote::offline(
+        state,
+        Query::default(),
+        Box::new(move |op, req| {
+            seen.lock().unwrap().push((op.to_string(), req.clone()));
+            answer(op, req)
+        }),
+    );
+    (remote, calls)
+}
+
+fn ops(calls: &Calls) -> Vec<String> {
+    calls.lock().unwrap().iter().map(|(op, _)| op.clone()).filter(|op| op != "state" && op != "checkFiles").collect()
+}
+
+fn last(calls: &Calls, op: &str) -> Obj {
+    calls.lock().unwrap().iter().rev().find(|(o, _)| o == op).map(|(_, m)| m.clone()).unwrap_or_default()
+}
+
+/// The sample rows of the previews: downloading yt:1, waiting ig:2, done tt:3, failed ytdl:Generic:4 and ig:5.
+fn sample() -> Obj {
+    fixture_state(&Query::default(), &Fixture::default())
+}
+
+fn id_of(remote: &Remote, key: &str) -> u64 {
+    let m = remote.mirror.lock().unwrap();
+    m.queue_jobs().into_iter().chain(m.finished_jobs()).find(|j| j.link.key == key).map(|j| j.id).expect(key)
+}
+
+// ---------------------------------------------------------------- input
+
+fn settle() {
+    testing::mock_elapsed_time(Duration::from_millis(20));
+    slint::platform::update_timers_and_animations();
+}
+
+fn type_key(w: &slint::Window, text: impl Into<SharedString>) {
+    let text = text.into();
+    w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    w.dispatch_event(WindowEvent::KeyReleased { text });
+    settle();
+}
+
+fn press(w: &slint::Window, key: Key) {
+    type_key(w, key);
+}
+
+/// A key with a modifier held (`Key::Control` is ⌘ on macOS, as Slint reports it).
+fn chord(w: &slint::Window, modifier: Key, text: impl Into<SharedString>) {
+    chord_of(w, &[modifier], text);
+}
+
+fn chord_of(w: &slint::Window, modifiers: &[Key], text: impl Into<SharedString>) {
+    let held: Vec<SharedString> = modifiers.iter().map(|m| (*m).into()).collect();
+    for m in &held {
+        w.dispatch_event(WindowEvent::KeyPressed { text: m.clone() });
+    }
+    type_key(w, text);
+    for m in held.into_iter().rev() {
+        w.dispatch_event(WindowEvent::KeyReleased { text: m });
+    }
+    settle();
+}
+
+fn tabs(w: &slint::Window, n: usize) {
+    for _ in 0..n {
+        press(w, Key::Tab);
+    }
+}
+
+/// The element a screen reader would announce with this label (the first one).
+fn labelled(ui: &impl ComponentHandle, label: &str) -> Option<ElementHandle> {
+    ElementHandle::find_by_accessible_label(ui, label).next()
+}
+
+/// A right click on a row's text (its centre may be one of its buttons, which have no menu).
+fn right_click(w: &slint::Window, e: &ElementHandle) {
+    let (at, size) = (e.absolute_position(), e.size());
+    let position = slint::LogicalPosition::new(at.x + 100.0, at.y + size.height / 2.0);
+    let button = PointerEventButton::Right;
+    w.dispatch_event(WindowEvent::PointerMoved { position });
+    w.dispatch_event(WindowEvent::PointerPressed { position, button });
+    w.dispatch_event(WindowEvent::PointerReleased { position, button });
+    settle();
+}
+
+/// A click on the control with this label (a button, a tab, a menu entry: not the text inside it).
+fn click(ui: &impl ComponentHandle, label: &str) {
+    let mut found = ElementHandle::find_by_accessible_label(ui, label).collect::<Vec<_>>();
+    found.sort_by_key(|e| e.accessible_role() == Some(AccessibleRole::Text));
+    let target = found.first().unwrap_or_else(|| panic!("nothing labelled {label:?}"));
+    target.mock_single_click(PointerEventButton::Left);
+    settle();
+}
+
+// ---------------------------------------------------------------- the downloads window
+
+fn downloads(state: &Obj) -> (Rc<Downloads>, Arc<Remote>, Calls) {
+    downloads_with(state, |_, _| None)
+}
+
+fn downloads_with(
+    state: &Obj,
+    answer: impl Fn(&str, &Obj) -> Option<Obj> + Send + Sync + 'static,
+) -> (Rc<Downloads>, Arc<Remote>, Calls) {
+    let (remote, calls) = back(state, answer);
+    let d = Downloads::new(&remote).expect("window");
+    d.ui.window().set_size(slint::LogicalSize::new(720.0, 800.0)); // every sample row in sight
+    d.show();
+    settle();
+    (d, remote, calls)
+}
+
+fn selected_rows(d: &Downloads) -> Vec<usize> {
+    let rows = d.ui.get_rows();
+    (0..rows.row_count()).filter(|&i| rows.row_data(i).is_some_and(|r| r.selected)).collect()
+}
+
+fn chip_on(d: &Downloads) -> usize {
+    let chips = d.ui.get_chips();
+    (0..chips.row_count()).find(|&i| chips.row_data(i).is_some_and(|c| c.on)).expect("one chip on")
+}
+
+/// The finished sample row tt:3 (with its file), as the back would say after "Borrar archivo": the file is gone.
+fn file_gone(remote: &Remote, d: &Downloads, state: &Obj) {
+    let mut state = state.clone();
+    if let Some(Value::Array(jobs)) = state.get_mut("jobs") {
+        for j in jobs.iter_mut().filter(|j| j["key"] == "tt:3") {
+            j["missing"] = json!(true);
+        }
+    }
+    remote.mirror.lock().unwrap().apply(9, &state);
+    d.reload();
+}
+
+#[test]
+fn chips_follow_cmd_digits() {
+    let _g = start();
+    let (d, remote, _) = downloads(&sample());
+    let w = d.ui.window();
+    assert_eq!(chip_on(&d), 0);
+    for (key, chip) in [("3", 2), ("5", 4), ("2", 1), ("9", 1), ("1", 0)] {
+        chord(w, Key::Control, key);
+        assert_eq!(chip_on(&d), chip, "⌘{key}");
+        assert_eq!(remote.query().status, Filter::VALUES[chip], "the back is asked for chip {chip}");
+    }
+    downloads::forget();
+}
+
+#[test]
+fn list_keyboard_selection() {
+    let _g = start();
+    let (d, _, _) = downloads(&sample());
+    let w = d.ui.window();
+    d.ui.invoke_focus_list();
+    settle();
+    let n = d.ui.get_rows().row_count();
+    assert_eq!(n, 5);
+    press(w, Key::DownArrow);
+    assert_eq!(selected_rows(&d), [0], "↓ from nothing: the first row");
+    press(w, Key::DownArrow);
+    assert_eq!(selected_rows(&d), [1]);
+    chord(w, Key::Shift, Key::DownArrow);
+    assert_eq!(selected_rows(&d), [1, 2], "⇧↓ extends");
+    press(w, Key::UpArrow);
+    assert_eq!(selected_rows(&d), [1], "↑ alone selects one");
+    press(w, Key::End);
+    assert_eq!(selected_rows(&d), [n - 1]);
+    chord(w, Key::Shift, Key::Home);
+    assert_eq!(selected_rows(&d), (0..n).collect::<Vec<_>>(), "⇧Home: up to the first");
+    press(w, Key::Home);
+    assert_eq!(selected_rows(&d), [0]);
+    chord(w, Key::Control, "a");
+    assert_eq!(selected_rows(&d), (0..n).collect::<Vec<_>>(), "⌘A");
+    downloads::forget();
+}
+
+#[test]
+fn trash_deletes_the_file_then_the_row() {
+    let _g = start();
+    let state = sample();
+    let (d, remote, calls) = downloads(&state);
+    let w = d.ui.window();
+    let done = id_of(&remote, "tt:3");
+    let row =
+        (0..d.ui.get_rows().row_count()).find(|&i| d.ui.get_rows().row_data(i).unwrap().title == "Baile viral #fyp");
+    let row = row.expect("the finished row") as i32;
+
+    // first click: "Borrar archivo", asked with No as the default
+    d.ui.invoke_row_button(row, 2);
+    settle();
+    assert!(d.ui.get_confirm_open() && !d.ui.get_confirm_yes_default());
+    press(w, Key::Return);
+    assert!(!d.ui.get_confirm_open(), "Enter answers the default");
+    d.ui.invoke_row_button(row, 2);
+    settle();
+    press(w, Key::Escape);
+    assert!(!d.ui.get_confirm_open());
+    assert!(!ops(&calls).contains(&"deleteFiles".to_string()), "No, twice: nothing deleted");
+    d.ui.invoke_row_button(row, 2);
+    settle();
+    click(&d.ui, "Sí");
+    assert_eq!(last(&calls, "deleteFiles").get("job"), Some(&json!(done)));
+    assert!(!ops(&calls).contains(&"remove".to_string()), "the row stays");
+
+    // the file is gone: the next click takes the row off the list, Yes by default
+    file_gone(&remote, &d, &state);
+    d.ui.invoke_row_button(row, 2);
+    settle();
+    assert!(d.ui.get_confirm_open() && d.ui.get_confirm_yes_default());
+    press(w, Key::Return);
+    assert_eq!(last(&calls, "remove").get("job"), Some(&json!(done)));
+    downloads::forget();
+}
+
+#[test]
+fn context_menu_opens_and_picks() {
+    let _g = start();
+    let (d, remote, calls) = downloads(&sample());
+    let w = d.ui.window();
+    let failed = id_of(&remote, "ig:5");
+    let row = ElementQuery::from_root(&d.ui)
+        .match_descendants()
+        .match_accessible_role(AccessibleRole::ListItem)
+        .match_predicate(|e| e.accessible_label().is_some_and(|l| l.starts_with("Un título")))
+        .find_first()
+        .expect("the failed row");
+    right_click(w, &row);
+    let entries: Vec<String> = d.ui.get_menu_entries().iter().map(|e| e.label.to_string()).collect();
+    assert_eq!(entries[..3], ["Abrir página", "Reintentar", "Borrar de la lista"], "the row's own buttons first");
+    assert!(labelled(&d.ui, "Copiar enlace").is_some(), "the menu shows");
+    assert_eq!(selected_rows(&d).len(), 1, "the clicked row is selected");
+
+    // the menu has the keyboard: ↓↓ to the second entry, Enter picks it
+    press(w, Key::DownArrow);
+    press(w, Key::DownArrow);
+    press(w, Key::Return);
+    assert_eq!(last(&calls, "retry").get("job"), Some(&json!(failed)));
+    assert!(labelled(&d.ui, "Copiar enlace").is_none(), "the menu closed");
+
+    // again, a pick by pointer
+    right_click(w, &row);
+    click(&d.ui, "Copiar enlace");
+    assert!(last(&calls, "copy").get("text").and_then(Value::as_str).is_some_and(|t| t.starts_with("https://")));
+
+    // ⌘Enter on the list opens it for the selection; Esc closes it and asks nothing
+    let before = ops(&calls).len();
+    d.ui.invoke_focus_list();
+    settle();
+    chord(w, Key::Control, Key::Return);
+    assert!(labelled(&d.ui, "Copiar enlace").is_some(), "⌘Enter opens the menu");
+    press(w, Key::Escape);
+    assert!(labelled(&d.ui, "Copiar enlace").is_none());
+    assert_eq!(ops(&calls).len(), before);
+    downloads::forget();
+}
+
+#[test]
+fn requests_reach_the_back() {
+    let _g = start();
+    let (d, remote, calls) =
+        downloads_with(&sample(), |op, _| (op == "submit").then(|| instatray::wire::obj(json!({"found": false}))));
+    let w = d.ui.window();
+
+    // a link typed in the field: "submit"; nothing found → the line under the field, the text back to fix it
+    chord(w, Key::Control, "l");
+    for c in "https://nada.example/x".chars() {
+        type_key(w, c);
+    }
+    press(w, Key::Return);
+    assert_eq!(last(&calls, "submit").get("text"), Some(&json!("https://nada.example/x")));
+    assert_eq!(d.ui.get_field_message(), "Ese enlace no tiene un video compatible");
+    assert_eq!(d.ui.get_link_text(), "https://nada.example/x");
+
+    // a row's buttons: the waiting one goes first, the failed one is retried
+    let rows: Vec<String> = d.ui.get_rows().iter().map(|r| r.title.to_string()).collect();
+    let waiting = rows.iter().position(|t| t == "Reel de @fulano").unwrap() as i32;
+    d.ui.invoke_row_button(waiting, 0);
+    assert_eq!(last(&calls, "move").get("job"), Some(&json!(id_of(&remote, "ig:2"))));
+    // the footer: pause the queue (shown at once), then the watcher's switch is a "set"
+    d.ui.invoke_footer_action(0);
+    assert_eq!(last(&calls, "set").get("key"), Some(&json!("paused")));
+    d.ui.invoke_toggle_watch();
+    let set = last(&calls, "set");
+    assert_eq!((set.get("key"), set.get("value")), (Some(&json!("watching")), Some(&json!("false"))));
+    assert!(!d.ui.get_watching());
+    downloads::forget();
+}
+
+#[test]
+fn closing_the_window() {
+    let _g = start();
+    let (d, _, _) = downloads(&sample());
+    let closed = Rc::new(Cell::new(0));
+    let c = closed.clone();
+    *d.on_close.borrow_mut() = Rc::new(move || c.set(c.get() + 1));
+    d.ui.invoke_focus_window();
+    chord(d.ui.window(), Key::Control, "w");
+    assert_eq!(closed.get(), 1, "⌘W");
+    d.ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert_eq!(closed.get(), 2, "the red button");
+    // what closing does then: the front ends, unless kept loaded (frontAtStart), which only hides
+    assert_eq!(front::closing(false), front::Closing::Exit);
+    assert_eq!(front::closing(true), front::Closing::Hide);
+    d.hide();
+    assert!(!d.ui.window().is_visible());
+    downloads::forget();
+}
+
+// ---------------------------------------------------------------- Ajustes
+
+fn settings_window() -> (Rc<Settings>, Calls) {
+    let state = fixture_state(&Query::default(), &Fixture { jobs: false, ..Fixture::default() });
+    let (remote, calls) = back(&state, |op, _| match op {
+        "cookiesSummary" => Some(instatray::wire::obj(json!({"text": "Cookies: Instagram"}))),
+        "missingTools" => Some(instatray::wire::obj(json!({"tools": []}))),
+        _ => None,
+    });
+    let s = Settings::new(&remote, vec![Site::INSTAGRAM, Site::YOUTUBE]).expect("Ajustes");
+    s.ui.window().set_size(slint::LogicalSize::new(640.0, 700.0));
+    s.open();
+    settle();
+    (s, calls)
+}
+
+#[test]
+fn settings_tabs() {
+    let _g = start();
+    let (s, _) = settings_window();
+    let w = s.ui.window();
+    assert_eq!(s.ui.get_page(), 0);
+    for (key, page) in [("2", 1), ("3", 2), ("1", 0)] {
+        chord(w, Key::Control, key);
+        assert_eq!(s.ui.get_page(), page, "⌘{key}");
+    }
+    chord(w, Key::Control, Key::Tab);
+    assert_eq!(s.ui.get_page(), 1, "⌃Tab: the next tab");
+    chord_of(w, &[Key::Control, Key::Shift], Key::Backtab);
+    assert_eq!(s.ui.get_page(), 0, "⇧⌃Tab: the previous one");
+    click(&s.ui, "Cookies");
+    assert_eq!(s.ui.get_page(), 2, "a click on the tab");
+    settings::forget();
+}
+
+#[test]
+fn choice_menu_by_keyboard() {
+    let _g = start();
+    let (s, calls) = settings_window();
+    let w = s.ui.window();
+    let open = |s: &Settings| labelled(&s.ui, "Oscuro").is_some();
+    tabs(w, 2); // the tabs, then Tema
+    assert!(!open(&s));
+    press(w, Key::Return);
+    assert!(open(&s), "Enter opens the menu");
+    press(w, Key::DownArrow);
+    press(w, Key::Escape);
+    assert!(!open(&s), "Esc closes it");
+    assert!(!ops(&calls).contains(&"set".to_string()), "…choosing nothing");
+    press(w, Key::DownArrow);
+    assert!(open(&s), "↓ opens it again: the focus came back to the menu's button");
+    press(w, Key::UpArrow); // from Claro (checked) to Sistema
+    press(w, Key::Return);
+    assert!(!open(&s));
+    let set = last(&calls, "set");
+    assert_eq!((set.get("key"), set.get("value")), (Some(&json!("appearance")), Some(&json!("system"))));
+    press(w, Key::Space);
+    assert!(open(&s), "Space opens it too, from the same button");
+    press(w, Key::Escape);
+    settings::forget();
+}
+
+#[test]
+fn theme_switch() {
+    let _g = start();
+    let (s, calls) = settings_window();
+    assert!(!s.ui.global::<Theme>().get_dark());
+    s.ui.invoke_theme_picked(2);
+    settle();
+    let set = last(&calls, "set");
+    assert_eq!((set.get("key"), set.get("value")), (Some(&json!("appearance")), Some(&json!("dark"))));
+    assert!(s.ui.global::<Theme>().get_dark(), "dark at once");
+    assert_eq!(s.ui.get_theme_text(), "Oscuro");
+    s.ui.invoke_theme_picked(1);
+    settle();
+    assert!(!s.ui.global::<Theme>().get_dark());
+    settings::forget();
+}
+
+#[test]
+fn language_switch_is_live() {
+    let _g = start();
+    let (s, calls) = settings_window();
+    assert!(labelled(&s.ui, "Calidad").is_some());
+    assert_eq!(s.ui.get_theme_text(), "Claro");
+    s.ui.invoke_language_picked(2); // English
+    settle();
+    let set = last(&calls, "set");
+    assert_eq!((set.get("key"), set.get("value")), (Some(&json!("language")), Some(&json!("en"))));
+    assert_eq!(s.ui.get_theme_text(), "Light", "texts built in Rust");
+    assert!(labelled(&s.ui, "Quality").is_some(), "@tr texts of the .slint");
+    assert!(labelled(&s.ui, "Calidad").is_none());
+    s.ui.invoke_language_picked(1); // Español
+    settle();
+    assert_eq!(s.ui.get_theme_text(), "Claro");
+    assert!(labelled(&s.ui, "Calidad").is_some());
+    settings::forget();
+}
+
+#[test]
+fn settings_close_and_confirm() {
+    let _g = start();
+    let (s, _) = settings_window();
+    let closed = Rc::new(Cell::new(0));
+    let c = closed.clone();
+    *s.on_close.borrow_mut() = Rc::new(move || c.set(c.get() + 1));
+    press(s.ui.window(), Key::Escape);
+    assert_eq!(closed.get(), 1, "Esc closes Ajustes");
+    chord(s.ui.window(), Key::Control, "w");
+    assert_eq!(closed.get(), 2, "⌘W too");
+    settings::forget();
+}
+
+// ---------------------------------------------------------------- Acciones
+
+#[test]
+fn actions_delete_file_asks_first() {
+    let _g = start();
+    let state = sample();
+    let file = std::env::temp_dir().join(format!("instatray-ui-{}.mp4", std::process::id()));
+    std::fs::write(&file, b"video").unwrap();
+    let ins = Inspection {
+        file: Some(file.clone()),
+        exists: true,
+        file_height: 1080,
+        setting: Quality::P720,
+        own_setting: false,
+        planned_height: 720,
+        original: false,
+    };
+    let audio = AudioResult {
+        outcome: AudioOutcome::SAVED,
+        file: Some(file.with_extension("m4a")),
+        codec: "aac".into(),
+        encoder: "copy".into(),
+        tried: 1,
+    };
+    let (reply, sound) = (instatray::wire::inspection(&ins), instatray::wire::audio(&audio));
+    let (remote, calls) = back(&state, move |op, _| match op {
+        "inspect" => Some(reply.clone()),
+        "extractAudio" => Some(sound.clone()),
+        _ => None,
+    });
+    let done = id_of(&remote, "tt:3");
+    let a = Actions::new(&remote, done).expect("listed").expect("Acciones");
+    a.ui.window().set_size(slint::LogicalSize::new(614.0, 700.0));
+    a.open();
+    settle();
+    assert_eq!(last(&calls, "inspect").get("job"), Some(&json!(done)));
+    let closed = Rc::new(Cell::new(false));
+    let c = closed.clone();
+    *a.on_close.borrow_mut() = Rc::new(move || c.set(true));
+
+    a.ui.invoke_extract();
+    settle();
+    assert_eq!(last(&calls, "extractAudio").get("job"), Some(&json!(done)));
+
+    a.ui.invoke_delete_file();
+    settle();
+    assert!(a.ui.get_confirm_open() && !a.ui.get_confirm_yes_default(), "deleting a file: No by default");
+    press(a.ui.window(), Key::Return);
+    assert!(!a.ui.get_confirm_open());
+    assert!(!ops(&calls).contains(&"deleteFiles".to_string()));
+    assert!(!closed.get(), "Enter on the sheet answers it, the window stays");
+    press(a.ui.window(), Key::Escape);
+    assert!(closed.get(), "Esc closes Acciones");
+    std::fs::remove_file(&file).ok();
+    actions::forget();
+}

@@ -36,7 +36,8 @@ fn own_format(codec: &str) -> Option<&'static str> {
     })
 }
 
-const LOSSLESS: [&str; 10] = ["flac", "alac", "wavpack", "tta", "ape", "truehd", "mlp", "tak", "shorten", "wmalossless"];
+const LOSSLESS: [&str; 10] =
+    ["flac", "alac", "wavpack", "tta", "ape", "truehd", "mlp", "tak", "shorten", "wmalossless"];
 
 /// No quality was thrown away when this sound was stored: re-encoding it without loss gives the same sound.
 pub fn lossless(codec: &str) -> bool {
@@ -57,11 +58,19 @@ pub fn candidates(codec: &str) -> Vec<Candidate> {
     }
     if !c.starts_with("pcm_f") {
         // these three store whole numbers only: floating point would be rounded
-        list.push(Candidate { name: "FLAC", extension: "flac", codec_args: vec!["-c:a", "flac", "-compression_level", "12"] });
+        list.push(Candidate {
+            name: "FLAC",
+            extension: "flac",
+            codec_args: vec!["-c:a", "flac", "-compression_level", "12"],
+        });
         list.push(Candidate { name: "ALAC", extension: "m4a", codec_args: vec!["-c:a", "alac"] });
         list.push(Candidate { name: "TTA", extension: "tta", codec_args: vec!["-c:a", "tta"] });
     }
-    list.push(Candidate { name: "WavPack", extension: "wv", codec_args: vec!["-c:a", "wavpack", "-compression_level", "3"] });
+    list.push(Candidate {
+        name: "WavPack",
+        extension: "wv",
+        codec_args: vec!["-c:a", "wavpack", "-compression_level", "3"],
+    });
     list
 }
 
@@ -80,10 +89,11 @@ pub fn target(video: &Path, extension: &str) -> PathBuf {
 
 /// ffmpeg's arguments to write one candidate (first audio track only; no video, subtitles or data).
 pub fn command(ffmpeg: &str, video: &Path, c: &Candidate, out: &Path) -> Vec<String> {
-    let mut cmd: Vec<String> = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-i"].map(String::from).to_vec();
+    let mut cmd: Vec<String> =
+        [ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-i"].map(String::from).to_vec();
     cmd.push(video.to_string_lossy().into_owned());
     cmd.extend(["-map", "0:a:0", "-vn", "-sn", "-dn"].map(String::from));
-    cmd.extend(c.codec_args.iter().map(|s| s.to_string()));
+    cmd.extend(c.codec_args.iter().map(ToString::to_string));
     cmd.push(out.to_string_lossy().into_owned());
     cmd
 }
@@ -110,11 +120,22 @@ pub fn smallest(sizes: &[i64]) -> Option<usize> {
 /// Blocking (seconds for a copy; longer when encoders compete).
 pub fn run(video: Option<&Path>, ffmpeg: Option<&str>, env: &[(String, String)]) -> AudioResult {
     let Some(video) = video.filter(|v| v.is_file()) else { return AudioResult::of(AudioOutcome::NO_FILE) };
-    let (Some(probe), Some(ffmpeg)) = (ffprobe(ffmpeg), ffmpeg) else { return AudioResult::of(AudioOutcome::NO_FFMPEG) };
-    let mut cmd: Vec<String> =
-        [probe.to_string_lossy().as_ref(), "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0"]
-            .map(String::from)
-            .to_vec();
+    let (Some(probe), Some(ffmpeg)) = (ffprobe(ffmpeg), ffmpeg) else {
+        return AudioResult::of(AudioOutcome::NO_FFMPEG);
+    };
+    let mut cmd: Vec<String> = [
+        probe.to_string_lossy().as_ref(),
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=codec_name",
+        "-of",
+        "csv=p=0",
+    ]
+    .map(String::from)
+    .to_vec();
     cmd.push(video.to_string_lossy().into_owned());
     let codec = proc::run(&cmd, env).map(|o| o.text.trim().to_string()).unwrap_or_default();
     if codec.is_empty() || codec.contains(' ') || codec.contains('\n') {
@@ -124,7 +145,13 @@ pub fn run(video: Option<&Path>, ffmpeg: Option<&str>, env: &[(String, String)])
     for c in &candidates {
         let there = target(video, c.extension);
         if there.exists() {
-            return AudioResult { outcome: AudioOutcome::ALREADY_THERE, file: Some(there), codec, encoder: String::new(), tried: 0 };
+            return AudioResult {
+                outcome: AudioOutcome::ALREADY_THERE,
+                file: Some(there),
+                codec,
+                encoder: String::new(),
+                tried: 0,
+            };
         }
     }
     let file_name = video.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -142,7 +169,7 @@ pub fn run(video: Option<&Path>, ffmpeg: Option<&str>, env: &[(String, String)])
         let ok = loop {
             match child.try_wait() {
                 Ok(Some(s)) => break s.success(),
-                Ok(None) if started.elapsed() > Duration::from_secs(30 * 60) => {
+                Ok(None) if started.elapsed() > Duration::from_mins(30) => {
                     let _ = child.kill();
                     let _ = child.wait();
                     break false;
@@ -152,11 +179,17 @@ pub fn run(video: Option<&Path>, ffmpeg: Option<&str>, env: &[(String, String)])
             }
         };
         if ok {
-            sizes[i] = std::fs::metadata(&temps[i]).map(|m| m.len() as i64).unwrap_or(-1);
+            sizes[i] = std::fs::metadata(&temps[i]).map_or(-1, |m| m.len() as i64);
         }
     }
     let result = match smallest(&sizes) {
-        None => AudioResult { outcome: AudioOutcome::FAILED, file: None, codec, encoder: String::new(), tried: candidates.len() as u32 },
+        None => AudioResult {
+            outcome: AudioOutcome::FAILED,
+            file: None,
+            codec,
+            encoder: String::new(),
+            tried: candidates.len() as u32,
+        },
         Some(best) => {
             let out = target(video, candidates[best].extension);
             match std::fs::rename(&temps[best], &out) {
@@ -183,7 +216,10 @@ mod tests {
 
     #[test]
     fn lossy_sound_is_copied_into_its_own_format() {
-        assert_eq!(candidates("aac"), vec![Candidate { name: COPY, extension: "m4a", codec_args: vec!["-c:a", "copy"] }]);
+        assert_eq!(
+            candidates("aac"),
+            vec![Candidate { name: COPY, extension: "m4a", codec_args: vec!["-c:a", "copy"] }]
+        );
         assert_eq!(candidates("opus")[0].extension, "opus");
         assert_eq!(candidates("mp3")[0].extension, "mp3");
         assert_eq!(candidates("weird")[0].extension, "mka");

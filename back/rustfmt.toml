@@ -1,0 +1,8 @@
+# The code was written by hand at 120 columns with short constructs kept on one line; stable options only
+# (`cargo fmt --all --check` runs in test.sh).
+edition = "2021"
+max_width = 120
+use_small_heuristics = "Max"
+use_field_init_shorthand = true
+use_try_shorthand = true
+newline_style = "Unix"

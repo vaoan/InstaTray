@@ -10,6 +10,7 @@ component Sheen inherits Rectangle {
     in property <float> rim-top;
     in property <float> rim-bottom;
     background: @linear-gradient(180deg, #ffffff.with-alpha(sheen / 255) 0%, #ffffff00 50%);
+
     Rectangle {
         border-radius: parent.border-radius;
         border-width: 1px;
@@ -29,18 +30,25 @@ export component Tip inherits Rectangle {
     property <length> h: label.preferred-height + 2 * pad-y;
     // (no x / y: Slint leaves positioned children out of the box's size)
 
-    min-width: w; preferred-width: w; max-width: w;
-    min-height: h; preferred-height: h; max-height: h;
+    min-width: w;
+    preferred-width: w;
+    max-width: w;
+    min-height: h;
+    preferred-height: h;
+    max-height: h;
     border-radius: 4px;
     background: Theme.dark ? #2C2C2E : #FFFFFF;
     border-width: 1px;
     border-color: Theme.dark ? #ffffff30 : #00000026;
+
     measure := Text {
         visible: false;
-        width: 0px; height: 0px;
+        width: 0px;
+        height: 0px;
         text: root.text;
         font-size: Fonts.small;
     }
+
     label := Text {
         x: pad-x;
         y: pad-y;
@@ -87,12 +95,19 @@ export component PillButton inherits Rectangle {
 
     // soft shadow under the raised body
     Rectangle {
-        x: 1px; y: 2px; width: parent.width - 2px; height: parent.height - 3px;
+        x: 1px;
+        y: 2px;
+        width: parent.width - 2px;
+        height: parent.height - 3px;
         border-radius: self.height / 2;
         background: #000000.with-alpha((primary ? (Theme.dark ? 90 : 40) : (Theme.dark ? 70 : 22)) / 255);
     }
+
     body := Rectangle {
-        x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 3px;
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 3px;
         border-radius: self.height / 2;
         background: primary
             ? (root.hover ? Theme.c.accent-hover : Theme.c.accent)
@@ -110,7 +125,11 @@ export component PillButton inherits Rectangle {
             spacing: 6px;
             if glyph != GlyphKind.none: VerticalLayout {
                 alignment: center;
-                Glyph { kind: glyph; ink: primary ? Theme.c.accent-text : Theme.c.button-text; }
+
+                Glyph {
+                    kind: glyph;
+                    ink: primary ? Theme.c.accent-text : Theme.c.button-text;
+                }
             }
             label := Text {
                 text: root.text;
@@ -123,6 +142,7 @@ export component PillButton inherits Rectangle {
             }
         }
     }
+
     touch := TouchArea {
         mouse-cursor: enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
@@ -131,6 +151,7 @@ export component PillButton inherits Rectangle {
             }
         }
     }
+
     keys := FocusScope {
         enabled: root.enabled;
         focus-on-click: false;
@@ -153,8 +174,18 @@ export component PillButton inherits Rectangle {
             reject
         }
     }
-    if keys.has-focus: Ring { x: -2px; y: -2px; width: root.width + 4px; height: root.height + 3px; }
-    if root.tip != "": Tooltip { Tip { text: root.tip; } }
+
+    if keys.has-focus: Ring {
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 3px;
+    }
+    if root.tip != "": Tooltip {
+        Tip {
+            text: root.tip;
+        }
+    }
 }
 
 // The rows' icon-only columns (⋯, ✕, 🗑) and the notice's ✕: a glyph, a soft pill under it on hover.
@@ -167,20 +198,24 @@ export component IconButton inherits Rectangle {
     callback clicked;
     width: 26px;
     height: 24px;
+
     Rectangle {
         border-radius: self.height / 2;
         background: touch.has-hover ? Theme.c.button : transparent;
     }
+
     Glyph {
         x: (parent.width - 12px) / 2;
         y: (parent.height - 12px) / 2;
         kind: glyph;
         ink: touch.has-hover ? hover-ink : Theme.c.secondary;
     }
+
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+
     keys := FocusScope {
         focus-on-click: false;
         focus-gained => {
@@ -200,8 +235,18 @@ export component IconButton inherits Rectangle {
             reject
         }
     }
-    if keys.has-focus: Ring { x: -2px; y: -2px; width: root.width + 4px; height: root.height + 4px; }
-    if root.tip != "": Tooltip { Tip { text: root.tip; } }
+
+    if keys.has-focus: Ring {
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 4px;
+    }
+    if root.tip != "": Tooltip {
+        Tip {
+            text: root.tip;
+        }
+    }
 }
 
 // A small macOS-style switch: accent track when on, white knob with a soft shadow.
@@ -215,29 +260,47 @@ export component Switch inherits Rectangle {
     callback toggled;
     width: 30px;
     height: 24px;
+
     track := Rectangle {
-        x: 1px; y: (parent.height - 16px) / 2; width: 28px; height: 16px;
+        x: 1px;
+        y: (parent.height - 16px) / 2;
+        width: 28px;
+        height: 16px;
         border-radius: 8px;
         background: on ? Glass.accent : Glass.switch-off;
         // off, its edge shows where it is (3:1)
         border-width: on ? 0px : 1px;
         border-color: Glass.field-rim;
-        if on: Sheen { border-radius: 8px; sheen: 40; rim-top: 110; rim-bottom: 15; }
+        if on: Sheen {
+            border-radius: 8px;
+            sheen: 40;
+            rim-top: 110;
+            rim-bottom: 15;
+        }
         Rectangle {
-            x: on ? parent.width - 12px - 2px : 2px; y: 2.8px; width: 12px; height: 12px;
+            x: on ? parent.width - 12px - 2px : 2px;
+            y: 2.8px;
+            width: 12px;
+            height: 12px;
             border-radius: 6px;
             background: #00000032;
         }
+
         Rectangle {
-            x: on ? parent.width - 12px - 2px : 2px; y: 2px; width: 12px; height: 12px;
+            x: on ? parent.width - 12px - 2px : 2px;
+            y: 2px;
+            width: 12px;
+            height: 12px;
             border-radius: 6px;
             background: white;
         }
     }
+
     TouchArea {
         mouse-cursor: pointer;
         clicked => { root.toggled(); }
     }
+
     keys := FocusScope {
         focus-on-click: false;
         focus-gained => {
@@ -259,8 +322,18 @@ export component Switch inherits Rectangle {
             reject
         }
     }
-    if keys.has-focus: Ring { x: track.x - 3px; y: track.y - 3px; width: track.width + 6px; height: track.height + 6px; }
-    if root.tip != "": Tooltip { Tip { text: root.tip; } }
+
+    if keys.has-focus: Ring {
+        x: track.x - 3px;
+        y: track.y - 3px;
+        width: track.width + 6px;
+        height: track.height + 6px;
+    }
+    if root.tip != "": Tooltip {
+        Tip {
+            text: root.tip;
+        }
+    }
 }
 
 // A filter pill: "Fallidas 2"; the selected one is accent glass.
@@ -279,16 +352,27 @@ export component Chip inherits Rectangle {
     accessible-item-selected: on;
     accessible-action-default => { root.clicked(); }
     preferred-width: row.preferred-width;
+
     Rectangle {
-        x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
         border-radius: self.height / 2;
         background: on ? Glass.accent : Glass.chip-off;
-        if on: Sheen { border-radius: parent.border-radius; sheen: 50; rim-top: 140; rim-bottom: 20; }
+        if on: Sheen {
+            border-radius: parent.border-radius;
+            sheen: 50;
+            rim-top: 140;
+            rim-bottom: 20;
+        }
     }
+
     row := HorizontalLayout {
         padding-left: 11px;
         padding-right: 13px;
         spacing: 7px;
+
         Text {
             text: label;
             vertical-alignment: center;
@@ -297,6 +381,7 @@ export component Chip inherits Rectangle {
             font-weight: on ? 600 : 400;
             color: on ? Theme.c.chip-on-text : Theme.c.text;
         }
+
         Text {
             text: count;
             vertical-alignment: center;
@@ -305,11 +390,18 @@ export component Chip inherits Rectangle {
             color: on ? Theme.c.chip-on-text : Theme.c.secondary;
         }
     }
+
     TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
-    if ring: Ring { x: -2px; y: -2px; width: root.width + 4px; height: root.height + 4px; }
+
+    if ring: Ring {
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 4px;
+    }
 }
 
 export struct MenuEntry {
@@ -350,6 +442,7 @@ export component MenuList inherits Rectangle {
     }
     // a menu takes the keyboard as it opens (a popup's items are made when it shows)
     init => { keys.focus(); }
+
     keys := FocusScope {
         accessible-role: AccessibleRole.list;
         key-pressed(e) => {
@@ -365,6 +458,7 @@ export component MenuList inherits Rectangle {
             accept
         }
     }
+
     property <length> lead: checks ? 26px : 14px;
     property <length> trail: 18px;
     width: max(min-list-width, list.preferred-width);
@@ -376,11 +470,14 @@ export component MenuList inherits Rectangle {
     drop-shadow-blur: 14px;
     drop-shadow-offset-y: 4px;
     drop-shadow-color: #00000040;
+
     Rectangle {
         clip: true;
         border-radius: parent.border-radius;
+
         flick := Flickable {
             content-height: list.preferred-height;
+
             list := VerticalLayout {
                 padding-top: 5px;
                 padding-bottom: 5px;
@@ -390,11 +487,15 @@ export component MenuList inherits Rectangle {
                     init => { if e.checked && root.current < 0 { root.current = i; } }
 
                     if e.separator: Rectangle {
-                        x: 10px; y: 5px; width: parent.width - 20px; height: 1px;
+                        x: 10px;
+                        y: 5px;
+                        width: parent.width - 20px;
+                        height: 1px;
                         background: Theme.c.separator;
                     }
                     if !e.separator: Rectangle {
-                        x: 5px; width: parent.width - 10px;
+                        x: 5px;
+                        width: parent.width - 10px;
                         accessible-role: list-item;
                         accessible-label: e.label;
                         accessible-item-selectable: true;
@@ -406,13 +507,15 @@ export component MenuList inherits Rectangle {
                         background: root.current == i ? Glass.accent : transparent;
                     }
                     if !e.separator && checks && e.checked: Glyph {
-                        x: 10px; y: (parent.height - 12px) / 2;
+                        x: 10px;
+                        y: (parent.height - 12px) / 2;
                         kind: GlyphKind.check;
                         ink: root.current == i ? #ffffff : Theme.c.text;
                     }
                     if !e.separator: HorizontalLayout {
                         padding-left: root.lead;
                         padding-right: root.trail;
+
                         Text {
                             max-width: root.max-label-w;
                             text: e.label;
@@ -444,19 +547,33 @@ export component Choice inherits Rectangle {
     in property <string> description;
     callback picked(int);
     preferred-height: 26px;
+
     Rectangle {
-        x: 1px; y: 2px; width: parent.width - 2px; height: parent.height - 3px;
+        x: 1px;
+        y: 2px;
+        width: parent.width - 2px;
+        height: parent.height - 3px;
         border-radius: self.height / 2;
         background: #000000.with-alpha((Theme.dark ? 70 : 22) / 255);
     }
+
     Rectangle {
-        x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 3px;
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 3px;
         border-radius: self.height / 2;
         background: Theme.dark ? #ffffff.with-alpha((touch.has-hover ? 40 : 24) / 255) : (touch.has-hover ? #F6F6F9 : #ffffff);
         border-width: Theme.dark ? 0px : 1px;
         border-color: #000000.with-alpha((touch.has-hover ? 40 : 28) / 255);
-        if Theme.dark: Sheen { border-radius: parent.border-radius; sheen: 18; rim-top: 70; rim-bottom: 8; }
+        if Theme.dark: Sheen {
+            border-radius: parent.border-radius;
+            sheen: 18;
+            rim-top: 70;
+            rim-bottom: 8;
+        }
     }
+
     Text {
         x: 14px;
         width: root.width - 14px - 30px;
@@ -467,16 +584,19 @@ export component Choice inherits Rectangle {
         color: Theme.c.button-text;
         overflow: elide;
     }
+
     Glyph {
         x: root.width - 17px - 6px;
         y: (root.height - 2px - 12px) / 2;
         kind: GlyphKind.chevron;
         ink: Theme.c.secondary;
     }
+
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { popup.show(); }
     }
+
     keys := FocusScope {
         focus-on-click: false;
         focus-gained => {
@@ -499,16 +619,28 @@ export component Choice inherits Rectangle {
             reject
         }
     }
-    if keys.has-focus: Ring { x: -2px; y: -2px; width: root.width + 4px; height: root.height + 3px; }
-    if root.tip != "": Tooltip { Tip { text: root.tip; } }
+
+    if keys.has-focus: Ring {
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 3px;
+    }
+    if root.tip != "": Tooltip {
+        Tip {
+            text: root.tip;
+        }
+    }
     // under the pill, its left edge on the pill's (the popup takes the menu's size: never narrower than the pill)
     popup := PopupWindow {
         x: 0;
         y: root.height + 3px;
         width: menu.width;
         height: menu.height;
+
         menu := MenuList {
-            x: 0; y: 0;
+            x: 0;
+            y: 0;
             min-list-width: root.width;
             entries: root.options;
             checks: true;
@@ -530,19 +662,31 @@ export component Field inherits Rectangle {
     callback edited;
     public function focus-input() { input.focus(); }
     preferred-height: 28px;
+
     Rectangle {
-        x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
         border-radius: self.height / 2;
         background: Glass.field;
     }
+
     Rectangle {
-        x: 1.5px; y: 1.5px; width: parent.width - 3px; height: parent.height - 3px;
+        x: 1.5px;
+        y: 1.5px;
+        width: parent.width - 3px;
+        height: parent.height - 3px;
         border-radius: self.height / 2;
         border-width: 1px;
         border-color: Glass.field-rim;
     }
+
     if input.has-focus: Rectangle {
-        x: 0px; y: 0px; width: parent.width; height: parent.height;
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
         border-radius: self.height / 2;
         border-width: 2px;
         border-color: Glass.focus;
@@ -558,6 +702,7 @@ export component Field inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
+
     input := TextInput {
         x: inset;
         width: parent.width - 2 * inset;
@@ -573,7 +718,12 @@ export component Field inherits Rectangle {
         accepted => { root.accepted(); }
         edited => { root.edited(); }
     }
-    if root.tip != "": Tooltip { Tip { text: root.tip; } }
+
+    if root.tip != "": Tooltip {
+        Tip {
+            text: root.tip;
+        }
+    }
 }
 
 // Thin pill progress bar: accent gradient with a soft moving shimmer; unknown end = an accent capsule gliding.
@@ -587,16 +737,22 @@ export component ProgressBar inherits Rectangle {
     accessible-value: indeterminate ? "" : round(fraction * 100) + " %";
     property <length> fw: max(self.height, round(self.width * max(0, min(1, fraction)) / 1px) * 1px);
     property <length> block: max(30px, self.width / 4);
+
     Rectangle {
         border-radius: root.height / 2;
         background: Glass.track;
         clip: true;
         if !indeterminate && fraction > 0: Rectangle {
-            x: 0; width: fw;
+            x: 0;
+            width: fw;
             border-radius: root.height / 2;
             background: @linear-gradient(90deg, Glass.progress-start 0%, Glass.bar 100%);
             clip: true;
-            Rectangle { background: @linear-gradient(180deg, #ffffff5a 0%, #ffffff00 50%); }
+
+            Rectangle {
+                background: @linear-gradient(180deg, #ffffff5a 0%, #ffffff00 50%);
+            }
+
             Rectangle {
                 x: -Anim.shimmer-band + (fw + Anim.shimmer-band) * Anim.shimmer;
                 width: Anim.shimmer-band;
@@ -608,6 +764,7 @@ export component ProgressBar inherits Rectangle {
             width: block;
             border-radius: root.height / 2;
             background: @linear-gradient(90deg, Glass.accent.with-alpha(60 / 255) 0%, Glass.accent 30%, Glass.accent 70%, Glass.accent.with-alpha(60 / 255) 100%);
+
             Rectangle {
                 border-radius: root.height / 2;
                 background: @linear-gradient(180deg, #ffffff5a 0%, #ffffff00 50%);
@@ -623,12 +780,14 @@ export component GlassScroll inherits Rectangle {
     out property <length> visible-height: flick.height;
     property <bool> overflows: content-height > flick.height;
     out property <length> content-width: flick.width;
+
     flick := Flickable {
         x: 0;
         width: root.width - (overflows ? 10px : 0px);
         content-height: max(content-height, self.height);
         @children
     }
+
     if overflows: Rectangle {
         x: root.width - 10px;
         width: 10px;
@@ -636,6 +795,7 @@ export component GlassScroll inherits Rectangle {
         property <length> thumb-h: max(24px, root.height * root.height / content-height);
         property <length> travel: root.height - thumb-h;
         property <length> scroll-range: content-height - root.height;
+
         thumb := Rectangle {
             x: (parent.width - min(6px, parent.width - 4px)) / 2;
             y: 2px + (scroll-range > 0 ? -flick.content-y / scroll-range * (travel - 4px) : 0);
@@ -644,6 +804,7 @@ export component GlassScroll inherits Rectangle {
             border-radius: self.width / 2;
             background: Glass.thumb;
         }
+
         TouchArea {
             property <length> start-y;
             pointer-event(e) => {

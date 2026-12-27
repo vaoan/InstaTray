@@ -24,7 +24,7 @@ use std::time::Duration;
 
 /// Work for the UI thread.
 pub type Task = Box<dyn FnOnce() + Send>;
-/// Runs a task on the UI thread (the app: slint::invoke_from_event_loop; tests: a queue they drain).
+/// Runs a task on the UI thread (the app: `slint::invoke_from_event_loop`; tests: a queue they drain).
 pub type Dispatch = Arc<dyn Fn(Task) + Send + Sync>;
 
 const TIMEOUT: Duration = Duration::from_secs(3);
@@ -48,7 +48,7 @@ impl Default for Query {
 impl Query {
     fn to_json(&self) -> Value {
         json!({"status": self.status.name(), "text": self.text, "sort": self.sort.name(),
-               "site": self.site.map(|s| s.name()).unwrap_or(""), "author": self.author})
+               "site": self.site.map_or("", |s| s.name()), "author": self.author})
     }
 }
 
@@ -219,7 +219,7 @@ impl Remote {
         r
     }
 
-    /// Starts reading: events ("show", "quit") go to on_event on the UI thread; on_closed runs (on the reader
+    /// Starts reading: events ("show", "quit") go to `on_event` on the UI thread; `on_closed` runs (on the reader
     /// thread) when the back goes away.
     pub fn start(
         self: &Arc<Self>,
@@ -276,7 +276,7 @@ impl Remote {
         let mut line = m.to_string();
         line.push('\n');
         let mut s = out.lock().unwrap();
-        s.write_all(line.as_bytes()).and_then(|_| s.flush()).is_ok()
+        s.write_all(line.as_bytes()).and_then(|()| s.flush()).is_ok()
     }
 
     /// Offline: the reply goes to whoever waits for it, at once.
@@ -307,7 +307,7 @@ impl Remote {
         id
     }
 
-    /// Each reply to on_reply on the UI thread; a multi request ends with the reply that says "end".
+    /// Each reply to `on_reply` on the UI thread; a multi request ends with the reply that says "end".
     fn ask(&self, op: &str, fields: Value, multi: bool, on_reply: impl FnMut(Obj) + Send + 'static) {
         let (id, m) = self.request(op, fields);
         let dispatch = self.dispatch.clone();
@@ -418,7 +418,7 @@ impl Remote {
 
     /// delta: -1 up, 1 down, None = to the top.
     pub fn move_job(self: &Arc<Self>, job: u64, delta: Option<i32>) {
-        let delta = delta.map(Value::from).unwrap_or_else(|| "top".into());
+        let delta = delta.map_or_else(|| "top".into(), Value::from);
         self.act("move", json!({"job": job, "delta": delta}));
     }
 
@@ -533,7 +533,7 @@ impl Remote {
 
     // ---------------------------------------------------------------- Acciones (ActionsHost)
 
-    /// Twice: first with planned_height -1 (the file is known), then with the site's answer.
+    /// Twice: first with `planned_height` -1 (the file is known), then with the site's answer.
     pub fn inspect(&self, job: u64, mut answer: impl FnMut(Inspection) + Send + 'static) {
         self.ask("inspect", json!({"job": job}), true, move |m| {
             if m.contains_key("exists") {
@@ -553,7 +553,13 @@ impl Remote {
 
     // ---------------------------------------------------------------- Ajustes (SetupHost)
 
-    fn ask_once<T: 'static>(&self, op: &str, fields: Value, read: fn(&Obj) -> T, answer: impl FnOnce(T) + Send + 'static) {
+    fn ask_once<T: 'static>(
+        &self,
+        op: &str,
+        fields: Value,
+        read: fn(&Obj) -> T,
+        answer: impl FnOnce(T) + Send + 'static,
+    ) {
         let mut a = Some(answer);
         self.ask(op, fields, false, move |m| {
             if let Some(a) = a.take() {
@@ -593,7 +599,11 @@ impl Remote {
     }
 
     /// Installs or upgrades the tools: progress lines, then done.
-    pub fn install_tools(&self, mut progress: impl FnMut(String) + Send + 'static, done: impl FnOnce() + Send + 'static) {
+    pub fn install_tools(
+        &self,
+        mut progress: impl FnMut(String) + Send + 'static,
+        done: impl FnOnce() + Send + 'static,
+    ) {
         let mut done = Some(done);
         self.ask("installTools", json!({}), true, move |m| {
             if wire::boolean(&m, "end", false) {
@@ -686,10 +696,14 @@ pub mod tests {
                         "output" => say(json!({"id": id, "text": "line 1\nline 2"})),
                         "submit" => say(json!({"id": id, "found": false})),
                         "inspect" => {
-                            say(json!({"id": id, "file": "/v.mp4", "exists": true, "fileHeight": 1080, "setting": "P720",
-                                       "ownSetting": true, "plannedHeight": -1, "original": false}));
-                            say(json!({"id": id, "file": "/v.mp4", "exists": true, "fileHeight": 1080, "setting": "P720",
-                                       "ownSetting": true, "plannedHeight": 720, "original": false, "end": true}));
+                            say(
+                                json!({"id": id, "file": "/v.mp4", "exists": true, "fileHeight": 1080, "setting": "P720",
+                                       "ownSetting": true, "plannedHeight": -1, "original": false}),
+                            );
+                            say(
+                                json!({"id": id, "file": "/v.mp4", "exists": true, "fileHeight": 1080, "setting": "P720",
+                                       "ownSetting": true, "plannedHeight": 720, "original": false, "end": true}),
+                            );
                         }
                         "installTools" => {
                             say(json!({"id": id, "progress": "brew upgrade"}));
@@ -731,7 +745,8 @@ pub mod tests {
 
     #[test]
     fn talks_to_a_back() {
-        let back = FakeBack::start(crate::preview::fixture_state(&Query::default(), &crate::preview::Fixture::default()));
+        let back =
+            FakeBack::start(crate::preview::fixture_state(&Query::default(), &crate::preview::Fixture::default()));
         let (dispatch, ui) = queue_dispatch();
         let r = Remote::connect(back.port, dispatch).expect("hello");
         let events = Arc::new(Mutex::new(Vec::new()));
@@ -756,7 +771,8 @@ pub mod tests {
         r.set_query(Query { status: Filter::FAILED, text: "insta".into(), ..Query::default() });
         wait_for(&ui);
         assert!(refreshed.load(Ordering::SeqCst));
-        let last_state = back.requests.lock().unwrap().iter().rev().find(|m| wire::str_or(m, "op", "") == "state").cloned().unwrap();
+        let last_state =
+            back.requests.lock().unwrap().iter().rev().find(|m| wire::str_or(m, "op", "") == "state").cloned().unwrap();
         let f = wire::obj(last_state.get("filter"));
         assert_eq!((wire::str_or(&f, "status", ""), wire::str_or(&f, "text", "")), ("FAILED", "insta"));
 

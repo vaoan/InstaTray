@@ -3,6 +3,7 @@
 // strings the .slint files use. Spanish is the source language, so it needs no catalog. Texts with placeholders
 // (%s, %d) are never written with @tr: Rust fills them in (lang::f) and passes the result as a property.
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::{env, fs, path::Path};
 
 fn main() {
@@ -20,7 +21,7 @@ fn main() {
             }
             let Some((es, en)) = line.split_once('\t') else { continue };
             if seen.insert(es.to_string()) {
-                po.push_str(&format!("msgid \"{}\"\nmsgstr \"{}\"\n\n", quote(es), quote(en)));
+                _ = write!(po, "msgid \"{}\"\nmsgstr \"{}\"\n\n", quote(es), quote(en));
             }
         }
     }
@@ -31,7 +32,9 @@ fn main() {
 
     let config = slint_build::CompilerConfiguration::new()
         .with_bundled_translations(out)
-        .with_default_translation_context(slint_build::DefaultTranslationContext::None);
+        .with_default_translation_context(slint_build::DefaultTranslationContext::None)
+        // element names for the UI tests' searches (ui_tests.rs), in debug builds only: release stays lean
+        .with_debug_info(env::var("PROFILE").as_deref() == Ok("debug"));
     slint_build::compile_with_config("ui/app.slint", config).expect("Slint build failed");
 }
 

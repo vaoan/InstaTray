@@ -8,8 +8,8 @@ use crate::job::{self, Filter, JobRef};
 use crate::opener;
 use crate::prefs::Prefs;
 use crate::query::{Menus, Sort};
-use instatray_engine::Site;
 use crate::wire::{self, Obj};
+use instatray_engine::Site;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
@@ -78,7 +78,7 @@ impl BackLink {
         line.push('\n');
         let failed = {
             let mut out = self.out.lock().unwrap();
-            out.write_all(line.as_bytes()).and_then(|_| out.flush()).is_err()
+            out.write_all(line.as_bytes()).and_then(|()| out.flush()).is_err()
         };
         if failed {
             self.close();
@@ -86,7 +86,7 @@ impl BackLink {
     }
 
     /// Serves requests until the front disconnects; the hello line has already been read.
-    /// after_hello: e.g. send "show".
+    /// `after_hello`: e.g. send "show".
     pub fn serve(self: &Arc<Self>, input: impl BufRead, after_hello: impl FnOnce()) {
         self.send(&json!({"hello": "back", "v": wire::VERSION, "pid": std::process::id()}));
         after_hello();
@@ -95,12 +95,9 @@ impl BackLink {
             if line.trim().is_empty() {
                 continue;
             }
-            let req = match serde_json::from_str::<Value>(&line) {
-                Ok(Value::Object(m)) => m,
-                _ => {
-                    crate::log::write(format!("Front sent bad JSON: {}", crate::names::shorten(&line, 120)));
-                    continue;
-                }
+            let Ok(Value::Object(req)) = serde_json::from_str::<Value>(&line) else {
+                crate::log::write(format!("Front sent bad JSON: {}", crate::names::shorten(&line, 120)));
+                continue;
             };
             let id = wire::num(&req, "id", 0);
             let op = wire::str_or(&req, "op", "").to_string();
@@ -149,6 +146,7 @@ impl BackLink {
         move |body| me.reply(id, body)
     }
 
+    #[expect(clippy::too_many_lines, reason = "one short arm per operation of PROTOCOL.md: the table of the channel")]
     fn handle(self: &Arc<Self>, id: i64, op: &str, req: &Obj) {
         let host = self.back.queue.clone();
         match op {
@@ -165,7 +163,8 @@ impl BackLink {
                 let r = self.later(id);
                 let intake = self.back.intake.clone();
                 let text = wire::str_or(req, "text", "").to_string();
-                let nothing_found: Box<dyn FnOnce(()) + Send> = Box::new(move |_| r(wire::obj(json!({"found": false}))));
+                let nothing_found: Box<dyn FnOnce(()) + Send> =
+                    Box::new(move |()| r(wire::obj(json!({"found": false}))));
                 self.in_order(Box::new(move || intake.submit(&text, nothing_found)));
             }
             "acceptNotice" => {
@@ -197,8 +196,11 @@ impl BackLink {
                 self.ok(id);
             }
             "removeFinished" => {
-                let ids: HashSet<i64> =
-                    req.get("jobs").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+                let ids: HashSet<i64> = req
+                    .get("jobs")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_i64).collect())
+                    .unwrap_or_default();
                 host.remove_finished(&|j: &JobRef| ids.contains(&(j.id as i64)));
                 self.ok(id);
             }
@@ -275,7 +277,7 @@ impl BackLink {
             "cookieRows" => {
                 let r = self.later(id);
                 self.back.setup.cookie_rows(Box::new(move |rows| {
-                    r(wire::obj(json!({"rows": rows.iter().map(wire::cookie_row).collect::<Vec<_>>()})))
+                    r(wire::obj(json!({"rows": rows.iter().map(wire::cookie_row).collect::<Vec<_>>()})));
                 }));
             }
             "autostart" => {
@@ -284,7 +286,9 @@ impl BackLink {
             }
             "setAutostart" => {
                 let r = self.later(id);
-                self.back.setup.set_autostart(wire::boolean(req, "on", false), Box::new(move |s| r(wire::autostart(&s))));
+                self.back
+                    .setup
+                    .set_autostart(wire::boolean(req, "on", false), Box::new(move |s| r(wire::autostart(&s))));
             }
             "missingTools" => {
                 let tools = self.back.setup.missing_tools();
@@ -295,7 +299,7 @@ impl BackLink {
                 let done = self.later(id);
                 self.back.setup.install_tools(
                     Box::new(move |text| progress(wire::obj(json!({"progress": text})))),
-                    Box::new(move |_| done(wire::obj(json!({"end": true})))),
+                    Box::new(move |()| done(wire::obj(json!({"end": true})))),
                 );
             }
             _ => self.reply(id, wire::obj(json!({"error": format!("unknown op {op}")}))),

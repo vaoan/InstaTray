@@ -30,6 +30,11 @@ windows-sys = { version = "0.60", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 regex = "1"
+# Slint's headless testing platform (same release as slint): the UI tests drive the real windows with no screen
+i-slint-backend-testing = "=1.19.1"
 
 [build-dependencies]
 slint-build = "1.19"
+
+[lints]
+workspace = true

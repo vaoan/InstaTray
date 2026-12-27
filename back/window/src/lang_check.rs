@@ -1,8 +1,8 @@
-//! What test/LangTest.java does, for the window's sources: every Spanish literal given to t / lang::t / lang::f /
+//! What test/LangTest.java does, for the window's sources: every Spanish literal given to t / `lang::t` / `lang::f` /
 //! key (Rust) or @tr (the .slint files) has its English line in lang/en/*.tsv with the same placeholders, and the
 //! window's own tables (lang/en/window-*.tsv) have no unused lines.
 //!
-//! Placeholders: one scheme everywhere, Java's (%s, %d, %%). Rust fills them with lang::f; a .slint @tr string never
+//! Placeholders: one scheme everywhere, Java's (%s, %d, %%). Rust fills them with `lang::f`; a .slint @tr string never
 //! has any (Slint's own `{}` would need its own table lines), texts with values are built in Rust and passed in.
 
 use regex::Regex;
@@ -23,7 +23,8 @@ fn literals() -> Vec<(String, String)> {
     let slint = Regex::new(r#"@tr\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
     let mut out = Vec::new();
     for (dir, ext, re) in [("src", "rs", &rust), ("ui", "slint", &slint)] {
-        let mut files: Vec<PathBuf> = std::fs::read_dir(root().join(dir)).unwrap().flatten().map(|e| e.path()).collect();
+        let mut files: Vec<PathBuf> =
+            std::fs::read_dir(root().join(dir)).unwrap().flatten().map(|e| e.path()).collect();
         files.sort();
         for f in files.iter().filter(|f| f.extension().is_some_and(|e| e == ext)) {
             let code = std::fs::read_to_string(f).unwrap();
@@ -49,7 +50,11 @@ fn every_text_translated() {
     let missing: Vec<String> =
         found.iter().filter(|(_, es)| !table.contains_key(es)).map(|(f, es)| format!("{f}: {es}")).collect();
     assert!(missing.is_empty(), "no English line for:\n  {}", missing.join("\n  "));
-    let braces: Vec<&String> = found.iter().filter(|(f, es)| f.ends_with(".slint") && es.contains('{')).map(|(_, es)| es).collect();
+    let braces: Vec<&String> = found
+        .iter()
+        .filter(|(f, es)| Path::new(f).extension().is_some_and(|e| e == "slint") && es.contains('{'))
+        .map(|(_, es)| es)
+        .collect();
     assert!(braces.is_empty(), "@tr with placeholders: {braces:?}");
     let bad: Vec<String> = table
         .iter()

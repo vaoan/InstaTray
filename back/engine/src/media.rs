@@ -98,9 +98,9 @@ pub(crate) fn video_height(file: &Path, ffmpeg: Option<&str>) -> u32 {
         file.to_string_lossy().as_ref(),
     ]
     .iter()
-    .map(|s| s.to_string())
+    .map(ToString::to_string)
     .collect();
-    run_quietly(&cmd, &[], Duration::from_secs(20), &Cancel::new()).map(|out| last_number(&out)).unwrap_or(0)
+    run_quietly(&cmd, &[], Duration::from_secs(20), &Cancel::new()).map_or(0, |out| last_number(&out))
 }
 
 pub(crate) enum Quiet {
@@ -122,7 +122,11 @@ fn run_quietly(argv: &[String], env: &[(String, String)], limit: Duration, cance
         None => {
             // Java reads it with readLine and joins the lines with '\n'
             let text = String::from_utf8_lossy(&w.value);
-            Ok(jre::lines(&text).iter().map(|l| format!("{l}\n")).collect())
+            Ok(jre::lines(&text).iter().fold(String::new(), |mut all, l| {
+                all.push_str(l);
+                all.push('\n');
+                all
+            }))
         }
     }
 }
@@ -176,7 +180,7 @@ pub(crate) fn to_playable_mp4(file: &Path, ffmpeg: Option<&str>, cancel: &Cancel
         out.to_string_lossy().as_ref(),
     ]
     .iter()
-    .map(|s| s.to_string())
+    .map(ToString::to_string)
     .collect();
     let (child, pipe) = processes::spawn_merged(processes::command(&cmd, &[]))?;
     let w = processes::watch(child, pipe, None, cancel, |o| {

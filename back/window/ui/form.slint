@@ -17,10 +17,12 @@ export global Form {
 // "APARIENCIA": the section's header, grey bold caps, 14 px above and 6 below, aligned with the rows' text.
 export component Header {
     in property <string> text;
+
     VerticalLayout {
         padding-top: 14px;
         padding-bottom: 6px;
         padding-left: Form.pad;
+
         Text {
             text: root.text.to-uppercase();
             font-size: Form.help-size;
@@ -35,11 +37,13 @@ export component Hint {
     in property <string> text;
     in property <length> top: 12px;
     in property <length> bottom: 0px;
+
     VerticalLayout {
         padding-top: root.top;
         padding-bottom: root.bottom;
         padding-left: Form.pad;
         padding-right: Form.pad;
+
         Text {
             text: root.text;
             font-size: Form.help-size;
@@ -55,6 +59,7 @@ export component Card inherits Rectangle {
     background: Theme.c.row;
     border-width: 1px;
     border-color: Theme.dark ? #ffffff14 : #00000016;
+
     VerticalLayout {
         @children
     }
@@ -84,10 +89,12 @@ export component Option inherits Rectangle {
         padding-top: 10px;
         padding-bottom: 10px;
         spacing: 16px;
+
         VerticalLayout {
             alignment: center;
             spacing: 2px;
             horizontal-stretch: 1;
+
             Text {
                 text: title;
                 font-size: Fonts.base;
@@ -95,15 +102,21 @@ export component Option inherits Rectangle {
                 wrap: single-line ? no-wrap : word-wrap;
                 overflow: elide;
             }
+
             if help != "": help-text := Text {
                 text: help;
                 font-size: Form.help-size;
                 color: Theme.c.secondary;
                 wrap: single-line ? no-wrap : word-wrap;
                 overflow: elide;
-                if root.help-tip != "": Tooltip { Tip { text: root.help-tip; } }
+                if root.help-tip != "": Tooltip {
+                    Tip {
+                        text: root.help-tip;
+                    }
+                }
             }
         }
+
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 0;
@@ -133,7 +146,12 @@ export component Tab inherits PillButton {
     accessible-label: self.text;
     accessible-item-selectable: true;
     accessible-item-selected: on;
-    if ring: Ring { x: -2px; y: -2px; width: root.width + 4px; height: root.height + 3px; }
+    if ring: Ring {
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 3px;
+    }
 }
 
 // A page that scrolls when it doesn't fit: the content keeps its width, the thin capsule sits in the right margin.
@@ -153,16 +171,19 @@ export component FormScroll inherits Rectangle {
             flick.content-y = max(root.height - content-height, flick.content-y - (top + FocusTrack.h - root.height + 8px));
         }
     }
+
     flick := Flickable {
         content-height: max(content-height, self.height);
         @children
     }
+
     if overflows: Rectangle {
         x: root.width - Form.side + (Form.side - 10px) / 2;
         width: 10px;
         property <length> thumb-h: max(24px, root.height * root.height / content-height);
         property <length> travel: root.height - thumb-h;
         property <length> scroll-range: content-height - root.height;
+
         Rectangle {
             x: 2px;
             y: 2px + (scroll-range > 0 ? -flick.content-y / scroll-range * (travel - 4px) : 0);
@@ -171,6 +192,7 @@ export component FormScroll inherits Rectangle {
             border-radius: 3px;
             background: Glass.thumb;
         }
+
         TouchArea {
             property <length> start-y;
             pointer-event(e) => {

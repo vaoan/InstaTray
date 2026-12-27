@@ -146,7 +146,7 @@ fn commands() {
     );
 }
 
-/// A failure with the disk (nearly) full is DISK_FULL even when the tool doesn't say so.
+/// A failure with the disk (nearly) full is `DISK_FULL` even when the tool doesn't say so.
 #[test]
 fn low_space() {
     let gb: i64 = 1024 * 1024 * 1024;
@@ -194,7 +194,8 @@ fn published_dates() {
         assert_eq!(fetch::author(no), None, "noAuthor {no:?}");
     }
     let l = Link::new(Site::YOUTUBE, "yt:abc".into(), "https://youtu.be/abc".into());
-    let details = fetch::details_command(&req(l.clone(), Path::new("/tmp")), &tools(Some("yt-dlp"), None, None, &[]), None);
+    let details =
+        fetch::details_command(&req(l.clone(), Path::new("/tmp")), &tools(Some("yt-dlp"), None, None, &[]), None);
     assert!(
         details.contains(&"--skip-download".to_string())
             && !details.contains(&"--no-simulate".to_string())
@@ -498,7 +499,7 @@ wait
             })
         };
         let mut pids = Vec::new();
-        for line in rx.iter() {
+        for line in &rx {
             if let Some(p) = line.strip_prefix("CHILD ").or_else(|| line.strip_prefix("PID ")) {
                 pids.push(p.parse::<i32>().unwrap());
             }
@@ -549,7 +550,10 @@ wait
             fetch::details(&req(yt(), dir), &tools(Some(&s(&t)), None, None, &[]), &Cancel::new()).unwrap()
         };
         let both = fetch::Details { published: Some("20261220".into()), author: Some("horse dentist".into()) };
-        assert_eq!(details("echo 'WARNING: x\ty'\nprintf '20261220\\thorse dentist\\n'\n", "yt-dlp-details"), Some(both));
+        assert_eq!(
+            details("echo 'WARNING: x\ty'\nprintf '20261220\\thorse dentist\\n'\n", "yt-dlp-details"),
+            Some(both)
+        );
         let none = fetch::Details { published: None, author: None };
         assert_eq!(details("printf 'NA\\tNA\\n'\n", "yt-dlp-details-na"), Some(none));
         assert_eq!(details("echo 'ERROR: gone'\nexit 1\n", "yt-dlp-details-err"), None);

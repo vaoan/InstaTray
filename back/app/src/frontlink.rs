@@ -31,7 +31,7 @@ pub struct FrontLink {
 }
 
 impl FrontLink {
-    /// on_change(connected): a front connected or went away (any thread).
+    /// `on_change(connected)`: a front connected or went away (any thread).
     pub fn new(state_dir: PathBuf, back: Back, on_change: impl Fn(bool) + Send + Sync + 'static) -> Arc<FrontLink> {
         // the Java front's class-data archive (tens of MB), left by versions before instatray-window
         let _ = std::fs::remove_file(state_dir.join("instatray-front.jsa"));
@@ -181,7 +181,7 @@ pub fn window_candidates(dir: &Path, windows: bool) -> Vec<PathBuf> {
 }
 
 /// "instatray-window [--show]" from `dir`; None when the program is not there. The back always listens on the
-/// default port (channel::PORT), which is also the front's default: no --port.
+/// default port (`channel::PORT`), which is also the front's default: no --port.
 pub fn command_in(dir: &Path, windows: bool, show: bool) -> Option<Vec<String>> {
     let exe = window_candidates(dir, windows).into_iter().find(|p| p.is_file())?;
     let mut cmd = vec![exe.to_string_lossy().into_owned()];

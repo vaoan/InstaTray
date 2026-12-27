@@ -4,8 +4,8 @@
 use instatray::autostart::{State, Status};
 use instatray::hosts::{CookieRow, Residue};
 use instatray::lang::{self, t};
-use instatray::prefs::Appearance;
 use instatray::names;
+use instatray::prefs::Appearance;
 use instatray_engine::Quality;
 
 /// "Si falla, reintentar": how many times.
@@ -88,7 +88,11 @@ pub fn cookie_file_text(row: &CookieRow) -> String {
 pub fn autostart_view(s: &Status) -> (bool, String, String) {
     let on = matches!(s.state, State::ON | State::OTHER);
     let chars: Vec<char> = s.other.chars().collect();
-    let other = if chars.len() > 52 { format!("…{}", chars[chars.len() - 51..].iter().collect::<String>()) } else { s.other.clone() };
+    let other = if chars.len() > 52 {
+        format!("…{}", chars[chars.len() - 51..].iter().collect::<String>())
+    } else {
+        s.other.clone()
+    };
     let help = match s.state {
         State::OTHER => lang::f("Ahora abre otra copia: %s. Pulsa para que abra esta.", &[&other]),
         State::UNAVAILABLE => t("Solo con la app instalada."),
@@ -125,7 +129,10 @@ pub fn residue_question(r: &Residue) -> Option<crate::Question> {
     let size = names::bytes(r.bytes as f64);
     let (headline, detail) = match r.files.len() {
         0 => return None,
-        1 => (t("¿Borrar 1 archivo de residuos?"), lang::f("Ocupa %s. Se borra para siempre (no va a la Papelera).", &[&size])),
+        1 => (
+            t("¿Borrar 1 archivo de residuos?"),
+            lang::f("Ocupa %s. Se borra para siempre (no va a la Papelera).", &[&size]),
+        ),
         n => (
             lang::f("¿Borrar %d archivos de residuos?", &[&n]),
             lang::f("Ocupan %s. Se borran para siempre (no van a la Papelera).", &[&size]),
@@ -179,10 +186,16 @@ mod tests {
     fn cookie_lines() {
         let _l = crate::LANG.lock().unwrap();
         lang::force(false);
-        assert_eq!(cookie_file_text(&row(Some("/tmp/www.instagram.com_cookies.txt"), false, true)), "En Descargas: www.instagram.com_cookies.txt");
+        assert_eq!(
+            cookie_file_text(&row(Some("/tmp/www.instagram.com_cookies.txt"), false, true)),
+            "En Descargas: www.instagram.com_cookies.txt"
+        );
         assert_eq!(cookie_file_text(&row(Some("/tmp/youtube.txt"), true, true)), "youtube.txt");
         assert_eq!(cookie_file_text(&row(None, false, true)), "Sin cookies");
-        assert_eq!(cookie_file_text(&row(Some("/tmp/youtube.txt"), true, false)), "Apagada: sus enlaces copiados no se bajan");
+        assert_eq!(
+            cookie_file_text(&row(Some("/tmp/youtube.txt"), true, false)),
+            "Apagada: sus enlaces copiados no se bajan"
+        );
         let long = format!("/tmp/{}.txt", "a".repeat(60));
         let text = cookie_file_text(&row(Some(&long), true, true));
         assert_eq!(text.chars().count(), 44);
@@ -218,10 +231,17 @@ mod tests {
         assert_eq!(unreadable_note(&none), "");
         let one = Residue { files: vec!["/tmp/a.part".into()], bytes: 2 * 1024 * 1024, folder_unreadable: true };
         let q = residue_question(&one).unwrap();
-        assert_eq!((q.headline.as_str(), q.detail.as_str()), ("¿Borrar 1 archivo de residuos?", "Ocupa 2.0 MB. Se borra para siempre (no va a la Papelera)."));
+        assert_eq!(
+            (q.headline.as_str(), q.detail.as_str()),
+            ("¿Borrar 1 archivo de residuos?", "Ocupa 2.0 MB. Se borra para siempre (no va a la Papelera).")
+        );
         assert!(unreadable_note(&one).starts_with(" (La carpeta de videos no se revisó"));
-        let two = Residue { files: vec!["/tmp/a.part".into(), "/tmp/b.ytdl".into()], bytes: 3 * 1024, ..Residue::default() };
+        let two =
+            Residue { files: vec!["/tmp/a.part".into(), "/tmp/b.ytdl".into()], bytes: 3 * 1024, ..Residue::default() };
         let q = residue_question(&two).unwrap();
-        assert_eq!((q.headline.as_str(), q.detail.as_str()), ("¿Borrar 2 archivos de residuos?", "Ocupan 3 KB. Se borran para siempre (no van a la Papelera)."));
+        assert_eq!(
+            (q.headline.as_str(), q.detail.as_str()),
+            ("¿Borrar 2 archivos de residuos?", "Ocupan 3 KB. Se borran para siempre (no van a la Papelera).")
+        );
     }
 }

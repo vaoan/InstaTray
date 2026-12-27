@@ -59,7 +59,7 @@ pub struct ToolSetup {
     ui: Arc<dyn Ui>,
     gate: Arc<dyn Gate>,
     installing_tools: AtomicBool,
-    /// ensure_tools runs one at a time (Java: synchronized).
+    /// `ensure_tools` runs one at a time (Java: synchronized).
     ensure_lock: Mutex<()>,
     /// Set once Terminal was opened for the Pixiv login, so repeated failures don't keep opening it.
     pixiv_login_opened: AtomicBool,
@@ -118,7 +118,11 @@ impl ToolSetup {
     }
 
     /// The Ajustes button: install what is missing, then upgrade everything (the weekly upgrade only does yt-dlp).
-    pub fn install_tools(self: &Arc<Self>, progress: Box<dyn Fn(String) + Send + Sync>, done: Box<dyn FnOnce(()) + Send>) {
+    pub fn install_tools(
+        self: &Arc<Self>,
+        progress: Box<dyn Fn(String) + Send + Sync>,
+        done: Box<dyn FnOnce(()) + Send>,
+    ) {
         if self.installing_tools.swap(true, Ordering::SeqCst) {
             done(());
             return;
@@ -151,7 +155,7 @@ impl ToolSetup {
             .ok();
     }
 
-    /// macOS half of install_tools: Homebrew itself when it is not there, then the missing tools, then the
+    /// macOS half of `install_tools`: Homebrew itself when it is not there, then the missing tools, then the
     /// upgrades. None when there is no Homebrew and it could not be installed (the user was told).
     fn brew_tools(&self, say: &dyn Fn(String)) -> Option<bool> {
         let mut brew = find_brew();
@@ -206,7 +210,10 @@ impl ToolSetup {
         say(t("Instalando Python… (la cola espera)"));
         let winget = find_winget();
         if let Some(w) = &winget {
-            self.run_install(&platform::winget_install(w, platform::winget_id("python").unwrap()), "winget install python");
+            self.run_install(
+                &platform::winget_install(w, platform::winget_id("python").unwrap()),
+                "winget install python",
+            );
         }
         let python = find_python();
         if python.is_none() {
@@ -220,8 +227,7 @@ impl ToolSetup {
 
     /// yt-dlp and gallery-dl into the venv: the missing ones, or all of them when upgrading.
     fn pip(&self, venv: &Path, tools: &[String], upgrade: bool, say: &dyn Fn(String)) -> bool {
-        let need: Vec<&str> =
-            tools.iter().filter(|t| upgrade || find_bin(t).is_none()).map(String::as_str).collect();
+        let need: Vec<&str> = tools.iter().filter(|t| upgrade || find_bin(t).is_none()).map(String::as_str).collect();
         if need.is_empty() {
             return true;
         }
@@ -260,7 +266,8 @@ impl ToolSetup {
             });
             let id = platform::winget_id(tool).unwrap();
             // "no newer version" is a non-zero exit too, so an upgrade only fails if the tool is gone
-            let cmd = if is_missing { platform::winget_install(&winget, id) } else { platform::winget_upgrade(&winget, id) };
+            let cmd =
+                if is_missing { platform::winget_install(&winget, id) } else { platform::winget_upgrade(&winget, id) };
             self.run_install(&cmd, &format!("winget {}{id}", if is_missing { "install " } else { "upgrade " }));
             ok &= find_bin(tool).is_some();
         }
@@ -278,7 +285,10 @@ impl ToolSetup {
             if !platform::venv_python(&venv).is_file() {
                 return;
             }
-            if self.run_install(&platform::pip_install(&venv, true, &["yt-dlp", "gallery-dl"]), "pip upgrade yt-dlp gallery-dl") {
+            if self.run_install(
+                &platform::pip_install(&venv, true, &["yt-dlp", "gallery-dl"]),
+                "pip upgrade yt-dlp gallery-dl",
+            ) {
                 upgraded_now();
             }
             return;
@@ -349,20 +359,23 @@ impl ToolSetup {
             );
             proc::start(&platform::strings(&["osascript", "-e", &script]), &[])
         };
-        crate::log::write(format!("{} a terminal for gallery-dl oauth:pixiv", if opened { "Opened" } else { "ERROR opening" }));
+        crate::log::write(format!(
+            "{} a terminal for gallery-dl oauth:pixiv",
+            if opened { "Opened" } else { "ERROR opening" }
+        ));
     }
 }
 
 /// Download tools not found, empty when all are there.
 pub fn missing_tools() -> Vec<String> {
-    TOOLS.iter().filter(|t| find_bin(t).is_none()).map(|t| t.to_string()).collect()
+    TOOLS.iter().filter(|t| find_bin(t).is_none()).map(ToString::to_string).collect()
 }
 
 fn upgraded_now() {
     settings::save(UPGRADED_AT, Some(&now_ms().to_string()));
 }
 
-/// How upgrade_steps runs each brew command; out receives its output lines.
+/// How `upgrade_steps` runs each brew command; out receives its output lines.
 pub type BrewRunner<'a> = dyn FnMut(&[String], bool, &mut dyn FnMut(&str)) -> bool + 'a;
 
 /// Upgrades without stopping the queue for the slow part (a bottle can take many minutes): the index refresh and
@@ -371,7 +384,7 @@ pub type BrewRunner<'a> = dyn FnMut(&[String], bool, &mut dyn FnMut(&str)) -> bo
 pub fn upgrade_steps(brew: &[String], tools: &[String], run: &mut BrewRunner) -> bool {
     let with = |args: &[&str], more: &[String]| {
         let mut c = brew.to_vec();
-        c.extend(args.iter().map(|s| s.to_string()));
+        c.extend(args.iter().map(ToString::to_string));
         c.extend(more.iter().cloned());
         c
     };
@@ -396,7 +409,11 @@ pub fn upgrade_steps(brew: &[String], tools: &[String], run: &mut BrewRunner) ->
 }
 
 fn run_logged(cmd: &[String], what: &str, out: &mut dyn FnMut(&str)) -> bool {
-    let tag = if platform::WINDOWS { ("Install: ", "  > ", "Install ", "ERROR install ") } else { ("Homebrew: ", "  brew: ", "Homebrew ", "ERROR Homebrew ") };
+    let tag = if platform::WINDOWS {
+        ("Install: ", "  > ", "Install ", "ERROR install ")
+    } else {
+        ("Homebrew: ", "  brew: ", "Homebrew ", "ERROR Homebrew ")
+    };
     crate::log::write(format!("{}{what}", tag.0));
     let mut env = tool_environment();
     // brew's implicit refresh would be slow on top of the explicit "brew update" of upgrade_steps
@@ -427,7 +444,7 @@ fn run_logged(cmd: &[String], what: &str, out: &mut dyn FnMut(&str)) -> bool {
         let Ok(line) = line else { break };
         crate::log::write(format!("{}{line}", tag.1));
         out(&line);
-        if started.elapsed() > Duration::from_secs(20 * 60) {
+        if started.elapsed() > Duration::from_mins(20) {
             let _ = child.kill();
             break;
         }
@@ -456,7 +473,10 @@ fn find_python() -> Option<String> {
 }
 
 fn find_brew() -> Option<String> {
-    ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].iter().find(|b| is_executable(Path::new(b))).map(|b| b.to_string())
+    ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
+        .iter()
+        .find(|b| is_executable(Path::new(b)))
+        .map(ToString::to_string)
 }
 
 /// Homebrew on /opt/homebrew refuses installs from a process running under Rosetta.
@@ -467,11 +487,11 @@ fn brew_command(brew: &str, args: &[&str]) -> Vec<String> {
         cmd.push("-arm64".into());
     }
     cmd.push(brew.to_string());
-    cmd.extend(args.iter().map(|s| s.to_string()));
+    cmd.extend(args.iter().map(ToString::to_string));
     cmd
 }
 
-/// An x86_64 build on an Apple Silicon Mac (the native build never is).
+/// An `x86_64` build on an Apple Silicon Mac (the native build never is).
 fn running_under_rosetta() -> bool {
     cfg!(all(target_os = "macos", target_arch = "x86_64"))
         && proc::run(&platform::strings(&["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"]), &[])
@@ -484,10 +504,14 @@ fn install_homebrew(say: &dyn Fn(String)) -> (Option<String>, bool) {
     say(t("Descargando Homebrew…"));
     let curl = |args: &[&str]| {
         let mut cmd = platform::strings(&["/usr/bin/curl", "-fsSL", "--connect-timeout", "20"]);
-        cmd.extend(args.iter().map(|s| s.to_string()));
+        cmd.extend(args.iter().map(ToString::to_string));
         proc::run(&cmd, &[])
     };
-    let json = match curl(&["-H", "Accept: application/vnd.github+json", "https://api.github.com/repos/Homebrew/brew/releases/latest"]) {
+    let json = match curl(&[
+        "-H",
+        "Accept: application/vnd.github+json",
+        "https://api.github.com/repos/Homebrew/brew/releases/latest",
+    ]) {
         Ok(o) if o.ok() => o.text,
         other => {
             crate::log::write(format!("ERROR installing Homebrew: release list -> {:?}", other.map(|o| o.exit)));
@@ -501,7 +525,7 @@ fn install_homebrew(say: &dyn Fn(String)) -> (Option<String>, bool) {
     let pkg = std::env::temp_dir().join(format!("Homebrew-{}.pkg", std::process::id()));
     let pkg_s = pkg.to_string_lossy().into_owned();
     let got = curl(&["-o", &pkg_s, &url]);
-    if !got.as_ref().is_ok_and(|o| o.ok()) {
+    if !got.as_ref().is_ok_and(proc::Output::ok) {
         crate::log::write(format!("Homebrew .pkg download -> {:?}", got.map(|o| o.exit)));
         let _ = std::fs::remove_file(&pkg);
         return (None, false);
@@ -517,7 +541,10 @@ fn install_homebrew(say: &dyn Fn(String)) -> (Option<String>, bool) {
         Ok(o) => (o.exit, o.text.trim().to_string()),
         Err(e) => (-1, e.to_string()),
     };
-    crate::log::write(format!("Homebrew .pkg install -> exit {exit}{}", if out.is_empty() { String::new() } else { format!(": {out}") }));
+    crate::log::write(format!(
+        "Homebrew .pkg install -> exit {exit}{}",
+        if out.is_empty() { String::new() } else { format!(": {out}") }
+    ));
     let cancelled = exit != 0 && (out.contains("-128") || out.to_lowercase().contains("cancel"));
     (find_brew(), cancelled)
 }
@@ -533,7 +560,8 @@ pub fn homebrew_pkg_url(release_json: &str) -> Option<String> {
 
 /// setup.command sits in the bundle's Resources; it installs Homebrew (asks for the password) in Terminal.
 fn open_setup_command() {
-    let Some(setup) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("../Resources/setup.command")))
+    let Some(setup) =
+        std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("../Resources/setup.command")))
     else {
         return;
     };
@@ -599,7 +627,7 @@ mod tests {
         assert_eq!(homebrew_pkg_url(r#"{"browser_download_url":"https://evil.example/Homebrew.pkg"}"#), None);
     }
 
-    /// Ported from ToolSetupTest: nothing outdated never holds the queue; fetch brings outdated deps, never --deps.
+    /// Ported from `ToolSetupTest`: nothing outdated never holds the queue; fetch brings outdated deps, never --deps.
     #[test]
     fn upgrade_steps_hold_only_for_upgrade() {
         let brew = vec!["brew".to_string()];
@@ -622,7 +650,13 @@ mod tests {
         let lines: Vec<&str> = ran.iter().map(|(l, _)| l.as_str()).collect();
         assert_eq!(
             lines,
-            ["brew update", "brew outdated --quiet --formula", "brew deps yt-dlp", "brew fetch yt-dlp python@3.13", "brew upgrade yt-dlp"]
+            [
+                "brew update",
+                "brew outdated --quiet --formula",
+                "brew deps yt-dlp",
+                "brew fetch yt-dlp python@3.13",
+                "brew upgrade yt-dlp"
+            ]
         );
         assert_eq!(ran.iter().filter(|(_, h)| *h).count(), 1);
         assert!(ran.last().unwrap().1);

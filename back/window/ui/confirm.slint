@@ -51,6 +51,7 @@ export component ConfirmSheet inherits Rectangle {
             }
             accept
         }
+
         card := Rectangle {
             width: min(440px, root.width - 48px);
             height: layout.preferred-height;
@@ -63,25 +64,32 @@ export component ConfirmSheet inherits Rectangle {
             drop-shadow-blur: 24px;
             drop-shadow-color: #00000050;
             drop-shadow-offset-y: 6px;
+
             layout := VerticalLayout {
                 padding: 20px;
                 padding-bottom: 18px;
                 spacing: 18px;
+
                 HorizontalLayout {
                     spacing: 16px;
+
                     VerticalLayout {
                         alignment: start;
+
                         Image {
-                            width: 52px; height: 52px;
+                            width: 52px;
+                            height: 52px;
                             source: icon;
                             image-rendering: smooth;
                         }
                     }
+
                     VerticalLayout {
                         alignment: start;
                         spacing: 6px;
                         horizontal-stretch: 1;
                         padding-top: 2px;
+
                         Text {
                             text: question.headline;
                             // elide only matters for its minimum width: the column, not its longest word
@@ -91,6 +99,7 @@ export component ConfirmSheet inherits Rectangle {
                             font-weight: 700;
                             color: Theme.c.text;
                         }
+
                         if question.subject != "": Text {
                             text: question.subject;
                             wrap: char-wrap;
@@ -106,15 +115,18 @@ export component ConfirmSheet inherits Rectangle {
                         }
                     }
                 }
+
                 HorizontalLayout {
                     alignment: end;
                     spacing: 8px;
+
                     no-button := PillButton {
                         width: max(84px, self.preferred-width);
                         text: no-text;
                         primary: !yes-default;
                         clicked => { root.answered(false); }
                     }
+
                     yes-button := PillButton {
                         width: max(84px, self.preferred-width);
                         text: yes-text;

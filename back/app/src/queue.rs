@@ -45,6 +45,8 @@ pub struct DownloadQueue {
     prefs: Arc<Prefs>,
     cookies: Arc<CookieFiles>,
     tools: OnceLock<Arc<ToolSetup>>,
+    /// Fixed tool paths instead of looking for them (the tests' fake tools).
+    tool_paths: OnceLock<toolsetup::Located>,
     ui: Arc<dyn Ui>,
     me: OnceLock<Weak<DownloadQueue>>,
 
@@ -61,7 +63,7 @@ pub struct DownloadQueue {
     queued: Mutex<HashSet<String>>,
     active_site: Mutex<Option<Site>>,
     active_percent: AtomicI32,
-    /// The running fetch's cancel switch; a cancel reaches the worker only while it is inside fetch::run.
+    /// The running fetch's cancel switch; a cancel reaches the worker only while it is inside `fetch::run`.
     fetching: Mutex<Option<Cancel>>,
     /// When the running download started (its temporary cookie copy is newer): Limpiar residuos leaves it.
     fetch_started_at: AtomicI64,
@@ -75,6 +77,7 @@ impl DownloadQueue {
             prefs,
             cookies,
             tools: OnceLock::new(),
+            tool_paths: OnceLock::new(),
             ui,
             me: OnceLock::new(),
             jobs: Mutex::new(Vec::new()),
@@ -98,13 +101,23 @@ impl DownloadQueue {
         let _ = self.tools.set(tools);
     }
 
+    /// Runs the downloads with these tools instead of the installed ones (tests).
+    pub fn use_tools(&self, paths: toolsetup::Located) {
+        let _ = self.tool_paths.set(paths);
+    }
+
+    /// Where the tools are now.
+    fn locate(&self) -> toolsetup::Located {
+        self.tool_paths.get().cloned().unwrap_or_else(toolsetup::locate)
+    }
+
     fn tools(&self) -> &Arc<ToolSetup> {
         self.tools.get().expect("set_tools before start")
     }
 
     // ---------------------------------------------------------------- start
 
-    /// Reads the history and the saved list. Before start().
+    /// Reads the history and the saved list. Before `start()`.
     pub fn load(&self) {
         if let Ok(text) = std::fs::read_to_string(&self.history_file) {
             self.done.lock().unwrap().extend(text.lines().map(String::from));
@@ -145,7 +158,8 @@ impl DownloadQueue {
                 let mut asked = HashSet::new();
                 std::thread::sleep(Duration::from_secs(20)); // after the startup work
                 loop {
-                    let idle = !me.downloading() && !me.tools_busy.load(Ordering::Relaxed) && me.queue_snapshot().is_empty();
+                    let idle =
+                        !me.downloading() && !me.tools_busy.load(Ordering::Relaxed) && me.queue_snapshot().is_empty();
                     let next = if idle {
                         me.jobs_snapshot().into_iter().find(|j| {
                             let s = j.state();
@@ -173,7 +187,7 @@ impl DownloadQueue {
                             Quality::BEST,
                             1,
                         );
-                        fetch::details(&req, &toolsetup::locate(), &Cancel::new()).ok().flatten()
+                        fetch::details(&req, &me.locate(), &Cancel::new()).ok().flatten()
                     };
                     let Some(found) = found else {
                         crate::log::write(format!("Details of {}: no answer", next.link.key));
@@ -209,7 +223,7 @@ impl DownloadQueue {
         }
         // write then rename: a crash mid-write must not lose the list
         let tmp = self.jobs_file.with_extension("tsv.tmp");
-        let r = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &self.jobs_file));
+        let r = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &self.jobs_file));
         if let Err(e) = r {
             crate::log::write(format!("ERROR saving jobs: {e}"));
         }
@@ -370,15 +384,20 @@ impl DownloadQueue {
             s.eta.clear();
         }
         let tool = if gallery { "gallery-dl" } else { "yt-dlp" };
-        if toolsetup::find_bin(tool).is_none() && (!self.tools().ensure_tools() || toolsetup::find_bin(tool).is_none()) {
+        let found = |at: &toolsetup::Located| if gallery { at.gallery_dl.is_some() } else { at.yt_dlp.is_some() };
+        if !found(&self.locate()) && (!self.tools().ensure_tools() || !found(&self.locate())) {
             self.fail(job, &name, &lang::f("Falta %s y no se pudo instalar (mira el registro)", &[&tool]), true, false);
         } else {
             let out_dir = self.prefs.out_dir(link.site);
-            let paths = toolsetup::locate();
+            let paths = self.locate();
             let result = self.fetch(job, &name, &out_dir, &paths);
             match result.outcome {
                 Outcome::CANCELLED => {
-                    crate::log::write(format!("Cleaned partials of {} in {}", links::short_key(&link.key), out_dir.display()));
+                    crate::log::write(format!(
+                        "Cleaned partials of {} in {}",
+                        links::short_key(&link.key),
+                        out_dir.display()
+                    ));
                     job.destinations.lock().unwrap().clear();
                     self.mark_cancelled(job);
                     self.ui.status("Cancelado: %s", std::slice::from_ref(&name));
@@ -463,7 +482,14 @@ impl DownloadQueue {
     }
 
     /// The download ended well. gallery-dl keeps the site's own format (webm, gif…): those become mp4 with ffmpeg.
-    fn finish(&self, job: &JobRef, name: &str, out_dir: &Path, saved: &[String], ffmpeg: Option<&str>) -> std::io::Result<()> {
+    fn finish(
+        &self,
+        job: &JobRef,
+        name: &str,
+        out_dir: &Path,
+        saved: &[String],
+        ffmpeg: Option<&str>,
+    ) -> std::io::Result<()> {
         if saved.is_empty() {
             return Err(std::io::Error::other(t("No se guardó ningún archivo")));
         }
@@ -485,7 +511,8 @@ impl DownloadQueue {
         } else if files.len() > 1 {
             lang::f("%d videos en %s", &[&files.len(), &names::path(out_dir)])
         } else {
-            let file_name = Path::new(&files[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let file_name =
+                Path::new(&files[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             lang::f("Guardado en %s", &[&format!("{}/{}", names::path(out_dir), file_name)])
         };
         s.files = files;
@@ -502,7 +529,7 @@ impl DownloadQueue {
         let attempt = job.state().attempt;
         if !permanent && attempt < max {
             let attempt = attempt + 1;
-            let wait = self.prefs.retry_delay_sec() as i64 * attempt as i64;
+            let wait = i64::from(self.prefs.retry_delay_sec()) * i64::from(attempt);
             let when = if wait < 60 { format!("{wait} s") } else { format!("{} min", wait / 60) };
             {
                 let mut s = job.state();
@@ -512,7 +539,10 @@ impl DownloadQueue {
                 s.message = lang::f("Falló (%s). Reintento %d/%d en %s", &[&msg, &attempt, &max, &when]);
                 s.not_before = now_ms() + wait * 1000;
             }
-            job.add_output(&format!("--- {} ---", lang::f("reintento automático %d/%d en %d s", &[&attempt, &max, &wait])));
+            job.add_output(&format!(
+                "--- {} ---",
+                lang::f("reintento automático %d/%d en %d s", &[&attempt, &max, &wait])
+            ));
             crate::log::write(format!("Auto-retry {attempt}/{max} in {wait}s: {}", job.link.url));
             self.ui.status("Reintentará %s en %d s", &[name.to_string(), wait.to_string()]);
             self.wake(Some(job.clone()));
@@ -526,7 +556,7 @@ impl DownloadQueue {
         {
             let mut s = job.state();
             s.status = Status::FAILED;
-            s.message = message.clone();
+            s.message.clone_from(&message);
         }
         self.ui.status("Falló %s — mira Fallidas en la ventana", &[name.to_string()]);
         if silent {
@@ -602,7 +632,7 @@ impl Listener for JobListener<'_> {
     }
 }
 
-/// fetch::to_playable_mp4 with what it did in the job's output. Returns the final path.
+/// `fetch::to_playable_mp4` with what it did in the job's output. Returns the final path.
 fn to_playable_mp4(file: &str, ffmpeg: Option<&str>, job: &JobRef) -> String {
     match fetch::to_playable_mp4(Path::new(file), ffmpeg, &Cancel::new()) {
         Ok(out) => {
@@ -623,7 +653,9 @@ fn to_playable_mp4(file: &str, ffmpeg: Option<&str>, job: &JobRef) -> String {
 pub fn reason_text(reason: &str, link: &Link) -> String {
     match reason {
         fetch::NO_VIDEO_IN_POST => t("Ese post no tiene video ni animación (solo imágenes)"),
-        fetch::PIXIV_LOGIN => t("Pixiv pide conectar tu cuenta (solo una vez): sigue los pasos en la Terminal y reintenta"),
+        fetch::PIXIV_LOGIN => {
+            t("Pixiv pide conectar tu cuenta (solo una vez): sigue los pasos en la Terminal y reintenta")
+        }
         fetch::LOGIN_NEEDED => lang::f(
             "%s pide sesión: exporta cookies nuevas de %s a Descargas",
             &[&names::label(link), &names::cookie_source(link)],
@@ -654,7 +686,7 @@ fn check_file(j: &JobRef) {
 
 /// -1 when the file is gone (moved or deleted by the user).
 fn file_size(file: &Path) -> i64 {
-    std::fs::metadata(file).map(|m| m.len() as i64).unwrap_or(-1)
+    std::fs::metadata(file).map_or(-1, |m| m.len() as i64)
 }
 
 /// The job's files, permanently, and their "Ver" hard links (a link alone keeps the data on disk).
@@ -692,7 +724,7 @@ impl QueueHost for DownloadQueue {
             let mut p = self.pending.lock().unwrap();
             let Some(i) = p.list.iter().position(|j| Arc::ptr_eq(j, job)) else { return };
             let last = p.list.len() as i64 - 1;
-            let to = if delta == i32::MIN { 0 } else { (i as i64 + delta as i64).clamp(0, last) as usize };
+            let to = if delta == i32::MIN { 0 } else { (i as i64 + i64::from(delta)).clamp(0, last) as usize };
             let j = p.list.remove(i).unwrap();
             p.list.insert(to, j);
             self.wakeup.notify_all();
@@ -713,7 +745,8 @@ impl QueueHost for DownloadQueue {
             return;
         }
         if is_current {
-            job.cancel_requested.store(true, Ordering::Relaxed); // seen by fetch() before fetch::run starts
+            // seen by fetch() before fetch::run starts
+            job.cancel_requested.store(true, Ordering::Relaxed);
             // fetch::run kills the tool (ffmpeg children too), deletes partial files and returns CANCELLED
             if let Some(c) = self.fetching.lock().unwrap().as_ref() {
                 c.cancel();
@@ -878,7 +911,7 @@ mod tests {
 
     fn queue(dir: &Path) -> Arc<DownloadQueue> {
         crate::log::to(None);
-        let prefs = Arc::new(Prefs::memory(Default::default()));
+        let prefs = Arc::new(Prefs::memory(crate::settings::Props::new()));
         let cookies = Arc::new(CookieFiles::new(prefs.clone(), dir.join("Downloads")));
         DownloadQueue::new(dir, prefs, cookies, Arc::new(Quiet))
     }
@@ -921,7 +954,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Downloading a link again replaces its finished rows instead of piling up copies (JobViewTest).
+    /// Downloading a link again replaces its finished rows instead of piling up copies (`JobViewTest`).
     #[test]
     fn a_new_download_replaces_finished_rows() {
         let dir = temp("replace");
@@ -953,5 +986,153 @@ mod tests {
         assert_eq!(j.status(), Status::FAILED);
         assert!(j.state().message.contains("tras 1 reintento"), "{}", j.state().message);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Notifications and status lines, kept.
+    #[cfg(unix)]
+    #[derive(Default)]
+    struct Said(Mutex<Vec<String>>);
+
+    #[cfg(unix)]
+    impl Ui for Said {
+        fn status(&self, es: &str, args: &[String]) {
+            self.0.lock().unwrap().push(format!("status {es} {}", args.join(" ")));
+        }
+        fn status_idle(&self) {}
+        fn notify(&self, title: &str, text: &str) {
+            self.0.lock().unwrap().push(format!("notify {title}: {text}"));
+        }
+        fn refresh(&self) {}
+        fn refresh_tooltip(&self) {}
+    }
+
+    /// A queue whose worker runs `script` (a shell script) as yt-dlp, saving into `dir`/Videos.
+    #[cfg(unix)]
+    fn working_queue(dir: &Path, script: &str) -> (Arc<DownloadQueue>, Arc<Said>) {
+        use std::os::unix::fs::PermissionsExt;
+        crate::log::to(None);
+        let videos = dir.join("Videos");
+        std::fs::create_dir_all(&videos).unwrap();
+        let tool = dir.join("yt-dlp");
+        std::fs::write(&tool, format!("#!/bin/sh\nOUT='{}'\n{script}", videos.display())).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut start = crate::settings::Props::new();
+        start.insert("videosDir".into(), videos.to_string_lossy().into_owned());
+        start.insert("retryDelaySec".into(), "10".into());
+        let prefs = Arc::new(Prefs::memory(start));
+        let cookies = Arc::new(CookieFiles::new(prefs.clone(), dir.join("Downloads")));
+        let said = Arc::new(Said::default());
+        let q = DownloadQueue::new(dir, prefs, cookies, said.clone());
+        q.set_tools(ToolSetup::new(said.clone(), q.clone()));
+        q.use_tools(toolsetup::Located { yt_dlp: Some(tool.to_string_lossy().into_owned()), ..Default::default() });
+        q.start();
+        (q, said)
+    }
+
+    #[cfg(unix)]
+    fn wait_for(j: &JobRef, status: Status) {
+        for _ in 0..500 {
+            if j.status() == status {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{} never became {status:?}: {:?} {}", j.link.key, j.status(), j.output_text());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_worker_downloads() {
+        let dir = temp("worker");
+        let (q, said) = working_queue(
+            &dir,
+            r#"f="$OUT/clip.mp4"
+echo "TITLE Fake clip"
+echo "PUBLISHED 20261220"
+echo "AUTHOR horse dentist"
+echo "[download] Destination: $f"
+echo "PROG 512 1024 2048 3"
+printf video > "$f"
+echo "$f"
+"#,
+        );
+        q.add(link("ok"), None);
+        let j = q.queue_snapshot()[0].clone();
+        wait_for(&j, Status::DONE);
+        let s = j.snapshot();
+        assert_eq!(
+            (s.title.as_str(), s.published.as_str(), s.author.as_str()),
+            ("Fake clip", "20261220", "horse dentist")
+        );
+        assert_eq!(s.files, [dir.join("Videos").join("clip.mp4").to_string_lossy()]);
+        assert_eq!(s.bytes, 5);
+        assert!(q.is_done("yt:ok") && !q.is_queued("yt:ok"));
+        assert!(std::fs::read_to_string(dir.join("downloaded.txt")).unwrap().contains("yt:ok"));
+        assert!(!said.0.lock().unwrap().iter().any(|l| l.starts_with("notify")), "success never notifies");
+        assert_eq!(q.pending_count(), 0);
+
+        // Borrar archivo: the file goes, the row stays as gone; then the check sees it gone
+        q.delete_files(&j);
+        assert!(!dir.join("Videos").join("clip.mp4").exists());
+        q.check_files();
+        assert!(j.state().missing);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_worker_fails_for_good() {
+        let dir = temp("worker-fail");
+        let (q, said) = working_queue(&dir, "echo 'ERROR: [youtube] x: HTTP Error 404: Not Found' >&2\nexit 1\n");
+        q.add(link("gone"), None);
+        let j = q.queue_snapshot()[0].clone();
+        wait_for(&j, Status::FAILED);
+        assert_eq!(j.state().message, "No existe, se borró o es privado");
+        assert!(said.0.lock().unwrap().iter().any(|l| l.starts_with("notify")), "a final failure notifies");
+        // Reintentar: back in the queue (and failing again)
+        q.retry(&j);
+        wait_for(&j, Status::FAILED);
+        q.remove_finished(&|j: &JobRef| j.status() == Status::FAILED);
+        assert!(q.finished_snapshot().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pause_and_cancel_all() {
+        let dir = temp("worker-pause");
+        let (q, _) = working_queue(&dir, "sleep 5\n");
+        q.set_paused(true);
+        q.add(link("a"), None);
+        q.add(link("b"), None);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(q.queue_snapshot().iter().all(|j| j.status() == Status::QUEUED), "paused: nothing starts");
+        assert!(QueueHost::is_paused(&*q) && !q.downloading());
+        q.cancel_all();
+        assert!(q.queue_snapshot().is_empty());
+        assert!(q.finished_snapshot().iter().all(|j| j.status() == Status::CANCELLED));
+        q.set_paused(false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reasons_in_the_users_words() {
+        let l = link("x");
+        assert_eq!(reason_text(fetch::NOT_FOUND, &l), "No existe, se borró o es privado");
+        assert_eq!(reason_text(fetch::LIVE, &l), "Es una transmisión en vivo: no se graba");
+        assert!(reason_text(fetch::LOGIN_NEEDED, &l).starts_with("YouTube pide sesión"));
+        assert_eq!(reason_text("something else", &l), "something else");
+        for r in [
+            fetch::NO_VIDEO_IN_POST,
+            fetch::PIXIV_LOGIN,
+            fetch::ANTI_BOT,
+            fetch::JS_SOLVER,
+            fetch::PAGE_ONLY,
+            fetch::NO_VIDEO_ON_PAGE,
+            fetch::NO_VIDEO,
+            fetch::DISK_FULL,
+        ] {
+            assert_ne!(reason_text(r, &l), r, "{r} has words of its own");
+        }
     }
 }

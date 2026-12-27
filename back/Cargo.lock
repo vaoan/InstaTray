@@ -2166,6 +2166,7 @@ name = "instatray-window"
 version = "2.0.0"
 dependencies = [
  "chrono",
+ "i-slint-backend-testing",
  "instatray",
  "instatray-engine",
  "instatray-icon",

@@ -5,13 +5,14 @@
 //! JavaParity.java (next to this file; how to run it is in its comment).
 
 use instatray_engine::{cookies, fetch, links, progress, Link, Progress, Site};
+use std::fmt::Write as _;
 
 fn esc(s: Option<&str>) -> String {
     let Some(s) = s else { return "<null>".into() };
     let mut b = String::new();
     for c in s.encode_utf16() {
-        if !(0x20..=0x7e).contains(&c) || c == b'\\' as u16 || c == b'|' as u16 {
-            b.push_str(&format!("\\u{:04x}", c));
+        if !(0x20..=0x7e).contains(&c) || c == u16::from(b'\\') || c == u16::from(b'|') {
+            _ = write!(b, "\\u{c:04x}");
         } else {
             b.push(c as u8 as char);
         }
@@ -105,10 +106,10 @@ fn answer(f: &[&str]) -> String {
                         p.on_line(l);
                         match progress::gallery_dl(l) {
                             None => b.push('-'),
-                            Some(g) => b.push_str(&format!("{}/{}", progress::percent(g.fraction), g.speed)),
+                            Some(g) => _ = write!(b, "{}/{}", progress::percent(g.fraction), g.speed),
                         }
                     }
-                    Some(u) => b.push_str(&format!("{}/{}/{}", progress::percent(u.fraction), u.speed, u.eta)),
+                    Some(u) => _ = write!(b, "{}/{}/{}", progress::percent(u.fraction), u.speed, u.eta),
                 }
                 b.push(',');
             }

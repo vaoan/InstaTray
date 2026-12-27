@@ -28,14 +28,16 @@ pub fn command(cmd: &[String], env: &[(String, String)]) -> Command {
 }
 
 /// Windows: no console window flashing up for each program the tray app runs.
-pub fn no_window(_c: &mut Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        _c.creation_flags(CREATE_NO_WINDOW);
-    }
+#[cfg(windows)]
+pub fn no_window(c: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    c.creation_flags(CREATE_NO_WINDOW);
 }
+
+/// Elsewhere programs open no window.
+#[cfg(not(windows))]
+pub fn no_window(_: &mut Command) {}
 
 /// Runs the command to its end with nothing to read, and gives what it printed (lossy UTF-8).
 pub fn run(cmd: &[String], env: &[(String, String)]) -> io::Result<Output> {

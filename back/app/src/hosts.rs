@@ -1,4 +1,4 @@
-//! What the front can ask the back, split by who asks (port of QueueHost, IntakeHost, ActionsHost and SetupHost):
+//! What the front can ask the back, split by who asks (port of `QueueHost`, `IntakeHost`, `ActionsHost` and SetupHost):
 //! the queue, the links coming in, Acciones and Ajustes. The channel (backlink.rs) only forwards to these, so
 //! tests drive it with stubs.
 
@@ -18,7 +18,7 @@ pub trait QueueHost: Send + Sync {
     fn queue_snapshot(&self) -> Vec<JobRef>;
     fn finished_snapshot(&self) -> Vec<JobRef>;
     fn tools_busy(&self) -> bool;
-    /// delta: -1 up, 1 down, i32::MIN = first.
+    /// delta: -1 up, 1 down, `i32::MIN` = first.
     fn move_job(&self, job: &JobRef, delta: i32);
     fn cancel(&self, job: &JobRef);
     fn cancel_all(&self);
@@ -47,7 +47,7 @@ pub trait QueueHost: Send + Sync {
 
 /// How links get in: typed or pasted into the window, or seen on the clipboard and left for the user to decide.
 pub trait IntakeHost: Send + Sync {
-    /// Downloads every link in text (like the clipboard, re-downloads allowed); calls on_nothing_found if none.
+    /// Downloads every link in text (like the clipboard, re-downloads allowed); calls `on_nothing_found` if none.
     fn submit(&self, text: &str, on_nothing_found: Once<()>);
     /// Links the clipboard watcher did not download.
     fn notice(&self) -> Option<Notice>;
@@ -113,7 +113,7 @@ impl AudioOutcome {
     }
 }
 
-/// file: the audio file (SAVED, ALREADY_THERE); codec: the video's sound as ffprobe names it; encoder: what
+/// file: the audio file (SAVED, `ALREADY_THERE`); codec: the video's sound as ffprobe names it; encoder: what
 /// wrote the file ("copy", "FLAC"…); tried: how many encoders competed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioResult {
@@ -131,7 +131,7 @@ impl AudioResult {
 }
 
 pub trait ActionsHost: Send + Sync {
-    /// Calls back twice: first with planned_height -1 (the file is known), then with the site's answer.
+    /// Calls back twice: first with `planned_height` -1 (the file is known), then with the site's answer.
     fn inspect(&self, job: &JobRef, answer: Many<Inspection>);
     fn extract_audio(&self, job: &JobRef, answer: Once<AudioResult>);
 }

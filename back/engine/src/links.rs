@@ -79,7 +79,7 @@ impl LinkRule {
 }
 
 fn next_len(text: &str, at: usize) -> usize {
-    text[at..].chars().next().map(|c| c.len_utf8()).unwrap_or(1)
+    text[at..].chars().next().map_or(1, char::len_utf8)
 }
 
 /// Any subdomain: www., m., old., co. …
@@ -524,7 +524,7 @@ pub fn other_candidates(text: &str) -> Vec<String> {
 fn is_home_page(matched: &str, url: &str, host: &str) -> bool {
     let m16: Vec<u16> = matched.encode_utf16().collect();
     let h16: Vec<u16> = host.encode_utf16().collect();
-    let index = m16.windows(h16.len()).position(|w| w == h16.as_slice()).map(|i| i as i64).unwrap_or(-1);
+    let index = m16.windows(h16.len()).position(|w| w == h16.as_slice()).map_or(-1, |i| i as i64);
     let start = (index + h16.len() as i64).max(0) as usize;
     let u16s: Vec<u16> = url.encode_utf16().collect();
     let rest = u16s.get(start..).unwrap_or(&[]);
@@ -584,7 +584,7 @@ pub fn page_videos(html: &str) -> PageVideos {
     page_scan::of(html)
 }
 
-/// Same video in several qualities: ".../clip_720p.mp4" vs ".../clip_1080p.mp4". Java's pattern,
+/// Same video in several qualities: ".../`clip_720p.mp4`" vs ".../`clip_1080p.mp4`". Java's pattern,
 /// `(?<=[/_.=-])(2160|1440|1080|720|540|480|360|240|144)p?(?=[/_.&-]|$)` (case-insensitive), has lookarounds the
 /// regex crate lacks: the matches (start, end, number) found by hand, in `find()` order.
 fn quality_tokens(url: &str) -> Vec<(usize, usize, u32)> {
@@ -620,13 +620,13 @@ fn quality_tokens(url: &str) -> Vec<(usize, usize, u32)> {
     out
 }
 
-/// Of URLs that differ only by a quality token (clip_720p.mp4, clip_1080p.mp4), keeps the highest one.
+/// Of URLs that differ only by a quality token (`clip_720p.mp4`, `clip_1080p.mp4`), keeps the highest one.
 pub fn best_qualities(urls: &[String]) -> Vec<String> {
     let mut order: Vec<(String, String, u32)> = Vec::new(); // video, url, rank (LinkedHashMap order)
     let mut index: HashMap<String, usize> = HashMap::new();
     for url in urls {
         let tokens = quality_tokens(url);
-        let rank = tokens.last().map(|t| t.2).unwrap_or(0);
+        let rank = tokens.last().map_or(0, |t| t.2);
         let mut video = String::new();
         let mut last = 0;
         for &(s, e, _) in &tokens {
@@ -641,7 +641,7 @@ pub fn best_qualities(urls: &[String]) -> Vec<String> {
                 order.push((video, url.clone(), rank));
             }
             Some(&k) if rank > order[k].2 => {
-                order[k].1 = url.clone();
+                order[k].1.clone_from(url);
                 order[k].2 = rank;
             }
             _ => {}
@@ -739,8 +739,10 @@ mod tests {
             pixiv.site == Site::PIXIV && pixiv.site.engine() == crate::Engine::GALLERY_DL && pixiv.key == "px:98765"
         );
         assert_eq!(find("https://youtu.be/dQw4w9WgXcQ https://www.youtube.com/watch?v=dQw4w9WgXcQ").len(), 1);
-        assert!(find("https://www.youtube.com/@canal https://www.instagram.com/ana/ https://www.twitch.tv/streamer")
-            .is_empty());
+        assert_eq!(
+            find("https://www.youtube.com/@canal https://www.instagram.com/ana/ https://www.twitch.tv/streamer"),
+            [] as [Link; 0]
+        );
 
         assert_eq!(
             other_candidates(
@@ -771,13 +773,18 @@ mod tests {
     fn lookaround_rules() {
         assert_eq!(find("https://streamable.com/abc123")[0].key, "streamable:abc123");
         assert_eq!(find("https://streamable.com/e/abc123")[0].url, "https://streamable.com/abc123");
-        assert!(find("https://streamable.com/login https://streamable.com/abcdefghijk https://streamable.com/abcd/x")
-            .is_empty());
+        assert_eq!(
+            find("https://streamable.com/login https://streamable.com/abcdefghijk https://streamable.com/abcd/x"),
+            [] as [Link; 0]
+        );
         assert_eq!(find("https://streamable.com/login_x")[0].key, "streamable:login"); // "_" is a word char
         assert_eq!(find("https://i.imgur.com/AbCdE12.mp4 ")[0].url, "https://i.imgur.com/AbCdE12.mp4");
         assert_eq!(find("https://i.imgur.com/AbCdE12.mp4x")[0].url, "https://i.imgur.com/AbCdE12");
         assert_eq!(find("https://imgur.com/gallery/AbCdE12")[0].key, "imgur:AbCdE12");
-        assert!(find("https://imgur.com/upload https://imgur.com/AbCdE1234 https://imgur.com/user/x").is_empty());
+        assert_eq!(
+            find("https://imgur.com/upload https://imgur.com/AbCdE1234 https://imgur.com/user/x"),
+            [] as [Link; 0]
+        );
         assert!(find("https://www.instagram.com/share/p/X1").iter().all(|l| l.key == "ig:s:X1"));
         assert_eq!(find("https://www.instagram.com/ana/reel/X1/")[0].key, "ig:X1");
     }
@@ -787,11 +794,11 @@ mod tests {
         let urls: Vec<String> =
             ["https://c/v_720p.mp4", "https://c/v_1080p.mp4", "https://c/other.mp4", "https://c/v_360.mp4"]
                 .iter()
-                .map(|s| s.to_string())
+                .map(ToString::to_string)
                 .collect();
         assert_eq!(best_qualities(&urls), vec!["https://c/v_1080p.mp4", "https://c/other.mp4"]);
         assert_eq!(quality_tokens("a/720_1080p.mp4").len(), 2);
-        assert!(quality_tokens("a/7200.mp4").is_empty());
+        assert_eq!(quality_tokens("a/7200.mp4"), []);
     }
 
     #[test]

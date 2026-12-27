@@ -14,15 +14,15 @@ pub fn display(site: Site) -> String {
 /// name. Only the catch-alls differ from the library's label.
 pub fn folder_name(site: Site) -> &'static str {
     match site {
-        Site::OTHER | Site::OTHER_GALLERY => crate::lang::key("Otros sitios"),
-        Site::EMBED => crate::lang::key("Video embebido"),
+        Site::OTHER | Site::OTHER_GALLERY => lang::key("Otros sitios"),
+        Site::EMBED => lang::key("Video embebido"),
         _ => site.label(),
     }
 }
 
 /// What the user sees as a link's site: its name, or the extractor/category name for catch-alls.
 pub fn label(link: &Link) -> String {
-    link.library_name().map(|s| s.to_string()).unwrap_or_else(|| display(link.site))
+    link.library_name().unwrap_or_else(|| display(link.site))
 }
 
 /// "YouTube dQw4w9WgXcQ": a download in status lines and notifications.
@@ -77,7 +77,7 @@ pub fn path_from(p: &Path, home: &Path, windows: bool) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// "Generic · hls-1080 · m3u8_native · 1920x1080 · 734003200 · https://…" → readable line for "Detalles".
+/// "Generic · hls-1080 · `m3u8_native` · 1920x1080 · 734003200 · https://…" → readable line for "Detalles".
 pub fn found(raw: &str) -> String {
     let f: Vec<&str> = raw.splitn(6, " · ").collect();
     if f.len() < 6 {

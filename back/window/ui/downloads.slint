@@ -4,7 +4,17 @@
 
 import { Theme, Glass, Fonts, Grid } from "theme.slint";
 import { Glyph, GlyphKind } from "glyph.slint";
-import { PillButton, Chip, Choice, Field, Switch, GlassScroll, MenuList, MenuEntry, Ring } from "widgets.slint";
+import {
+    PillButton,
+    Chip,
+    Choice,
+    Field,
+    Switch,
+    GlassScroll,
+    MenuList,
+    MenuEntry,
+    Ring,
+} from "widgets.slint";
 import { JobRow, RowData } from "rows.slint";
 import { NoticeCard } from "notice.slint";
 import { ConfirmSheet, Question } from "confirm.slint";
@@ -33,6 +43,7 @@ component FooterLink inherits Text {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+
     keys := FocusScope {
         focus-on-click: false;
         accessible-role: button;
@@ -46,7 +57,14 @@ component FooterLink inherits Text {
             reject
         }
     }
-    if keys.has-focus: Ring { x: -4px; y: -1px; width: root.width + 8px; height: root.height + 2px; radius: 5px; }
+
+    if keys.has-focus: Ring {
+        x: -4px;
+        y: -1px;
+        width: root.width + 8px;
+        height: root.height + 2px;
+        radius: 5px;
+    }
 }
 
 export component DownloadsWindow inherits Window {
@@ -190,30 +208,47 @@ export component DownloadsWindow inherits Window {
             // ------------------------------------------------ toolbar: the two buttons sit over the rows' columns
             Rectangle {
                 background: Glass.chrome;
-                Rectangle { y: 0; height: 1px; background: Glass.chrome-top; }
-                Rectangle { y: parent.height - 1px; height: 1px; background: Glass.hairline; }
+
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Glass.chrome-top;
+                }
+
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Glass.hairline;
+                }
+
                 HorizontalLayout {
                     padding-top: 12px;
                     padding-left: 14px;
                     padding-bottom: 11px;
                     padding-right: Grid.right-inset;
                     spacing: 12px;
+
                     link := Field {
                         height: 28px;
                         placeholder: @tr("Pega un enlace…");
                         text <=> root.link-text;
                         accepted => { root.submit(); }
                     }
+
                     HorizontalLayout {
                         spacing: Grid.gap;
+
                         PillButton {
-                            width: Grid.button-w; height: 28px;
+                            width: Grid.button-w;
+                            height: 28px;
                             text: @tr("Descargar");
                             primary: true;
                             clicked => { root.submit(); }
                         }
+
                         PillButton {
-                            width: Grid.button-w; height: 28px;
+                            width: Grid.button-w;
+                            height: 28px;
                             text: @tr("Ajustes");
                             glyph: GlyphKind.gear;
                             clicked => { root.open-settings(); }
@@ -226,6 +261,7 @@ export component DownloadsWindow inherits Window {
             Rectangle {
                 background: Glass.band;
                 vertical-stretch: 0;
+
                 VerticalLayout {
                     padding-top: 9px;
                     padding-left: 14px;
@@ -235,6 +271,7 @@ export component DownloadsWindow inherits Window {
                         vertical-stretch: 0;
                         padding-left: 2px;
                         padding-bottom: 4px;
+
                         Text {
                             text: field-message;
                             font-size: Fonts.small;
@@ -243,6 +280,7 @@ export component DownloadsWindow inherits Window {
                     }
                     if has-notice: VerticalLayout {
                         padding-bottom: 8px;
+
                         NoticeCard {
                             tile: notice-tile;
                             headline: notice-headline;
@@ -263,6 +301,7 @@ export component DownloadsWindow inherits Window {
                             if e.text == Key.RightArrow { root.chip-step(1); return accept; }
                             reject
                         }
+
                         HorizontalLayout {
                             spacing: 6px;
                             alignment: start;
@@ -279,6 +318,7 @@ export component DownloadsWindow inherits Window {
                     HorizontalLayout {
                         padding-top: 8px;
                         spacing: 8px;
+
                         search := Field {
                             height: 26px;
                             min-width: 80px;
@@ -291,32 +331,40 @@ export component DownloadsWindow inherits Window {
                             edited => { root.search-edited(); }
                             accepted => { root.search-edited(); }
                         }
+
                         Choice {
-                            width: 150px; height: 26px;
+                            width: 150px;
+                            height: 26px;
                             text: site-text;
                             options: site-options;
                             tip: @tr("Solo un sitio");
                             picked(i) => { root.site-picked(i); }
                         }
+
                         Choice {
-                            width: 160px; height: 26px;
+                            width: 160px;
+                            height: 26px;
                             text: author-text;
                             options: author-options;
                             tip: @tr("Solo un autor (quien subió el video)");
                             picked(i) => { root.author-picked(i); }
                         }
+
                         Choice {
-                            width: 170px; height: 26px;
+                            width: 170px;
+                            height: 26px;
                             text: sort-text;
                             options: sort-options;
                             tip: @tr("Orden de la lista");
                             picked(i) => { root.sort-picked(i); }
                         }
                     }
+
                     if summary != "": HorizontalLayout {
                         vertical-stretch: 0;
                         padding-left: 2px;
                         padding-top: 6px;
+
                         Text {
                             text: summary;
                             font-size: Fonts.small;
@@ -331,6 +379,7 @@ export component DownloadsWindow inherits Window {
             Rectangle {
                 background: Theme.c.row;
                 vertical-stretch: 1;
+
                 list-keys := FocusScope {
                     y: 6px;
                     height: parent.height - 6px;
@@ -345,7 +394,7 @@ export component DownloadsWindow inherits Window {
                     focus-lost => { self.by-key = false; }
                     key-pressed(e) => {
                         if e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift)
-                                || (e.text == Key.Return && e.modifiers.control) {
+                            || (e.text == Key.Return && e.modifiers.control) {
                             root.list-menu();
                             return accept;
                         }
@@ -379,6 +428,7 @@ export component DownloadsWindow inherits Window {
                         }
                         reject
                     }
+
                     scroll := GlassScroll {
                         content-height: rows.length * Grid.row-h;
                         for row[i] in rows: JobRow {
@@ -402,8 +452,12 @@ export component DownloadsWindow inherits Window {
                             }
                         }
                     }
+
                     if self.by-key && self.has-focus: Rectangle {
-                        x: 3px; y: -3px; width: parent.width - 6px; height: parent.height;
+                        x: 3px;
+                        y: -3px;
+                        width: parent.width - 6px;
+                        height: parent.height;
                         border-radius: 6px;
                         border-width: 2px;
                         border-color: Glass.focus;
@@ -423,15 +477,23 @@ export component DownloadsWindow inherits Window {
                 visible: details-open;
                 background: Theme.c.row;
                 height: details-open ? 1px + root.details-view-height + bar.preferred-height : 0px;
-                Rectangle { y: 0; height: 1px; background: Theme.c.separator; }
+
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Theme.c.separator;
+                }
+
                 details-flick := Flickable {
                     y: 1px;
                     height: root.details-view-height;
                     content-height: max(details-input.preferred-height + 12px, self.height);
                     content-width: max(details-input.preferred-width + 16px, self.width);
                     content-y <=> root.details-scroll;
+
                     details-input := TextInput {
-                        x: 8px; y: 6px;
+                        x: 8px;
+                        y: 6px;
                         accessible-label: @tr("Detalles");
                         text: details-text;
                         read-only: true;
@@ -442,6 +504,7 @@ export component DownloadsWindow inherits Window {
                         selection-background-color: Glass.accent.with-alpha(0.35);
                     }
                 }
+
                 bar := HorizontalLayout {
                     y: 1px + root.details-view-height;
                     height: self.preferred-height;
@@ -449,10 +512,12 @@ export component DownloadsWindow inherits Window {
                     padding: 4px;
                     padding-right: 8px;
                     spacing: 8px;
+
                     PillButton {
                         text: @tr("Copiar");
                         clicked => { root.copy-details(); }
                     }
+
                     PillButton {
                         text: @tr("Cerrar");
                         glyph: GlyphKind.cross;
@@ -464,16 +529,29 @@ export component DownloadsWindow inherits Window {
             // ------------------------------------------------ footer
             Rectangle {
                 background: Glass.footer;
-                Rectangle { y: 0; height: 1px; background: Glass.hairline; }
-                Rectangle { y: 1px; height: 1px; background: Glass.footer-light; }
+
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Glass.hairline;
+                }
+
+                Rectangle {
+                    y: 1px;
+                    height: 1px;
+                    background: Glass.footer-light;
+                }
+
                 HorizontalLayout {
                     padding-top: 8px;
                     padding-left: 14px;
                     padding-bottom: 9px;
                     padding-right: 14px;
                     spacing: 0px;
+
                     VerticalLayout {
                         alignment: center;
+
                         Switch {
                             label: @tr("Vigilar portapapeles");
                             on: watching;
@@ -481,12 +559,17 @@ export component DownloadsWindow inherits Window {
                             toggled => { root.toggle-watch(); }
                         }
                     }
-                    Rectangle { width: 6px; }
+
+                    Rectangle {
+                        width: 6px;
+                    }
+
                     FooterLink {
                         text: watch-text;
                         color: watching ? Theme.c.text : Theme.c.secondary;
                         clicked => { root.toggle-watch(); }
                     }
+
                     Text {
                         text: " · ";
                         font-size: Fonts.small;
@@ -502,6 +585,7 @@ export component DownloadsWindow inherits Window {
                         horizontal-stretch: 1;
                         clicked => { root.open-folder(); }
                     }
+
                     HorizontalLayout {
                         padding-left: 10px;
                         horizontal-stretch: 0;
@@ -517,8 +601,10 @@ export component DownloadsWindow inherits Window {
                                 alignment: center;
                                 horizontal-stretch: 0;
                                 padding-right: 3px;
+
                                 Glyph {
-                                    width: 10px; height: 10px;
+                                    width: 10px;
+                                    height: 10px;
                                     kind: action.mark;
                                     ink: Theme.c.secondary;
                                 }
@@ -541,8 +627,10 @@ export component DownloadsWindow inherits Window {
         y: root.menu-y;
         width: row-menu.width;
         height: row-menu.height;
+
         row-menu := MenuList {
-            x: 0; y: 0;
+            x: 0;
+            y: 0;
             min-list-width: 160px;
             entries: root.menu-entries;
             picked(i) => { root.menu-picked(i); menu-popup.close(); }

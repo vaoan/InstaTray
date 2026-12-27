@@ -1,7 +1,7 @@
 //! "Ajustes" (port of SettingsDialog.java): the options set once (folder, clipboard, retries, notifications,
 //! quality, language, theme, login), the cookie files per site and the machine's upkeep (leftovers, tools). Every
 //! control saves what the user picks as a "set" at once; what looks at the machine is asked of the back and
-//! answers later. What it says is settings_view.rs; settings.slint paints it.
+//! answers later. What it says is `settings_view.rs`; settings.slint paints it.
 
 use crate::downloads::entry;
 use crate::remote::Remote;
@@ -63,7 +63,7 @@ pub fn is_open() -> bool {
 
 impl Settings {
     /// Builds the window (not shown). sites: the Calidad tab's (the yt-dlp sites; the previews pass a few).
-    pub fn new(remote: Arc<Remote>, sites: Vec<Site>) -> Result<Rc<Settings>, slint::PlatformError> {
+    pub fn new(remote: &Arc<Remote>, sites: Vec<Site>) -> Result<Rc<Settings>, slint::PlatformError> {
         let ui = SettingsWindow::new()?;
         theme::install(&ui.global::<Theme>(), &ui.global::<Grid>(), remote.prefs().appearance());
         ui.set_app_icon(tiles::app_icon(128));
@@ -104,11 +104,11 @@ impl Settings {
                 });
             }};
         }
-        on!(on_theme_picked, |s, i| s.pick(&APPEARANCES, i, |p, a| p.set_appearance(a)));
-        on!(on_language_picked, |s, i| s.pick(&LANGUAGES, i, |p, c| p.set_language(c)));
-        on!(on_retries_picked, |s, i| s.pick(&RETRIES, i, |p, n| p.set_max_retries(n)));
-        on!(on_delay_picked, |s, i| s.pick(&DELAYS, i, |p, n| p.set_retry_delay_sec(n)));
-        on!(on_quality_picked, |s, i| s.pick(Quality::values(), i, |p, q| p.set_quality(q)));
+        on!(on_theme_picked, |s, i| s.pick(&APPEARANCES, i, super::prefs::Prefs::set_appearance));
+        on!(on_language_picked, |s, i| s.pick(&LANGUAGES, i, super::prefs::Prefs::set_language));
+        on!(on_retries_picked, |s, i| s.pick(&RETRIES, i, super::prefs::Prefs::set_max_retries));
+        on!(on_delay_picked, |s, i| s.pick(&DELAYS, i, super::prefs::Prefs::set_retry_delay_sec));
+        on!(on_quality_picked, |s, i| s.pick(Quality::values(), i, super::prefs::Prefs::set_quality));
         on!(on_site_quality_picked, |s, row, i| {
             let site = s.st.borrow().sites.get(row as usize).copied();
             if let (Some(site), Some(q)) = (site, sv::site_picks().get(i as usize)) {
@@ -183,7 +183,7 @@ impl Settings {
             with(|s| {
                 s.ui.set_cookies_summary(text.into());
                 s.fit();
-            })
+            });
         });
         self.refresh_rows();
         self.remote.missing_tools(|missing| {
@@ -192,7 +192,7 @@ impl Settings {
                     s.ui.set_tools_text(sv::tools_text(&missing).into()); // an install keeps its progress line
                     s.fit();
                 }
-            })
+            });
         });
     }
 
@@ -381,7 +381,7 @@ impl Settings {
                         s.ui.set_clean_help(format!("{text}{note}").into());
                         s.ui.set_clean_enabled(true);
                         s.fit();
-                    })
+                    });
                 });
             }),
         );
@@ -395,18 +395,18 @@ impl Settings {
                 with(|s| {
                     s.ui.set_tools_text(line.into());
                     s.fit();
-                })
+                });
             },
             || {
                 with(|s| {
                     s.st.borrow_mut().installing = false;
                     s.ui.set_install_enabled(true);
-                })
+                });
             },
         );
     }
 
-    /// The yes/no sheet; yes_default false = Enter answers No (questions that delete files).
+    /// The yes/no sheet; `yes_default` false = Enter answers No (questions that delete files).
     fn confirm(&self, question: crate::Question, yes_default: bool, answer: Answer) {
         self.st.borrow_mut().answer = Some(answer);
         self.ui.set_confirm_question(question);
@@ -414,7 +414,7 @@ impl Settings {
         self.ui.set_confirm_open(true);
     }
 
-    /// pack(), never taller than the screen (the General tab then scrolls).
+    /// `pack()`, never taller than the screen (the General tab then scrolls).
     pub fn fit(&self) {
         if !self.ui.window().is_visible() {
             return;

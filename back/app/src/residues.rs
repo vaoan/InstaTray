@@ -1,10 +1,10 @@
 //! Which files "Limpiar residuos" may delete, and deleting them. Pure: the folders, the running download and the
 //! time come in a Context, so the tests check it on a fake tree. The rule is narrow on purpose (user: "que borra lo
 //! que debe y nada extra"): only regular files, never through a symbolic link, never a folder; in the videos folder
-//! and the app's own per-site subfolders only the names the tools leave while working (fetch::is_leftover), and not
+//! and the app's own per-site subfolders only the names the tools leave while working (`fetch::is_leftover`), and not
 //! at all when the videos folder is a general one; in the temporary folder only the app's cookie copies; in the
 //! hidden "Ver" folder its links; while a download runs none of its files, no leftover written in the last
-//! RECENT_MS, no cookie copy newer than its start. (Port of Residues.java.)
+//! `RECENT_MS`, no cookie copy newer than its start. (Port of Residues.java.)
 
 use instatray_engine::fetch;
 use std::collections::HashSet;
@@ -26,7 +26,7 @@ pub struct Context {
     pub now: i64,
 }
 
-/// Absolute and without "." / ".." (Java's toAbsolutePath().normalize(): no symbolic links resolved).
+/// Absolute and without "." / ".." (Java's `toAbsolutePath().normalize()`: no symbolic links resolved).
 pub fn normalize(p: &Path) -> PathBuf {
     let abs = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
     let mut out = PathBuf::new();

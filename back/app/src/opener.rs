@@ -6,7 +6,7 @@ use crate::proc;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// Hidden folder of hard links for "Ver" (see playable_path); emptied on every use.
+/// Hidden folder of hard links for "Ver" (see `playable_path`); emptied on every use.
 pub fn play_dir() -> PathBuf {
     platform::home().join("Movies").join(".InstaTray-play")
 }
@@ -16,7 +16,7 @@ pub fn reveal(file: &Path) {
     proc::start(&platform::reveal_command(platform::WINDOWS, &file.to_string_lossy()), &[]);
 }
 
-/// A file path or a web address. On macOS a file goes through playable_path, off the calling thread.
+/// A file path or a web address. On macOS a file goes through `playable_path`, off the calling thread.
 pub fn open(target: &str) {
     if platform::WINDOWS {
         shell_open(target);
@@ -72,7 +72,7 @@ fn run_open(target: &str) {
     proc::start(&platform::open_command(false, target), &[]);
 }
 
-/// Windows: a file or folder opens with its default app, anything else goes to the browser (ShellExecute:
+/// Windows: a file or folder opens with its default app, anything else goes to the browser (`ShellExecute`:
 /// "cmd /c start" would read & in a web address as a command separator).
 #[cfg(windows)]
 fn shell_open(target: &str) {
@@ -81,7 +81,14 @@ fn shell_open(target: &str) {
     let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
     let (verb, file) = (wide("open"), wide(target));
     let r = unsafe {
-        ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL)
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
     };
     if (r as isize) <= 32 {
         crate::log::write(format!("ERROR opening {target}: {}", r as isize));

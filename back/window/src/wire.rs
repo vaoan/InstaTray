@@ -22,7 +22,7 @@ pub struct Job {
     pub status: Status,
     /// 0–100, -1 unknown.
     pub percent: i32,
-    /// Spanish (or the language it was made in); shown through lang::t.
+    /// Spanish (or the language it was made in); shown through `lang::t`.
     pub message: String,
     pub files: Vec<String>,
     /// The pasted page an embedded video came from ("" none).
@@ -181,7 +181,7 @@ pub fn inspection(m: &Obj) -> Inspection {
 }
 
 pub fn audio(m: &Obj) -> AudioResult {
-    use AudioOutcome::*;
+    use AudioOutcome::{ALREADY_THERE, FAILED, NO_AUDIO, NO_FFMPEG, NO_FILE, SAVED};
     let outcome = [SAVED, ALREADY_THERE, NO_AUDIO, NO_FFMPEG, NO_FILE, FAILED]
         .into_iter()
         .find(|o| o.name() == str_or(m, "outcome", ""))
@@ -219,11 +219,9 @@ pub fn cookie_rows(m: &Obj) -> Vec<CookieRow> {
 }
 
 pub fn autostart(m: &Obj) -> autostart::Status {
-    use autostart::State::*;
-    let state = [OFF, ON, OTHER, UNAVAILABLE]
-        .into_iter()
-        .find(|s| s.name() == str_or(m, "state", ""))
-        .unwrap_or(UNAVAILABLE);
+    use autostart::State::{OFF, ON, OTHER, UNAVAILABLE};
+    let state =
+        [OFF, ON, OTHER, UNAVAILABLE].into_iter().find(|s| s.name() == str_or(m, "state", "")).unwrap_or(UNAVAILABLE);
     autostart::Status { state, other: str_or(m, "other", "").into() }
 }
 
@@ -254,9 +252,11 @@ mod tests {
 
     #[test]
     fn reads_a_row_and_updates_it() {
-        let m = instatray::wire::obj(json!({"id":17,"created":5,"site":"YOUTUBE","key":"yt:abc","url":"https://youtu.be/abc",
+        let m = instatray::wire::obj(
+            json!({"id":17,"created":5,"site":"YOUTUBE","key":"yt:abc","url":"https://youtu.be/abc",
             "status":"DOWNLOADING","percent":45,"message":"","files":["/v/x.mp4"],"page":"","attempt":1,"title":"Pan",
-            "published":"20261220","author":"horse dentist","speed":"2.1 MB/s","eta":"0:12","bytes":-1,"missing":false,"notBefore":0}));
+            "published":"20261220","author":"horse dentist","speed":"2.1 MB/s","eta":"0:12","bytes":-1,"missing":false,"notBefore":0}),
+        );
         let mut j = Job::read(&m).unwrap();
         assert_eq!((j.id, j.status, j.percent, j.attempt), (17, Status::DOWNLOADING, 45, 1));
         assert!(j.has_author() && j.has_published());
@@ -268,25 +268,37 @@ mod tests {
 
     #[test]
     fn reads_the_other_shapes() {
-        let n = notice(Some(&json!({"kind":"ALREADY_DONE","links":[{"site":"TIKTOK","key":"tt:1","url":"u"},{"site":"?"}]})));
+        let n = notice(Some(
+            &json!({"kind":"ALREADY_DONE","links":[{"site":"TIKTOK","key":"tt:1","url":"u"},{"site":"?"}]}),
+        ));
         let n = n.unwrap();
         assert_eq!((n.kind, n.links.len()), (NoticeKind::ALREADY_DONE, 1));
         assert!(notice(Some(&json!({"kind":"NEW","links":[{"site":"X","key":"x:1","url":"u"}]}))).is_none());
         assert!(notice(Some(&Value::Null)).is_none());
-        let f = Filtered::read(&instatray::wire::obj(json!({"shown":[3,1],"counts":{"ALL":2,"FAILED":1},"summary":"s",
-            "sites":[{"site":"X","count":2},{"site":"?","count":1}],"authors":[{"name":"a","count":1},{"name":"","count":4}]})));
+        let f = Filtered::read(&instatray::wire::obj(
+            json!({"shown":[3,1],"counts":{"ALL":2,"FAILED":1},"summary":"s",
+            "sites":[{"site":"X","count":2},{"site":"?","count":1}],"authors":[{"name":"a","count":1},{"name":"","count":4}]}),
+        ));
         assert_eq!(f.shown, vec![3, 1]);
         assert_eq!((f.count(Filter::ALL), f.count(Filter::DONE)), (2, 0));
         assert_eq!(f.sites, vec![(Site::X, 2)]);
         assert_eq!(f.authors, vec![("a".to_string(), 1)]);
-        let a = audio(&instatray::wire::obj(json!({"outcome":"SAVED","file":"/a.m4a","codec":"aac","encoder":"copy","tried":1})));
+        let a = audio(&instatray::wire::obj(
+            json!({"outcome":"SAVED","file":"/a.m4a","codec":"aac","encoder":"copy","tried":1}),
+        ));
         assert_eq!(a.outcome, AudioOutcome::SAVED);
         assert_eq!(audio(&Obj::new()).outcome, AudioOutcome::FAILED);
-        let i = inspection(&instatray::wire::obj(json!({"file":"/v.mp4","exists":true,"fileHeight":1080,"setting":"P720",
+        let i =
+            inspection(&instatray::wire::obj(json!({"file":"/v.mp4","exists":true,"fileHeight":1080,"setting":"P720",
             "ownSetting":true,"plannedHeight":720,"original":false})));
         assert!(i.can_redownload());
-        assert_eq!(autostart(&instatray::wire::obj(json!({"state":"OTHER","other":"/x"}))).state, autostart::State::OTHER);
-        let rows = cookie_rows(&instatray::wire::obj(json!({"rows":[{"site":"X","name":"X","file":null,"chosen":false,"on":false}]})));
+        assert_eq!(
+            autostart(&instatray::wire::obj(json!({"state":"OTHER","other":"/x"}))).state,
+            autostart::State::OTHER
+        );
+        let rows = cookie_rows(&instatray::wire::obj(
+            json!({"rows":[{"site":"X","name":"X","file":null,"chosen":false,"on":false}]}),
+        ));
         assert_eq!(rows.len(), 1);
         assert!(!rows[0].on && rows[0].file.is_none());
         let r = residue(&instatray::wire::obj(json!({"files":["/a.part"],"bytes":3,"folderUnreadable":true})));

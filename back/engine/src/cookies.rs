@@ -1,4 +1,4 @@
-//! Netscape cookie files (browser exports such as "www.youtube.com_cookies.txt") in a folder of the caller's choice:
+//! Netscape cookie files (browser exports such as "`www.youtube.com_cookies.txt`") in a folder of the caller's choice:
 //! which one belongs to a site, and writing a copy that holds only one site's cookies (a tool never gets a whole
 //! browser's sessions, and the original is never rewritten). Cookie values are never logged or returned.
 
@@ -64,7 +64,7 @@ pub fn domains_for(link: &Link) -> Vec<String> {
     if link.site.is_catch_all() {
         vec![links::base_domain(&links::host(&link.url))]
     } else {
-        link.site.domains().iter().map(|d| d.to_string()).collect()
+        link.site.domains().iter().map(ToString::to_string).collect()
     }
 }
 
@@ -129,6 +129,10 @@ fn cookie_files(dir: &Path) -> Option<Vec<PathBuf>> {
         let name = entry.file_name().to_string_lossy().to_string();
         // Java's glob "*.txt" ignores case on Windows only; then "cookie" in the lower-case name
         let lower = name.to_lowercase();
+        #[expect(
+            clippy::case_sensitive_file_extension_comparisons,
+            reason = "Java's glob: case matters except on Windows"
+        )]
         let txt = if cfg!(windows) { lower.ends_with(".txt") } else { name.ends_with(".txt") };
         if txt && lower.contains("cookie") {
             files.push((modified_time(&p), p));
@@ -144,13 +148,10 @@ fn lower_name(p: &Path) -> String {
 
 /// Milliseconds since the epoch (Java compares `toMillis()`), 0 when unknown.
 fn modified_time(p: &Path) -> i128 {
-    fs::metadata(p)
-        .and_then(|m| m.modified())
-        .map(|t| match t.duration_since(UNIX_EPOCH) {
-            Ok(d) => d.as_millis() as i128,
-            Err(e) => -(e.duration().as_millis() as i128),
-        })
-        .unwrap_or(0)
+    fs::metadata(p).and_then(|m| m.modified()).map_or(0, |t| match t.duration_since(UNIX_EPOCH) {
+        Ok(d) => d.as_millis() as i128,
+        Err(e) => -(e.duration().as_millis() as i128),
+    })
 }
 
 #[cfg(test)]
@@ -177,7 +178,7 @@ mod tests {
     }
 
     fn read_lines(p: &Path) -> Vec<String> {
-        jre::lines(&fs::read_to_string(p).unwrap()).iter().map(|s| s.to_string()).collect()
+        jre::lines(&fs::read_to_string(p).unwrap()).iter().map(ToString::to_string).collect()
     }
 
     // CookiesTest.java

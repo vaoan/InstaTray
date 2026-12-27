@@ -287,8 +287,8 @@ reason constants mapped in `queue.rs` `reason_text`).
   `security import … -T /usr/bin/codesign`.
 - Quit the running copy first: `pkill -f instatray-back` (only when control `queue` answers exactly `running`).
 - Rust: rustup's toolchain (`export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`; build.sh/test.sh find it), workspace
-  `back/` = `engine`, `app`, `icon`, `window`. `cargo test --workspace` and `cargo clippy --workspace --all-targets` (also with
-  `--target x86_64-pc-windows-gnu`) clean before committing; test.sh runs the tests. `[profile.dev]` = `debug =
+  `back/` = `engine`, `app`, `icon`, `window`. test.sh runs fmt, clippy (both targets), the tests
+  and coverage (see "Code health"). `[profile.dev]` = `debug =
   "line-tables-only"`, dependencies without debug info (full debug info filled the disk once: 7 GB).
 - Java (JDK 21, Homebrew openjdk) is only for developing `core/` and running test.sh's Java part; the app needs none.
 
@@ -411,6 +411,21 @@ sea posible sin comprometer la ram". Keep all of this when adding UI:
   pass it (accent fills #0071E3 / #0A6FE0 for that). Targets ≥ 24 px. State never by colour alone. Reduce motion
   (macOS setting / Windows animations off) read once per show → no shimmer/sweep timer.
 - Previews (`--preview DIR`, `INSTATRAY_PREVIEW_ONLY=part`) also open popups and press keys: check popups there.
+
+## Code health (user asked, 2026-12-26: linters, formatters, pedantic, tests; test.sh enforces all of it)
+`./test.sh` must exit 0 before committing; each failing step prints `FAIL <step>` (missing tool = `SKIP`).
+- Format: `cargo fmt --all` (`back/rustfmt.toml`: 120 cols, small heuristics Max, stable options only) and
+  `slint-lsp format -i back/window/ui/*.slint` (slint-lsp 1.19.1 in `~/.cargo/bin`; test.sh diffs its output).
+- Clippy pedantic + rust `unsafe_op_in_unsafe_fn`/`unused_qualifications`, `-D warnings`, macOS and
+  x86_64-pc-windows-gnu. Fix warnings for real; the workspace allow list (`back/Cargo.toml`) is short and each line
+  says why. A local exception is `#[expect(lint, reason = "…")]`, never a bare allow. Product names for
+  doc_markdown go in `back/clippy.toml`.
+- UI tests: `window/src/ui_tests.rs` drives the real windows headless (`i-slint-backend-testing`, `Remote::offline`
+  recording requests; elements found by accessible label); `window/tests/channel.rs` runs `Remote` ↔ the real
+  `BackLink`. A new window behaviour gets a test there. Slint debug info is on in debug builds only (`build.rs`).
+- Coverage: cargo-llvm-cov, floor `COVERAGE_FLOOR` in test.sh (78 % lines; 79.5 % reached 2026-12-26). Raise it
+  with new tests, never lower it to pass. Queue tests use fake tools through `DownloadQueue::use_tools`.
+  `back/target/llvm-cov-target` (~2 GB) is regenerable; delete it when the disk is tight.
 
 ## Idle cost (user: "que apenas se sienta en RAM y CPU")
 Measured idle, window closed, 2026-12-26: Rust back **5.5 MB physical footprint**, 7 threads, 0 % CPU (the Java back

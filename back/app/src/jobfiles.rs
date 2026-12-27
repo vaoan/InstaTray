@@ -1,4 +1,4 @@
-//! The Acciones window's questions about one download's file (ActionsHost), each on a thread of its own.
+//! The Acciones window's questions about one download's file (`ActionsHost`), each on a thread of its own.
 //! (Port of JobFiles.java.)
 
 use crate::audio;
@@ -86,13 +86,21 @@ impl ActionsHost for JobFiles {
             .name("extract-sound".into())
             .spawn(move || {
                 let file = first_file(&job);
-                let result = audio::run(file.as_deref(), toolsetup::find_bin("ffmpeg").as_deref(), &toolsetup::tool_environment());
+                let result = audio::run(
+                    file.as_deref(),
+                    toolsetup::find_bin("ffmpeg").as_deref(),
+                    &toolsetup::tool_environment(),
+                );
                 crate::log::write(format!(
                     "Extract sound {}: {} {} -> {} ({}, {} tried)",
                     job.link.key,
                     result.outcome.name(),
                     result.codec,
-                    result.file.as_ref().and_then(|f| f.file_name()).map_or("-".into(), |n| n.to_string_lossy().into_owned()),
+                    result
+                        .file
+                        .as_ref()
+                        .and_then(|f| f.file_name())
+                        .map_or("-".into(), |n| n.to_string_lossy().into_owned()),
                     result.encoder,
                     result.tried
                 ));

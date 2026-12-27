@@ -33,7 +33,7 @@ impl Prefs {
     }
 
     fn flag(&self, key: &str, default: bool) -> bool {
-        self.get(key).map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(default)
+        self.get(key).map_or(default, |v| v.eq_ignore_ascii_case("true"))
     }
 
     fn number(&self, key: &str, default: u32) -> u32 {
@@ -126,7 +126,7 @@ impl Prefs {
 
     /// The videos folder (the back always sends it; its default when it didn't).
     pub fn videos_dir(&self) -> PathBuf {
-        self.get("videosDir").map(PathBuf::from).unwrap_or_else(instatray::platform::default_videos_dir)
+        self.get("videosDir").map_or_else(instatray::platform::default_videos_dir, PathBuf::from)
     }
 
     pub fn set_videos_dir(&self, dir: &std::path::Path) {
@@ -248,7 +248,15 @@ mod tests {
         assert_eq!(p.appearance(), Appearance::Dark);
         assert_eq!(
             *sent.lock().unwrap(),
-            ["site.KICK=off", "quality.YOUTUBE=P720", "maxRetries=4", "appearance=dark", "language=en", "site.KICK=null", "quality.YOUTUBE=null"]
+            [
+                "site.KICK=off",
+                "quality.YOUTUBE=P720",
+                "maxRetries=4",
+                "appearance=dark",
+                "language=en",
+                "site.KICK=null",
+                "quality.YOUTUBE=null"
+            ]
         );
         assert!(p.quality_sites().contains(&Site::YOUTUBE) && !p.quality_sites().contains(&Site::PIXIV));
     }

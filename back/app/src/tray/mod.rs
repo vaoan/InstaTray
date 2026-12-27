@@ -1,6 +1,6 @@
 //! The menu-bar / notification-area item: icon, menu, status line, badge, tooltip, notifications. (Port of
 //! TrayUi.java.) The menu is a plain model here; a backend shows it: macOS = the native helper InstaTrayBar
-//! (Swift), Windows = Shell_NotifyIcon. Both also give the clipboard.
+//! (Swift), Windows = `Shell_NotifyIcon`. Both also give the clipboard.
 
 #[cfg(not(windows))]
 mod mac;
@@ -14,6 +14,7 @@ use crate::prefs::Prefs;
 use instatray_engine::Site;
 use instatray_icon::{Palette, TRAY_PX};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -56,7 +57,11 @@ pub trait Clipboard: Send + Sync {
 pub enum Line {
     Separator,
     /// checked: None = a plain item.
-    Item { label: String, enabled: bool, checked: Option<bool> },
+    Item {
+        label: String,
+        enabled: bool,
+        checked: Option<bool>,
+    },
 }
 
 /// What a backend does. Calls may come from any thread.
@@ -129,13 +134,21 @@ impl TrayUi {
         let entries = vec![
             Entry::Status,
             Entry::Separator,
-            Entry::Check { key: lang::key("Vigilar portapapeles"), on: true, toggle: Arc::new(move |on| p1.set_watching(on)) },
+            Entry::Check {
+                key: lang::key("Vigilar portapapeles"),
+                on: true,
+                toggle: Arc::new(move |on| p1.set_watching(on)),
+            },
             Entry::Check {
                 key: lang::key("Avisar si una descarga falla"),
                 on: prefs.notifications(),
                 toggle: Arc::new(move |on| p2.set_notifications(on)),
             },
-            Entry::Item { key: lang::key("Descargar enlace copiado ahora"), action: actions.download_copied, enabled: true },
+            Entry::Item {
+                key: lang::key("Descargar enlace copiado ahora"),
+                action: actions.download_copied,
+                enabled: true,
+            },
             Entry::Item { key: lang::key("Mostrar ventana"), action: actions.show_window, enabled: true },
             Entry::Item { key: lang::key("Cerrar interfaz"), action: actions.close_front, enabled: false },
             Entry::Separator,
@@ -151,7 +164,7 @@ impl TrayUi {
                 key: lang::key("Ver registro"),
                 action: Arc::new(|| {
                     if let Some(f) = crate::log::file() {
-                        crate::opener::open_path(&f)
+                        crate::opener::open_path(&f);
                     }
                 }),
                 enabled: true,
@@ -178,7 +191,12 @@ impl TrayUi {
 
     /// Puts the icon up. Must run on the main thread; on Windows it then runs the message loop and never returns.
     /// `ready` runs once the backend is there (the clipboard can be read).
-    pub fn run(self: &Arc<Self>, source: Arc<dyn Source>, ready: impl FnOnce() + Send + 'static, on_clip: impl Fn() + Send + Sync + 'static) {
+    pub fn run(
+        self: &Arc<Self>,
+        source: Arc<dyn Source>,
+        ready: impl FnOnce() + Send + 'static,
+        on_clip: impl Fn() + Send + Sync + 'static,
+    ) {
         let _ = self.source.set(source);
         self.follow_prefs();
         let me = self.clone();
@@ -219,9 +237,9 @@ impl TrayUi {
     }
 
     fn install(&self, backend: Arc<dyn Backend>) {
-        let _ = self.backend.set(backend.clone());
         backend.set_icon(&instatray_icon::render_tray_arrow(TRAY_PX), !crate::platform::WINDOWS);
         backend.set_tooltip("InstaTray");
+        let _ = self.backend.set(backend);
         self.sync_menu();
     }
 
@@ -287,6 +305,7 @@ impl TrayUi {
         };
         if let Some(a) = action {
             self.sync_menu(); // a toggled check mark shows at once
+
             // off the reader / message-loop thread: an action may take a while (quit waits for nothing, but
             // "Descargar enlace copiado ahora" reads the clipboard through the very helper this thread reads)
             std::thread::spawn(a);
@@ -298,7 +317,10 @@ impl TrayUi {
         let Some(b) = self.backend.get() else { return };
         let lines = {
             let mut s = self.st.lock().unwrap();
-            let status = lang::format(&t(&s.status_key), &s.status_args.iter().map(|a| a as &dyn std::fmt::Display).collect::<Vec<_>>());
+            let status = lang::format(
+                &t(&s.status_key),
+                &s.status_args.iter().map(|a| a as &dyn std::fmt::Display).collect::<Vec<_>>(),
+            );
             let lines: Vec<Line> = s
                 .entries
                 .iter()
@@ -312,7 +334,7 @@ impl TrayUi {
             if lines == s.last_menu {
                 return;
             }
-            s.last_menu = lines.clone();
+            s.last_menu.clone_from(&lines);
             lines
         };
         b.set_menu(&lines);
@@ -332,7 +354,7 @@ impl TrayUi {
     }
 
     /// "YouTube · Me at the zoo — 45% · 2.1 MB/s · quedan 0:12 · +2 en cola"
-    fn tooltip(&self, src: &dyn Source, pending: usize) -> String {
+    fn tooltip(src: &dyn Source, pending: usize) -> String {
         if src.is_paused() && pending > 0 {
             return if pending == 1 {
                 t("InstaTray — cola en pausa, 1 pendiente")
@@ -354,21 +376,25 @@ impl TrayUi {
         let s = j.snapshot();
         let mut sb = names::label(&j.link);
         if !s.title.trim().is_empty() {
-            sb += &format!(" · {}", names::shorten(&s.title, 50));
+            _ = write!(sb, " · {}", names::shorten(&s.title, 50));
         }
         sb += " — ";
-        sb += &if s.percent >= 0 { format!("{}%", s.percent) } else { t("preparando…") };
+        if s.percent >= 0 {
+            _ = write!(sb, "{}%", s.percent);
+        } else {
+            sb += &t("preparando…");
+        }
         if !s.speed.trim().is_empty() {
-            sb += &format!(" · {}", s.speed);
+            _ = write!(sb, " · {}", s.speed);
         }
         if !s.eta.trim().is_empty() {
-            sb += &format!(" · {}", lang::f("quedan %s", &[&s.eta]));
+            _ = write!(sb, " · {}", lang::f("quedan %s", &[&s.eta]));
         }
         if pending > 1 {
-            sb += &format!(" · {}", lang::f("+%d en cola", &[&(pending - 1)]));
+            _ = write!(sb, " · {}", lang::f("+%d en cola", &[&(pending - 1)]));
         }
         if s.attempt > 0 {
-            sb += &format!(" · {}", lang::f("reintento %d", &[&s.attempt]));
+            _ = write!(sb, " · {}", lang::f("reintento %d", &[&s.attempt]));
         }
         sb
     }
@@ -435,12 +461,12 @@ impl Ui for TrayUi {
         } else {
             self.icon(&key, || instatray_icon::render(TRAY_PX, palette, badge.as_deref(), level))
         };
-        let tip = self.tooltip(src.as_ref(), pending);
+        let tip = Self::tooltip(src.as_ref(), pending);
         let changed = {
             let mut s = self.st.lock().unwrap();
             let changed = s.last_icon_key != key;
-            s.last_icon_key = key.clone();
-            s.last_tooltip = tip.clone();
+            s.last_icon_key.clone_from(&key);
+            s.last_tooltip.clone_from(&tip);
             s.last_tooltip_at = Some(Instant::now());
             changed
         };
@@ -459,15 +485,244 @@ impl Ui for TrayUi {
                 return;
             }
         }
-        let tip = self.tooltip(src.as_ref(), src.pending_count());
+        let tip = Self::tooltip(src.as_ref(), src.pending_count());
         {
             let mut s = self.st.lock().unwrap();
             if tip == s.last_tooltip {
                 return;
             }
-            s.last_tooltip = tip.clone();
+            s.last_tooltip.clone_from(&tip);
             s.last_tooltip_at = Some(Instant::now());
         }
         b.set_tooltip(&tip);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::job::{Job, Status};
+    use instatray_engine::Link;
+
+    /// A backend that remembers what it was given.
+    #[derive(Default)]
+    struct Recorder {
+        icons: Mutex<Vec<bool>>,
+        tips: Mutex<Vec<String>>,
+        menus: Mutex<Vec<Vec<Line>>>,
+        notes: Mutex<Vec<String>>,
+    }
+
+    impl Backend for Recorder {
+        fn set_icon(&self, _: &[u8], template: bool) {
+            self.icons.lock().unwrap().push(template);
+        }
+        fn set_tooltip(&self, text: &str) {
+            self.tips.lock().unwrap().push(text.into());
+        }
+        fn set_menu(&self, lines: &[Line]) {
+            self.menus.lock().unwrap().push(lines.to_vec());
+        }
+        fn toggle_menu(&self) -> bool {
+            true
+        }
+        fn notify(&self, title: &str, text: &str) {
+            self.notes.lock().unwrap().push(format!("{title}: {text}"));
+        }
+        fn clipboard(&self) -> Arc<dyn Clipboard> {
+            unreachable!("not read here")
+        }
+    }
+
+    #[derive(Default)]
+    struct Queue {
+        pending: usize,
+        current: Option<JobRef>,
+        paused: bool,
+        busy: bool,
+    }
+
+    impl Source for Queue {
+        fn pending_count(&self) -> usize {
+            self.pending
+        }
+        fn active_site(&self) -> Option<Site> {
+            self.current.as_ref().map(|j| j.link.site)
+        }
+        fn active_percent(&self) -> i32 {
+            self.current.as_ref().map_or(-1, |j| j.state().percent)
+        }
+        fn current(&self) -> Option<JobRef> {
+            self.current.clone()
+        }
+        fn is_paused(&self) -> bool {
+            self.paused
+        }
+        fn tools_busy(&self) -> bool {
+            self.busy
+        }
+    }
+
+    /// The menu actions that ran, by name.
+    type Ran = Arc<Mutex<Vec<&'static str>>>;
+
+    fn tray() -> (Arc<TrayUi>, Arc<Recorder>, Ran) {
+        crate::log::to(None);
+        let done = Arc::new(Mutex::new(Vec::new()));
+        let act = |name: &'static str| -> Action {
+            let d = done.clone();
+            Arc::new(move || d.lock().unwrap().push(name))
+        };
+        let actions = Actions {
+            show_window: act("show"),
+            download_copied: act("copied"),
+            close_front: act("close"),
+            quit: act("quit"),
+        };
+        let tray = TrayUi::new(Arc::new(Prefs::memory(crate::settings::Props::new())), actions);
+        tray.follow_prefs();
+        let backend = Arc::new(Recorder::default());
+        tray.install(backend.clone());
+        (tray, backend, done)
+    }
+
+    fn labels(menu: &[Line]) -> Vec<String> {
+        menu.iter()
+            .map(|l| match l {
+                Line::Separator => "—".into(),
+                Line::Item { label, enabled, checked } => {
+                    let mark = match checked {
+                        Some(true) => "[x] ",
+                        Some(false) => "[ ] ",
+                        None => "",
+                    };
+                    format!("{mark}{label}{}", if *enabled { "" } else { " (off)" })
+                }
+            })
+            .collect()
+    }
+
+    fn last_menu(b: &Recorder) -> Vec<String> {
+        labels(b.menus.lock().unwrap().last().expect("a menu"))
+    }
+
+    fn wait_until(what: &str, f: impl Fn() -> bool) {
+        for _ in 0..300 {
+            if f() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    #[test]
+    fn the_menu_and_what_it_does() {
+        let (tray, b, done) = tray();
+        assert_eq!(b.icons.lock().unwrap().as_slice(), [!crate::platform::WINDOWS], "the arrow, tinted on macOS");
+        assert_eq!(
+            last_menu(&b),
+            [
+                "Listo — copia un enlace de video (off)",
+                "—",
+                "[x] Vigilar portapapeles",
+                "[x] Avisar si una descarga falla",
+                "Descargar enlace copiado ahora",
+                "Mostrar ventana",
+                "Cerrar interfaz (off)",
+                "—",
+                "Abrir carpeta de videos",
+                "Ver registro",
+                "—",
+                "Salir del todo",
+            ]
+        );
+        tray.front_connected(true);
+        assert_eq!(last_menu(&b)[6], "Cerrar interfaz");
+        tray.activate(6);
+        tray.activate(4);
+        tray.activate(0); // the status line does nothing
+        wait_until("the actions", || done.lock().unwrap().len() == 2);
+
+        // the watcher's switch: the choice changes, and the idle line says what to do instead
+        tray.activate(WATCH);
+        wait_until("watching off", || !tray.prefs.is_watching());
+        wait_until("the menu follows", || last_menu(&b)[2] == "[ ] Vigilar portapapeles");
+        tray.status_idle();
+        assert_eq!(last_menu(&b)[0], "Listo — pega un enlace en la ventana (off)");
+        // flipped elsewhere (the window): the menu follows too
+        tray.prefs.set_notifications(false);
+        assert_eq!(last_menu(&b)[3], "[ ] Avisar si una descarga falla");
+        let menus = b.menus.lock().unwrap().len();
+        tray.prefs.set_notifications(false);
+        assert_eq!(b.menus.lock().unwrap().len(), menus, "an unchanged menu is not sent again");
+
+        tray.status("Ya descargado: %s %s", &["YouTube".into(), "abc".into()]);
+        assert_eq!(last_menu(&b)[0], "Ya descargado: YouTube abc (off)");
+        assert!(tray.toggle_menu());
+    }
+
+    #[test]
+    fn notifications_only_when_wanted() {
+        let (tray, b, _) = tray();
+        tray.notify("Falló", "YouTube abc");
+        tray.prefs.set_notifications(false);
+        tray.notify("Falló", "otra");
+        assert_eq!(b.notes.lock().unwrap().as_slice(), ["Falló: YouTube abc"]);
+    }
+
+    #[test]
+    fn tooltip_says_what_is_going_on() {
+        let tip = |q: &Queue| TrayUi::tooltip(q, q.pending);
+        assert_eq!(tip(&Queue::default()), "InstaTray — sin descargas");
+        assert_eq!(
+            tip(&Queue { paused: true, pending: 1, ..Queue::default() }),
+            "InstaTray — cola en pausa, 1 pendiente"
+        );
+        assert_eq!(
+            tip(&Queue { paused: true, pending: 3, ..Queue::default() }),
+            "InstaTray — cola en pausa, 3 pendientes"
+        );
+        assert_eq!(tip(&Queue { pending: 2, ..Queue::default() }), "InstaTray — 2 en cola");
+        assert_eq!(
+            tip(&Queue { pending: 2, busy: true, ..Queue::default() }),
+            "InstaTray — 2 en cola, actualizando herramientas"
+        );
+        let j = Job::new(Link::new(Site::YOUTUBE, "yt:abc".into(), "https://youtu.be/abc".into()), 0);
+        {
+            let mut s = j.state();
+            s.status = Status::DOWNLOADING;
+            s.percent = -1;
+        }
+        let q = Queue { pending: 1, current: Some(j.clone()), ..Queue::default() };
+        assert_eq!(tip(&q), "YouTube — preparando…");
+        {
+            let mut s = j.state();
+            s.title = "Me at the zoo".into();
+            s.percent = 45;
+            s.speed = "2.1 MB/s".into();
+            s.eta = "0:12".into();
+            s.attempt = 1;
+        }
+        let q = Queue { pending: 3, current: Some(j), ..Queue::default() };
+        assert_eq!(tip(&q), "YouTube · Me at the zoo — 45% · 2.1 MB/s · quedan 0:12 · +2 en cola · reintento 1");
+    }
+
+    #[test]
+    fn icon_and_badge_follow_the_queue() {
+        let (tray, b, _) = tray();
+        let j = Job::new(Link::new(Site::YOUTUBE, "yt:abc".into(), "https://youtu.be/abc".into()), 0);
+        j.state().status = Status::DOWNLOADING;
+        j.state().percent = 47;
+        let _ = tray.source.set(Arc::new(Queue { pending: 1, current: Some(j), ..Queue::default() }));
+        tray.refresh();
+        assert_eq!(tray.st.lock().unwrap().last_icon_key, "YOUTUBE:47%:45", "one download: its percentage");
+        assert_eq!(b.icons.lock().unwrap().last(), Some(&false), "a site tile is never tinted");
+        assert!(tray.last_tooltip().contains("47%"));
+        let icons = b.icons.lock().unwrap().len();
+        tray.refresh();
+        assert_eq!(b.icons.lock().unwrap().len(), icons, "the same icon is not sent again");
+        tray.refresh_tooltip(); // within the second: nothing new
+        assert_eq!(b.tips.lock().unwrap().len(), 3);
     }
 }

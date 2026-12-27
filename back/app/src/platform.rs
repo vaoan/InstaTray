@@ -16,7 +16,7 @@ pub fn home() -> &'static Path {
     static HOME: OnceLock<PathBuf> = OnceLock::new();
     HOME.get_or_init(|| {
         let var = if WINDOWS { "USERPROFILE" } else { "HOME" };
-        env::var_os(var).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+        env::var_os(var).map_or_else(|| PathBuf::from("."), PathBuf::from)
     })
 }
 
@@ -31,10 +31,7 @@ pub fn state_dir_for(windows: bool, home: &Path, env: &HashMap<String, String>) 
     if !windows {
         return home.join("Library/Application Support/InstaTray");
     }
-    env.get("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join("AppData").join("Roaming"))
-        .join("InstaTray")
+    env.get("APPDATA").map_or_else(|| home.join("AppData").join("Roaming"), PathBuf::from).join("InstaTray")
 }
 
 pub fn state_dir() -> PathBuf {
@@ -46,12 +43,7 @@ pub fn local_dir(windows: bool, home: &Path, env: &HashMap<String, String>) -> O
     if !windows {
         return None;
     }
-    Some(
-        env.get("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("AppData").join("Local"))
-            .join("InstaTray"),
-    )
+    Some(env.get("LOCALAPPDATA").map_or_else(|| home.join("AppData").join("Local"), PathBuf::from).join("InstaTray"))
 }
 
 /// The venv holding yt-dlp and gallery-dl on Windows; None on macOS.
@@ -87,7 +79,7 @@ pub fn downloads_query() -> Vec<String> {
     ])
 }
 
-/// `reg query` prints "{374DE290-…}    REG_EXPAND_SZ    %USERPROFILE%\Downloads" (or a full path). The folder
+/// `reg query` prints "{374DE290-…}    `REG_EXPAND_SZ`    %USERPROFILE%\Downloads" (or a full path). The folder
 /// with its %VARIABLES% replaced; None when the value isn't there.
 pub fn parse_windows_downloads(reg_output: &str, env: &HashMap<String, String>) -> Option<String> {
     for line in reg_output.lines() {
@@ -239,7 +231,7 @@ pub fn venv_python(venv: &Path) -> PathBuf {
 
 // ---------------------------------------------------------------- appearance
 
-/// `reg query …\Personalize /v AppsUseLightTheme` prints "AppsUseLightTheme    REG_DWORD    0x0" in dark mode.
+/// `reg query …\Personalize /v AppsUseLightTheme` prints "`AppsUseLightTheme`    `REG_DWORD`    0x0" in dark mode.
 pub fn parse_windows_dark(reg_output: &str) -> bool {
     for line in reg_output.lines() {
         let t = line.trim();
@@ -281,7 +273,7 @@ pub fn open_command(windows: bool, target: &str) -> Vec<String> {
 /// A visible console running a command and staying open (the Pixiv login), Windows.
 pub fn console_command(title: &str, command: &[&str]) -> Vec<String> {
     let mut cmd = strings(&["cmd.exe", "/c", "start", title, "cmd.exe", "/k"]);
-    cmd.extend(command.iter().map(|s| s.to_string()));
+    cmd.extend(command.iter().map(ToString::to_string));
     cmd
 }
 
@@ -345,7 +337,7 @@ pub fn pip_install(venv: &Path, upgrade: bool, packages: &[&str]) -> Vec<String>
 }
 
 pub fn strings(parts: &[&str]) -> Vec<String> {
-    parts.iter().map(|s| s.to_string()).collect()
+    parts.iter().map(ToString::to_string).collect()
 }
 
 #[cfg(test)]
@@ -359,7 +351,10 @@ mod tests {
     #[test]
     fn folders() {
         let home = Path::new("/Users/me");
-        assert_eq!(state_dir_for(false, home, &env(&[])), PathBuf::from("/Users/me/Library/Application Support/InstaTray"));
+        assert_eq!(
+            state_dir_for(false, home, &env(&[])),
+            PathBuf::from("/Users/me/Library/Application Support/InstaTray")
+        );
         assert_eq!(state_dir_for(true, home, &env(&[("APPDATA", "C:/R")])), PathBuf::from("C:/R").join("InstaTray"));
         assert_eq!(default_videos_dir_for(false, home), PathBuf::from("/Users/me/Documents/Videos"));
         assert_eq!(default_videos_dir_for(true, home), home.join("Videos").join("InstaTray"));
@@ -392,11 +387,11 @@ mod tests {
         assert_eq!(apple_script_text("a\"b\\"), "a\\\"b\\\\");
     }
 
-    /// Ported from PlatformTest (the Java back's tool lookup and installs).
+    /// Ported from `PlatformTest` (the Java back's tool lookup and installs).
     #[test]
     fn windows_tools() {
         // winget without symbolic links: the tools are only in their package folders
-        let packages = std::env::temp_dir().join(format!("instatray-winget-{}", std::process::id()));
+        let packages = env::temp_dir().join(format!("instatray-winget-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&packages);
         let ffmpeg_bin = packages.join("Gyan.FFmpeg_x").join("ffmpeg-9-full_build").join("bin");
         let deno_dir = packages.join("DenoLand.Deno_x");
@@ -407,7 +402,7 @@ mod tests {
         }
         std::fs::write(packages.join("Gyan.FFmpeg_x").join("ffmpeg-9-full_build").join("README.txt"), b"").unwrap();
         assert_eq!(winget_package_dirs(&packages), vec![deno_dir, ffmpeg_bin]);
-        assert!(winget_package_dirs(&packages.join("nope")).is_empty());
+        assert_eq!(winget_package_dirs(&packages.join("nope")), [] as [PathBuf; 0]);
         let _ = std::fs::remove_dir_all(&packages);
 
         assert_eq!(exe_names(false, "ffmpeg"), strings(&["ffmpeg"]));
@@ -431,7 +426,11 @@ mod tests {
 
     #[test]
     fn bin_dirs_windows() {
-        let d = bin_dirs_for(true, Path::new("C:/Users/me"), &env(&[("LOCALAPPDATA", "C:/L"), ("Path", "C:\\x;;\"C:\\y\"")]));
+        let d = bin_dirs_for(
+            true,
+            Path::new("C:/Users/me"),
+            &env(&[("LOCALAPPDATA", "C:/L"), ("Path", "C:\\x;;\"C:\\y\"")]),
+        );
         assert_eq!(d[0], PathBuf::from("C:/L").join("InstaTray").join("tools").join("Scripts"));
         assert!(d.contains(&PathBuf::from("C:\\y")));
         assert_eq!(bin_dirs_for(false, Path::new("/"), &env(&[]))[0], PathBuf::from("/opt/homebrew/bin"));

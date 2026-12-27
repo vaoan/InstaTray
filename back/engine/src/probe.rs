@@ -16,7 +16,7 @@ use crate::links;
 use crate::processes;
 use crate::site::Site;
 
-/// gallery-dl categories handled by OTHER_GALLERY: platforms where creators post their own work. Aggregators,
+/// gallery-dl categories handled by `OTHER_GALLERY`: platforms where creators post their own work. Aggregators,
 /// boorus, manga/doujin sites and file hosts that re-host others' work stay out on purpose.
 pub const CREATOR_PLATFORMS: &[&str] = &[
     "500px",
@@ -48,7 +48,7 @@ pub const CREATOR_PLATFORMS: &[&str] = &[
 
 /// Asks yt-dlp which extractor takes each URL (the first suitable one, as yt-dlp itself picks). Accepted: working
 /// extractors that return a single video, or "any" whose name doesn't say playlist/channel/etc. Prints
-/// "ExtractorKey<TAB>id", "*" (only the Generic extractor would try it) or "-" per URL.
+/// "`ExtractorKey`<TAB>id", "*" (only the Generic extractor would try it) or "-" per URL.
 pub const YT_DLP_PROBE: &str = "import sys
 from yt_dlp.extractor import gen_extractor_classes
 ies = list(gen_extractor_classes())
@@ -93,7 +93,7 @@ pub struct Probe {
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Probe {
@@ -133,7 +133,7 @@ impl Probe {
             let ytdl = self.run("yt-dlp", YT_DLP_PROBE, &[], &todo, cancel);
             let mut rest = Vec::new();
             for (i, url) in todo.iter().enumerate() {
-                let r = ytdl.as_ref().map(|y| y[i].as_str()).unwrap_or("-");
+                let r = ytdl.as_ref().map_or("-", |y| y[i].as_str());
                 if r == "-" || r == "*" {
                     if r == "*" {
                         lock(&self.generic_urls).insert(url.clone());
@@ -236,19 +236,15 @@ fn next_line(r: &mut BufReader<&mut impl Read>, after_cr: &mut bool) -> Option<S
             continue;
         }
         *after_cr = false;
-        match buf.iter().position(|&b| b == b'\n' || b == b'\r') {
-            Some(i) => {
-                bytes.extend_from_slice(&buf[..i]);
-                *after_cr = buf[i] == b'\r';
-                r.consume(i + 1);
-                return Some(String::from_utf8_lossy(&bytes).into_owned());
-            }
-            None => {
-                let n = buf.len();
-                bytes.extend_from_slice(buf);
-                r.consume(n);
-            }
+        if let Some(i) = buf.iter().position(|&b| b == b'\n' || b == b'\r') {
+            bytes.extend_from_slice(&buf[..i]);
+            *after_cr = buf[i] == b'\r';
+            r.consume(i + 1);
+            return Some(String::from_utf8_lossy(&bytes).into_owned());
         }
+        let n = buf.len();
+        bytes.extend_from_slice(buf);
+        r.consume(n);
     }
 }
 
@@ -327,7 +323,7 @@ esac
             "https://e.com/none",
         ]
         .iter()
-        .map(|s| s.to_string())
+        .map(ToString::to_string)
         .collect();
         let got = probe.links(&urls, true, &Cancel::new());
         let keys: Vec<&str> = got.iter().map(|l| l.key.as_str()).collect();

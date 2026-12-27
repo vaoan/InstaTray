@@ -1,6 +1,6 @@
 //! Which rows are selected: by id, so a selection survives reloads and new orders (JobRows.java kept Job objects).
 //! Click = only that row, ⌘/Ctrl-click = add or take out, Shift-click = the range from the last click.
-//! Keys (JList's): ↑ / ↓ / Home / End move the selection; with Shift they extend it from the anchor to the row
+//! Keys (`JList`'s): ↑ / ↓ / Home / End move the selection; with Shift they extend it from the anchor to the row
 //! they move to (the "lead"); ⌘/Ctrl-A selects every shown row.
 
 #[derive(Default, Debug)]
@@ -76,7 +76,7 @@ impl Selection {
         let pos = |id: Option<u64>| id.and_then(|id| shown.iter().position(|&x| x == id));
         let from = pos(self.lead.filter(|l| self.ids.contains(l))).or_else(|| pos(self.first(shown)));
         let at = match from {
-            Some(i) => (i as i64 + delta as i64).clamp(0, shown.len() as i64 - 1) as usize,
+            Some(i) => (i as i64 + i64::from(delta)).clamp(0, shown.len() as i64 - 1) as usize,
             None if delta < 0 => shown.len() - 1,
             None => 0,
         };

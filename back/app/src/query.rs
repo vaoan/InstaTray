@@ -75,7 +75,12 @@ pub struct Parsed {
 
 impl Parsed {
     pub fn is_empty(&self) -> bool {
-        self.sites.is_empty() && self.authors.is_empty() && self.since.is_none() && !self.missing && self.words.is_empty() && self.excluded.is_empty()
+        self.sites.is_empty()
+            && self.authors.is_empty()
+            && self.since.is_none()
+            && !self.missing
+            && self.words.is_empty()
+            && self.excluded.is_empty()
     }
 }
 
@@ -191,14 +196,14 @@ fn sorted(rows: Vec<Row>, sort: Sort) -> Vec<JobRef> {
             .cmp(&!b.s.has_published())
             .then_with(|| a.s.published.cmp(&b.s.published))
             .then_with(|| newest(a, b)),
-        Sort::TITLE => a
-            .s
-            .title
-            .trim()
-            .is_empty()
-            .cmp(&b.s.title.trim().is_empty())
-            .then_with(|| fold(a.s.title.trim()).cmp(&fold(b.s.title.trim())))
-            .then_with(|| newest(a, b)),
+        Sort::TITLE => {
+            a.s.title
+                .trim()
+                .is_empty()
+                .cmp(&b.s.title.trim().is_empty())
+                .then_with(|| fold(a.s.title.trim()).cmp(&fold(b.s.title.trim())))
+                .then_with(|| newest(a, b))
+        }
         Sort::SIZE => b.s.bytes.cmp(&a.s.bytes).then_with(|| newest(a, b)),
     });
     open.into_iter().chain(finished).map(|r| r.job.clone()).collect()
@@ -287,7 +292,7 @@ pub fn range<Tz: TimeZone>(s: Since, now: i64, zone: &Tz) -> (i64, i64) {
     const DAY: i64 = 24 * 3600 * 1000;
     let today: NaiveDate = zone.timestamp_millis_opt(now).single().map(|d| d.date_naive()).unwrap_or_default();
     let start = |d: NaiveDate| {
-        zone.from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap()).earliest().map(|t| t.timestamp_millis()).unwrap_or(now)
+        zone.from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap()).earliest().map_or(now, |t| t.timestamp_millis())
     };
     match s {
         Since::All => (i64::MIN, i64::MAX),
@@ -462,7 +467,7 @@ mod tests {
         assert_eq!(q("gato pan", Filter::ALL, &all), ["ig:2"]);
         assert_eq!(q("pan -gato", Filter::ALL, &all), ["yt:pan"]);
         assert_eq!(q("\"pan casero\"", Filter::ALL, &all), ["yt:pan"]);
-        assert!(q("\"casero pan\"", Filter::ALL, &all).is_empty());
+        assert_eq!(q("\"casero pan\"", Filter::ALL, &all), [] as [String; 0]);
         assert_eq!(q("youtube", Filter::ALL, &all), ["yt:q", "yt:pan"]);
         assert_eq!(q("youtube tiktok", Filter::ALL, &all), ["yt:q", "yt:pan", "tt:1"]);
         assert_eq!(q("twitter", Filter::ALL, &all), ["x:3"]);
@@ -481,7 +486,8 @@ mod tests {
         assert_eq!(r.counts[&Filter::FAILED], 1);
         assert_eq!(r.counts[&Filter::DONE], 1);
         assert!(r.summary.contains("«pan»") && r.summary.ends_with("1 de 6"), "{}", r.summary);
-        let s2 = run_in(Filter::ALL, "youtube tiktok hoy -gato", Sort::NEWEST, &Menus::default(), &all, now(), &zone()).summary;
+        let s2 = run_in(Filter::ALL, "youtube tiktok hoy -gato", Sort::NEWEST, &Menus::default(), &all, now(), &zone())
+            .summary;
         assert!(s2.starts_with("YouTube o TikTok · hoy · sin «gato»"), "{s2}");
     }
 
@@ -554,11 +560,14 @@ mod tests {
             .collect();
         // a053 has 2 rows and goes first; a052 sorts 54th, past the cap
         let rare = format!("a{:03}", MAX_AUTHORS + 2);
-        let r = run_in(Filter::ALL, "", Sort::NEWEST, &Menus { site: None, author: rare.clone() }, &all, now(), &zone());
+        let r =
+            run_in(Filter::ALL, "", Sort::NEWEST, &Menus { site: None, author: rare.clone() }, &all, now(), &zone());
         assert_eq!(r.authors.len(), MAX_AUTHORS);
         assert_eq!(r.authors[0], (format!("a{:03}", MAX_AUTHORS + 3), 2));
         assert_eq!(r.authors[MAX_AUTHORS - 1], (rare, 1));
         let r = run_in(Filter::ALL, "", Sort::NEWEST, &Menus::default(), &all, now(), &zone());
-        assert!(r.authors.len() == MAX_AUTHORS && !r.authors.iter().any(|(a, _)| *a == format!("a{:03}", MAX_AUTHORS + 2)));
+        assert!(
+            r.authors.len() == MAX_AUTHORS && !r.authors.iter().any(|(a, _)| *a == format!("a{:03}", MAX_AUTHORS + 2))
+        );
     }
 }

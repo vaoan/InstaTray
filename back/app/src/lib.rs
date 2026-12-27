@@ -1,4 +1,4 @@
-//! InstaTray's back as a library: the binary (main.rs) wires these parts; examples/fake_back.rs serves the
+//! InstaTray's back as a library: the binary (main.rs) wires these parts; `examples/fake_back.rs` serves the
 //! channel with fake parts for the Java front's end-to-end test (test/RemoteTest.java).
 
 pub mod audio;

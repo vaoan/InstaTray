@@ -85,7 +85,7 @@ struct Source {
     quality: i64,
 }
 
-/// A set that keeps the order things were added in (Java's LinkedHashSet).
+/// A set that keeps the order things were added in (Java's `LinkedHashSet`).
 #[derive(Default)]
 struct Ordered {
     items: Vec<String>,
@@ -114,7 +114,7 @@ struct PageScan {
     found: Vec<Found>,
     /// Each list names one video in several qualities.
     quality_lists: Vec<Vec<Source>>,
-    /// The `<source>` tags with a quality of the `<video>` being read (an index into quality_lists).
+    /// The `<source>` tags with a quality of the `<video>` being read (an index into `quality_lists`).
     video_sources: Option<usize>,
     page: Option<String>,
     base: Option<String>,
@@ -140,19 +140,19 @@ pub(crate) fn of(html: &str) -> PageVideos {
     let mut scan = PageScan::default();
     each(&HTML_TAG, &text, |m| {
         let tag = m.get(1).map(|g| g.as_str().to_lowercase()).unwrap_or_default();
-        let attrs = attributes(m.get(2).map(|g| g.as_str()).unwrap_or(""));
+        let attrs = attributes(m.get(2).map_or("", |g| g.as_str()));
         scan.tag(&tag, &attrs);
     });
     each(&DATA_VIDEO_ATTR, &text, |m| {
         let v = group(m, 1).or_else(|| group(m, 2)).unwrap_or_default();
         scan.media(v);
     });
-    each(&PLYR_EMBED, &text, |m| scan.plyr(m.get(0).map(|g| g.as_str()).unwrap_or("")));
+    each(&PLYR_EMBED, &text, |m| scan.plyr(m.get(0).map_or("", |g| g.as_str())));
     each(&JSON_VIDEO, &json, |m| {
         let media = m.get(1).is_some_and(|g| g.as_str() == "contentUrl");
         scan.found.push(Found { media, raw: group(m, 2).unwrap_or_default() });
     });
-    each(&SOURCE_LIST, &json, |m| scan.source_list(m.get(1).map(|g| g.as_str()).unwrap_or("")));
+    each(&SOURCE_LIST, &json, |m| scan.source_list(m.get(1).map_or("", |g| g.as_str())));
     each(&PLAYER_CONFIG_URL, &json, |m| scan.media(group(m, 1).unwrap_or_default()));
     each(&MEDIA_URL, &text, |m| scan.media(group(m, 1).unwrap_or_default()));
     each(&RELATIVE_MEDIA, &text, |m| scan.media(group(m, 1).unwrap_or_default()));
@@ -341,7 +341,7 @@ mod tests {
         assert!(!pv.media.contains(&"https://cdn.e.com/v/low.mp4".to_string()), "{pv:?}");
         assert!(pv.media.contains(&"https://s.e.com/x/index.m3u8".to_string()), "{pv:?}");
         assert!(pv.media.contains(&"https://cdn.e.com/live/a.m3u8".to_string()), "{pv:?}");
-        assert!(!pv.media.iter().any(|m| m.ends_with(".jpg")));
+        assert!(!pv.media.iter().any(|m| std::path::Path::new(m).extension().is_some_and(|e| e == "jpg")));
         assert_eq!(pv.players, vec!["https://www.youtube.com/watch?v=dQw4w9WgXcQ"]);
     }
 }

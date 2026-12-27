@@ -10,7 +10,7 @@
 //! Windows. Without a font the badge is left out.
 
 use tiny_skia::{
-    Color, FillRule, GradientStop, LinearGradient, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, Point,
+    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, Path, PathBuilder, Pixmap, Point,
     RadialGradient, Rect, Shader, SpreadMode, Stroke, Transform,
 };
 
@@ -57,12 +57,38 @@ pub enum Palette {
 
 impl Palette {
     pub const ALL: [Palette; 32] = [
-        Palette::IDLE, Palette::INSTAGRAM, Palette::YOUTUBE, Palette::X, Palette::TWITCH, Palette::TIKTOK,
-        Palette::REDDIT, Palette::FACEBOOK, Palette::PINTEREST, Palette::BLUESKY, Palette::KICK, Palette::VIMEO,
-        Palette::DAILYMOTION, Palette::RUMBLE, Palette::STREAMABLE, Palette::IMGUR, Palette::NINEGAG, Palette::TUMBLR,
-        Palette::LINKEDIN, Palette::SNAPCHAT, Palette::BILIBILI, Palette::NEWGROUNDS, Palette::IWARA, Palette::PATREON,
-        Palette::WEIBO, Palette::PIXIV, Palette::FANBOX, Palette::FANTIA, Palette::DEVIANTART, Palette::MISSKEY,
-        Palette::MASTODON, Palette::OTHER,
+        Palette::IDLE,
+        Palette::INSTAGRAM,
+        Palette::YOUTUBE,
+        Palette::X,
+        Palette::TWITCH,
+        Palette::TIKTOK,
+        Palette::REDDIT,
+        Palette::FACEBOOK,
+        Palette::PINTEREST,
+        Palette::BLUESKY,
+        Palette::KICK,
+        Palette::VIMEO,
+        Palette::DAILYMOTION,
+        Palette::RUMBLE,
+        Palette::STREAMABLE,
+        Palette::IMGUR,
+        Palette::NINEGAG,
+        Palette::TUMBLR,
+        Palette::LINKEDIN,
+        Palette::SNAPCHAT,
+        Palette::BILIBILI,
+        Palette::NEWGROUNDS,
+        Palette::IWARA,
+        Palette::PATREON,
+        Palette::WEIBO,
+        Palette::PIXIV,
+        Palette::FANBOX,
+        Palette::FANTIA,
+        Palette::DEVIANTART,
+        Palette::MISSKEY,
+        Palette::MASTODON,
+        Palette::OTHER,
     ];
 
     /// The Java enum name ("INSTAGRAM", …).
@@ -104,13 +130,9 @@ impl Palette {
     }
 
     /// Each site has a palette of the same name (`site_name` = the Java `Site` enum name); the catch-alls
-    /// (OTHER, OTHER_GALLERY, EMBED) and any unknown name share OTHER.
+    /// (OTHER, `OTHER_GALLERY`, EMBED) and any unknown name share OTHER.
     pub fn for_site(site_name: &str) -> Palette {
-        Palette::ALL
-            .iter()
-            .copied()
-            .find(|p| *p != Palette::IDLE && p.name() == site_name)
-            .unwrap_or(Palette::OTHER)
+        Palette::ALL.iter().copied().find(|p| *p != Palette::IDLE && p.name() == site_name).unwrap_or(Palette::OTHER)
     }
 
     fn colors(self) -> &'static [u32] {
@@ -294,10 +316,10 @@ fn draw(size: u32, palette: Palette, badge: Option<&str>, progress: f32) -> Pixm
 /// Apple-style continuous-corner tile: a superellipse |x|^5 + |y|^5 = 1.
 fn squircle(x: f32, y: f32, d: f32) -> Path {
     let mut pb = PathBuilder::new();
-    let r = d as f64 / 2.0;
-    let (cx, cy, n) = (x as f64 + r, y as f64 + r, 5.0f64);
+    let r = f64::from(d) / 2.0;
+    let (cx, cy, n) = (f64::from(x) + r, f64::from(y) + r, 5.0f64);
     for i in 0..=160 {
-        let t = 2.0 * std::f64::consts::PI * i as f64 / 160.0;
+        let t = 2.0 * std::f64::consts::PI * f64::from(i) / 160.0;
         let (c, sn) = (t.cos(), t.sin());
         let px = cx + r * signum(c) * c.abs().powf(2.0 / n);
         let py = cy + r * signum(sn) * sn.abs().powf(2.0 / n);
@@ -311,7 +333,7 @@ fn squircle(x: f32, y: f32, d: f32) -> Path {
     pb.finish().expect("squircle has area")
 }
 
-/// Java's Math.signum (0 stays 0, unlike f64::signum).
+/// Java's Math.signum (0 stays 0, unlike `f64::signum`).
 fn signum(v: f64) -> f64 {
     if v > 0.0 {
         1.0
@@ -413,9 +435,7 @@ fn draw_badge(pm: &mut Pixmap, text: &str, x: f32, y: f32, d: f32) {
     let (bcx, bcy) = (b.left() + b.width() / 2.0, b.top() + b.height() / 2.0);
 
     let mut shape = PathBuilder::new();
-    if !percent {
-        push_moved(&mut shape, &num, cx - bcx, cy - bcy);
-    } else {
+    if percent {
         let Some(pc) = font::outline(&face, "%", font_size * 0.46) else { return };
         let Some(pb) = pc.compute_tight_bounds() else { return };
         let gap = d * 0.025;
@@ -428,6 +448,8 @@ fn draw_badge(pm: &mut Pixmap, text: &str, x: f32, y: f32, d: f32) {
         let px = left + b.width() + gap - pb.left();
         let py = ny + b.top() - pb.top();
         push_moved(&mut shape, &pc, px, py);
+    } else {
+        push_moved(&mut shape, &num, cx - bcx, cy - bcy);
     }
     let Some(shape) = shape.finish() else { return };
 
@@ -487,15 +509,15 @@ mod font {
         faces.into_iter().nth(bold.unwrap_or(0))
     }
 
-    /// The text's outline at `size` px per em, baseline at y = 0, as Java's GlyphVector lays it out: one glyph
+    /// The text's outline at `size` px per em, baseline at y = 0, as Java's `GlyphVector` lays it out: one glyph
     /// after another with advances rounded to whole pixels (fractional metrics off), no kerning.
     pub(super) fn outline(face: &Face, text: &str, size: f32) -> Option<Path> {
-        let scale = size / face.units_per_em() as f32;
+        let scale = size / f32::from(face.units_per_em());
         let mut sink = Sink { pb: PathBuilder::new(), scale, x: 0.0 };
         for ch in text.chars() {
             let gid = face.glyph_index(ch)?;
             face.outline_glyph(gid, &mut sink);
-            let adv = face.glyph_hor_advance(gid).unwrap_or(0) as f32 * scale;
+            let adv = f32::from(face.glyph_hor_advance(gid).unwrap_or(0)) * scale;
             sink.x += adv.round();
         }
         sink.pb.finish()
@@ -558,8 +580,7 @@ fn paint(shader: Shader<'static>) -> Paint<'static> {
 fn linear(from: Point, to: Point, cs: &[Color]) -> Shader<'static> {
     let n = cs.len().max(2) - 1;
     let stops = cs.iter().enumerate().map(|(i, &c)| GradientStop::new(i as f32 / n as f32, c)).collect();
-    LinearGradient::new(from, to, stops, SpreadMode::Pad, Transform::identity())
-        .unwrap_or(Shader::SolidColor(cs[0]))
+    LinearGradient::new(from, to, stops, SpreadMode::Pad, Transform::identity()).unwrap_or(Shader::SolidColor(cs[0]))
 }
 
 /// Desaturated, lighter version of a color for the "empty" part of the tile (Java's HSB math, exactly).
@@ -571,7 +592,7 @@ fn wash_out(c: u32) -> Color {
 
 /// java.awt.Color.RGBtoHSB
 fn rgb_to_hsb(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
-    let (r, g, b) = (r as i32, g as i32, b as i32);
+    let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
     let cmax = r.max(g).max(b);
     let cmin = r.min(g).min(b);
     let brightness = cmax as f32 / 255.0;
@@ -732,7 +753,7 @@ mod tests {
         // values printed by the JDK: Color.getHSBColor(h, s * 0.22f, min(1, b * 0.55f + 0.30f))
         for (c, java) in [(0xFF3B30, 0xD9B4B2u32), (0x9EF0FF, 0xC7D6D9), (0x08090B, 0x4E4F53)] {
             let w = wash_out(c).to_color_u8();
-            assert_eq!((w.red() as u32) << 16 | (w.green() as u32) << 8 | w.blue() as u32, java, "{c:06X}");
+            assert_eq!(u32::from(w.red()) << 16 | u32::from(w.green()) << 8 | u32::from(w.blue()), java, "{c:06X}");
         }
     }
 }

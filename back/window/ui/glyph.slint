@@ -9,64 +9,121 @@ export component Glyph inherits Rectangle {
     height: 12px;
 
     if kind == GlyphKind.cross: Path {
-        width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
         commands: "M 2.5 2.5 L 9.5 9.5 M 9.5 2.5 L 2.5 9.5";
-        stroke: ink; stroke-width: 1.5px; stroke-line-cap: round;
+        stroke: ink;
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
     }
     if kind == GlyphKind.up: Path {
-        width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
         commands: "M 1.5 1.5 L 10.5 1.5 M 6 4 L 6 11 M 3 7 L 6 4 L 9 7";
-        stroke: ink; stroke-width: 1.5px; stroke-line-cap: round; stroke-line-join: round;
+        stroke: ink;
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
     }
     if kind == GlyphKind.play: Path {
-        width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
         commands: "M 3 1.5 L 10.5 6 L 3 10.5 Z";
         fill: ink;
     }
     if kind == GlyphKind.pause: Path {
-        width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
         commands: "M 3.5 2.5 L 5 2.5 L 5 9.5 L 3.5 9.5 Z M 7 2.5 L 8.5 2.5 L 8.5 9.5 L 7 9.5 Z";
         fill: ink;
     }
     if kind == GlyphKind.magnifier: Path {
-        width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
         commands: "M 8.5 5 A 3.5 3.5 0 1 0 1.5 5 A 3.5 3.5 0 1 0 8.5 5 M 7.5 7.5 L 10.5 10.5";
-        stroke: ink; stroke-width: 1.5px; stroke-line-cap: round;
+        stroke: ink;
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
     }
     if kind == GlyphKind.globe: Path {
-        width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
         commands: "M 11 6 A 5 5 0 1 0 1 6 A 5 5 0 1 0 11 6 M 8.2 6 A 2.2 5 0 1 0 3.8 6 A 2.2 5 0 1 0 8.2 6 M 1 6 L 11 6";
-        stroke: ink; stroke-width: 1.2px;
+        stroke: ink;
+        stroke-width: 1.2px;
     }
     if kind == GlyphKind.retry: Path {
-        width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
         commands: "M 8.25 2.1 A 4.5 4.5 0 1 0 10.23 7.54 M 8.2 0.4 L 9.6 3.4 L 6.4 3.8";
-        stroke: ink; stroke-width: 1.5px; stroke-line-cap: round; stroke-line-join: round;
+        stroke: ink;
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
     }
     if kind == GlyphKind.trash: Path {
-        width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
         commands: "M 1.5 3 L 10.5 3 M 4.5 3 L 4.5 1.5 L 7.5 1.5 L 7.5 3 M 2.8 3 L 3.5 11 L 8.5 11 L 9.2 3";
-        stroke: ink; stroke-width: 1.5px; stroke-line-cap: round; stroke-line-join: round;
+        stroke: ink;
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
     }
     if kind == GlyphKind.gear: Path {
-        width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
         // 8 teeth (outer radius 6, inner 4.6) and the hole, even-odd
         commands: "M 11.88 4.83 L 11.88 7.17 L 10.51 6.90 L 9.82 8.56 L 10.99 9.33 L 9.33 10.99 L 8.56 9.82 L 6.90 10.51 L 7.17 11.88 L 4.83 11.88 L 5.10 10.51 L 3.44 9.82 L 2.67 10.99 L 1.01 9.33 L 2.18 8.56 L 1.49 6.90 L 0.12 7.17 L 0.12 4.83 L 1.49 5.10 L 2.18 3.44 L 1.01 2.67 L 2.67 1.01 L 3.44 2.18 L 5.10 1.49 L 4.83 0.12 L 7.17 0.12 L 6.90 1.49 L 8.56 2.18 L 9.33 1.01 L 10.99 2.67 L 9.82 3.44 L 10.51 5.10 Z M 8 6 A 2 2 0 1 0 4 6 A 2 2 0 1 0 8 6 Z";
-        fill: ink; fill-rule: evenodd;
+        fill: ink;
+        fill-rule: evenodd;
     }
     if kind == GlyphKind.more: Path {
-        width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
         commands: "M 3.4 6 A 1.4 1.4 0 1 0 0.6 6 A 1.4 1.4 0 1 0 3.4 6 Z M 7.4 6 A 1.4 1.4 0 1 0 4.6 6 A 1.4 1.4 0 1 0 7.4 6 Z M 11.4 6 A 1.4 1.4 0 1 0 8.6 6 A 1.4 1.4 0 1 0 11.4 6 Z";
         fill: ink;
     }
     if kind == GlyphKind.check: Path {
-        width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
         commands: "M 1.5 6.5 L 4.5 9.5 L 10.5 2.5";
-        stroke: ink; stroke-width: 1.6px; stroke-line-cap: round; stroke-line-join: round;
+        stroke: ink;
+        stroke-width: 1.6px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
     }
     if kind == GlyphKind.chevron: Path {
-        width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
         commands: "M 2.5 4.5 L 6 8 L 9.5 4.5";
-        stroke: ink; stroke-width: 1.5px; stroke-line-cap: round; stroke-line-join: round;
+        stroke: ink;
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
     }
 }

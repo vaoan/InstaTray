@@ -99,7 +99,7 @@ fn show_window() {
     let existing = WINDOW.with(|w| w.borrow().clone());
     let d = match existing {
         Some(d) => d,
-        None => match Downloads::new(remote.clone()) {
+        None => match Downloads::new(&remote) {
             Ok(d) => {
                 let r = remote.clone();
                 *d.on_close.borrow_mut() = Rc::new(move || close_window(&r));
@@ -120,15 +120,31 @@ fn show_window() {
     placement::raise(&d.ui);
 }
 
-fn close_window(remote: &Arc<Remote>) {
-    if remote.prefs().front_at_start() {
-        WINDOW.with(|w| {
-            if let Some(d) = w.borrow().as_ref() {
-                d.hide(); // kept loaded on purpose: the next show is instant
-            }
-        });
+/// What closing the downloads window does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Closing {
+    /// "Cargar también la ventana" (frontAtStart) keeps it loaded on purpose: the next show is instant.
+    Hide,
+    /// The front ends and gives its memory back; the back sees the connection close, the work goes on there.
+    Exit,
+}
+
+pub fn closing(front_at_start: bool) -> Closing {
+    if front_at_start {
+        Closing::Hide
     } else {
-        std::process::exit(0); // the back sees the connection close; the work goes on there
+        Closing::Exit
+    }
+}
+
+fn close_window(remote: &Arc<Remote>) {
+    match closing(remote.prefs().front_at_start()) {
+        Closing::Hide => WINDOW.with(|w| {
+            if let Some(d) = w.borrow().as_ref() {
+                d.hide();
+            }
+        }),
+        Closing::Exit => std::process::exit(0),
     }
 }
 
@@ -138,7 +154,7 @@ fn open_settings(remote: &Arc<Remote>) {
         settings::with(|s| placement::raise(&s.ui));
         return;
     }
-    let s = match Settings::new(remote.clone(), remote.prefs().quality_sites()) {
+    let s = match Settings::new(remote, remote.prefs().quality_sites()) {
         Ok(s) => s,
         Err(e) => return eprintln!("InstaTray front: can't build Ajustes: {e}"),
     };
@@ -163,7 +179,7 @@ fn open_actions(remote: &Arc<Remote>, job: u64) {
         });
         return;
     }
-    let a = match Actions::new(remote.clone(), job) {
+    let a = match Actions::new(remote, job) {
         Some(Ok(a)) => a,
         Some(Err(e)) => return eprintln!("InstaTray front: can't build Acciones: {e}"),
         None => return,

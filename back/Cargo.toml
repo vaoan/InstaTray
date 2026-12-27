@@ -24,3 +24,22 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Pedantic lints that fight this codebase's style or would be noise (the rest of pedantic is enforced):
+must_use_candidate = "allow"          # an app, not a published API: #[must_use] on every getter adds nothing
+missing_errors_doc = "allow"          # internal functions; the error type already says what fails
+missing_panics_doc = "allow"          # the few panics are lock poisoning / invariants, not caller contracts
+unreadable_literal = "allow"          # colors are written 0xRRGGBB, as in the design tables (0x009E_F0FF hides them)
+cast_possible_truncation = "allow"    # pixel / geometry / percent math: values are bounded by construction
+cast_sign_loss = "allow"              # same (sizes and coordinates already clamped >= 0)
+cast_precision_loss = "allow"         # same (byte counts and millis shown as f64 never come near 2^52)
+cast_possible_wrap = "allow"          # same (u32/usize counts of rows, pixels and files fit in i32/i64)
+many_single_char_names = "allow"      # geometry (x, y, w, h, r) and ports of Java's regex/URI code read best short
+similar_names = "allow"               # pairs like (white, black), (py, p), (size, site) are distinct words here
+implicit_hasher = "allow"             # internal functions over the process environment: one hasher, no generics

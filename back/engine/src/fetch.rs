@@ -34,7 +34,7 @@ pub const GALLERY_DL_FILENAME: &str = "{category}_{id}{num:?_//}.{extension}";
 pub const GALLERY_DL_FILTER: &str = "extension in ('mp4', 'webm', 'mov', 'm4v', 'mkv', 'gif', 'zip')";
 /// Most items a catch-all yt-dlp link may download (an extractor can return an album or a multi-part episode).
 pub const CATCH_ALL_MAX_ITEMS: u32 = 10;
-/// yt-dlp prints the title on a line starting with this, before downloading (reported through Listener::title).
+/// yt-dlp prints the title on a line starting with this, before downloading (reported through `Listener::title`).
 pub const TITLE_PREFIX: &str = "TITLE ";
 /// Line yt-dlp prints before downloading: when the site published the video ("PUBLISHED 20261220").
 pub const PUBLISHED_PREFIX: &str = "PUBLISHED ";
@@ -42,7 +42,7 @@ pub const PUBLISHED_PREFIX: &str = "PUBLISHED ";
 pub const AUTHOR_PREFIX: &str = "AUTHOR ";
 /// yt-dlp's output template for the author: the first of these fields the site gives.
 pub const AUTHOR_FIELDS: &str = "%(uploader,channel,creator,uploader_id)s";
-/// EMBED downloads print what the Generic extractor found on a line starting with this (passed to Listener::line):
+/// EMBED downloads print what the Generic extractor found on a line starting with this (passed to `Listener::line)`:
 /// "extractor · format · protocol · resolution · size · url".
 pub const FOUND_PREFIX: &str = "FOUND ";
 
@@ -79,7 +79,7 @@ pub const MIN_FREE_BYTES: i64 = leftovers::MIN_FREE_BYTES;
 pub struct Request {
     pub link: Link,
     pub out_dir: PathBuf,
-    /// When given, every saved file's name gets " [name_tag]" right before its extension (characters not allowed in
+    /// When given, every saved file's name gets " [`name_tag`]" right before its extension (characters not allowed in
     /// file names become "_"); when None, names are the site's templates.
     pub name_tag: Option<String>,
     /// A cookie file (see `cookies`); the tool gets a temporary copy with only the link's cookies, deleted afterwards.
@@ -115,7 +115,7 @@ pub trait Listener {
     /// The video's title (yt-dlp) or the name of the file being written (gallery-dl).
     fn title(&mut self, title: &str);
 
-    /// When the site published the video, "YYYYMMDD" (yt-dlp's upload_date); not called when it doesn't say.
+    /// When the site published the video, "YYYYMMDD" (yt-dlp's `upload_date`); not called when it doesn't say.
     fn published(&mut self, _yyyymmdd: &str) {}
 
     /// Who posted the video (yt-dlp's uploader, else channel, creator, uploader id); not called when unknown.
@@ -183,7 +183,7 @@ impl FetchResult {
 }
 
 /// Downloads the link (see the module comment for cancelling). Returns DONE when the tool ended well and saved (or
-/// already had) at least one file; otherwise a failure whose reason says why. Missing tool → FAILED_PERMANENT.
+/// already had) at least one file; otherwise a failure whose reason says why. Missing tool → `FAILED_PERMANENT`.
 pub fn run(r: &Request, tools: &dyn Tools, l: &mut dyn Listener, cancel: &Cancel) -> FetchResult {
     if cancel.is_cancelled() {
         cancel.reset();
@@ -205,7 +205,7 @@ pub fn run(r: &Request, tools: &dyn Tools, l: &mut dyn Listener, cancel: &Cancel
             // _cookies lives until the tool is done with it
             let mut out = FetchOutput::new(gallery);
             let w = processes::watch(child, pipe, r.limit, cancel, |p| out.read(p, &mut *l));
-            follow(r, l, cancel, out, w.stop, processes::exit_code(w.status))
+            follow(r, l, cancel, &out, w.stop, processes::exit_code(w.status))
         }
         Err(e) => {
             l.line(&format!("ERROR {e}"));
@@ -219,7 +219,7 @@ fn follow(
     r: &Request,
     l: &mut dyn Listener,
     cancel: &Cancel,
-    out: FetchOutput,
+    out: &FetchOutput,
     stop: Option<Stop>,
     exit: i32,
 ) -> FetchResult {
@@ -242,7 +242,7 @@ fn follow(
     if exit == 0 && !out.files.is_empty() {
         return FetchResult::new(Outcome::DONE, String::new(), out.files.clone(), out.title.clone());
     }
-    failure(r, exit, &out, l)
+    failure(r, exit, out, l)
 }
 
 /// Why the run failed: the tool's words classified, then what only the request and the disk can tell.
@@ -288,7 +288,7 @@ pub fn command(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Path>) -> V
 
 /// The video height yt-dlp would download for this request today (same format choice as `run`), asking the site
 /// without downloading anything. 0 when unknown: gallery-dl sites, no yt-dlp, a failure or no answer within the
-/// limit (60 s when the request has none). Blocking; Err when cancelled (Java: InterruptedException).
+/// limit (60 s when the request has none). Blocking; Err when cancelled (Java: `InterruptedException`).
 pub fn planned_height(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result<u32, Cancelled> {
     media::planned_height(r, tools, cancel)
 }
@@ -332,7 +332,7 @@ pub fn author(text: Option<&str>) -> Option<String> {
 
 static UPLOAD_DATE: LazyLock<Regex> = LazyLock::new(|| jre::full(r"(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])"));
 
-/// "20261220" when the text is a plausible yt-dlp upload_date, else None ("NA", empty, noise; None = Java's null).
+/// "20261220" when the text is a plausible yt-dlp `upload_date`, else None ("NA", empty, noise; None = Java's null).
 pub fn upload_date(text: Option<&str>) -> Option<String> {
     let t = jre::strip(text.unwrap_or(""));
     UPLOAD_DATE.is_match(t).then(|| t.to_string())
@@ -351,7 +351,7 @@ pub fn video_height(file: &Path, ffmpeg: Option<&str>) -> u32 {
 
 /// Converts a file to mp4 H.264 + AAC with ffmpeg unless it already is mp4 (or ffmpeg is None): GIFs and webm
 /// become mp4 and the original is removed. Returns the final path (the same one when nothing was done). Err with
-/// ffmpeg's error output when the conversion failed; ErrorKind::Interrupted when cancelled (ffmpeg is killed and its
+/// ffmpeg's error output when the conversion failed; `ErrorKind::Interrupted` when cancelled (ffmpeg is killed and its
 /// half-written output deleted).
 pub fn to_playable_mp4(file: &Path, ffmpeg: Option<&str>, cancel: &Cancel) -> std::io::Result<PathBuf> {
     media::to_playable_mp4(file, ffmpeg, cancel)

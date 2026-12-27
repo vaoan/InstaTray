@@ -18,7 +18,7 @@ pub fn screen_height(w: &slint::Window) -> Option<f32> {
     .flatten()
 }
 
-/// pack() capped at the screen: the window's height becomes min(content, screen); its width stays at least
+/// `pack()` capped at the screen: the window's height becomes min(content, screen); its width stays at least
 /// `min_width` (winit may first show it at its minimum); after growing it is moved up if its bottom would leave the
 /// screen.
 pub fn fit(w: &slint::Window, content: f32, min_width: f32, set_cap: impl Fn(f32)) {

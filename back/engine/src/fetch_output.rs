@@ -93,10 +93,8 @@ impl FetchOutput {
         if line.starts_with("  ") && fetch::is_absolute_path(trimmed) {
             // file about to be written
             self.announce(trimmed, l);
-            self.title = Path::new(trimmed)
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| trimmed.to_string());
+            self.title =
+                Path::new(trimmed).file_name().map_or_else(|| trimmed.to_string(), |n| n.to_string_lossy().to_string());
             l.title(&self.title);
         }
         if let Some(saved) = trimmed.strip_prefix("✔ ").or_else(|| trimmed.strip_prefix("* ")) {
@@ -208,18 +206,14 @@ pub(crate) fn read_segment(r: &mut dyn BufRead) -> io::Result<Option<String>> {
         if buf.is_empty() {
             return Ok((!bytes.is_empty()).then(|| String::from_utf8_lossy(&bytes).into_owned()));
         }
-        match buf.iter().position(|&b| b == b'\n' || b == b'\r') {
-            Some(i) => {
-                bytes.extend_from_slice(&buf[..i]);
-                r.consume(i + 1);
-                return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
-            }
-            None => {
-                let n = buf.len();
-                bytes.extend_from_slice(buf);
-                r.consume(n);
-            }
+        if let Some(i) = buf.iter().position(|&b| b == b'\n' || b == b'\r') {
+            bytes.extend_from_slice(&buf[..i]);
+            r.consume(i + 1);
+            return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
         }
+        let n = buf.len();
+        bytes.extend_from_slice(buf);
+        r.consume(n);
     }
 }
 

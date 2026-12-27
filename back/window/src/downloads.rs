@@ -10,7 +10,7 @@ use crate::selection::Selection;
 use crate::view::{self, Action, Bar, FooterAction, Glyph, Tone};
 use crate::wire::Job;
 use crate::{glass, theme, tiles};
-use crate::{Anim, ChipData, DownloadsWindow, FooterItem, Grid, GlyphKind, MenuEntry, RowData, Theme};
+use crate::{Anim, ChipData, DownloadsWindow, FooterItem, GlyphKind, Grid, MenuEntry, RowData, Theme};
 use instatray::job::{Filter, Status};
 use instatray::lang::{self, t};
 use instatray::names;
@@ -19,6 +19,7 @@ use instatray_engine::Site;
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -116,7 +117,7 @@ pub fn with(f: impl FnOnce(&Rc<Downloads>)) {
 
 impl Downloads {
     /// Builds the window (not shown) and wires it.
-    pub fn new(remote: Arc<Remote>) -> Result<Rc<Downloads>, slint::PlatformError> {
+    pub fn new(remote: &Arc<Remote>) -> Result<Rc<Downloads>, slint::PlatformError> {
         let ui = DownloadsWindow::new()?;
         theme::install(&ui.global::<Theme>(), &ui.global::<Grid>(), remote.prefs().appearance());
         ui.set_app_icon(tiles::app_icon(128));
@@ -147,6 +148,7 @@ impl Downloads {
         Ok(d)
     }
 
+    #[expect(clippy::too_many_lines, reason = "one line per callback of downloads.slint: the window's wiring table")]
     fn wire(self: &Rc<Self>) {
         let ui = &self.ui;
         macro_rules! on {
@@ -389,7 +391,7 @@ impl Downloads {
                 if d.ui.get_link_text().is_empty() {
                     d.ui.set_link_text(typed.into()); // let the user fix it
                 }
-            })
+            });
         });
     }
 
@@ -452,27 +454,33 @@ impl Downloads {
         // chips, menus, summary
         let chips: Vec<ChipData> = Filter::VALUES
             .iter()
-            .map(|f| ChipData { label: t(view::filter_label(*f)).into(), count: filtered.count(*f) as i32, on: *f == st.filter })
+            .map(|f| ChipData {
+                label: t(view::filter_label(*f)).into(),
+                count: filtered.count(*f) as i32,
+                on: *f == st.filter,
+            })
             .collect();
-        changed(self.ui.get_chips(), &chips).then(|| self.ui.set_chips(ModelRc::new(VecModel::from(chips))));
+        changed(&self.ui.get_chips(), &chips).then(|| self.ui.set_chips(ModelRc::new(VecModel::from(chips))));
         let (site_values, site_entries, site_text) = site_menu(st.site, &filtered.sites);
         let (author_values, author_entries, author_text) = author_menu(&st.author, &filtered.authors);
         st.site_values = site_values;
         st.author_values = author_values;
-        changed(self.ui.get_site_options(), &site_entries)
+        changed(&self.ui.get_site_options(), &site_entries)
             .then(|| self.ui.set_site_options(ModelRc::new(VecModel::from(site_entries))));
         self.ui.set_site_text(site_text.into());
-        changed(self.ui.get_author_options(), &author_entries)
+        changed(&self.ui.get_author_options(), &author_entries)
             .then(|| self.ui.set_author_options(ModelRc::new(VecModel::from(author_entries))));
         self.ui.set_author_text(author_text.into());
         let sort = prefs.sort();
-        let sorts: Vec<MenuEntry> =
-            Sort::VALUES.iter().map(|s| entry(&t(view::sort_label(*s)), *s == sort)).collect();
-        changed(self.ui.get_sort_options(), &sorts).then(|| self.ui.set_sort_options(ModelRc::new(VecModel::from(sorts))));
+        let sorts: Vec<MenuEntry> = Sort::VALUES.iter().map(|s| entry(&t(view::sort_label(*s)), *s == sort)).collect();
+        changed(&self.ui.get_sort_options(), &sorts)
+            .then(|| self.ui.set_sort_options(ModelRc::new(VecModel::from(sorts))));
         self.ui.set_sort_text(t(view::sort_label(sort)).into());
         self.ui.set_summary(filtered.summary.clone().into());
         let searching = !self.ui.get_search_text().trim().is_empty();
-        self.ui.set_empty_text(if searching { t("Nada coincide con la búsqueda.") } else { view::empty_text(st.filter) }.into());
+        self.ui.set_empty_text(
+            if searching { t("Nada coincide con la búsqueda.") } else { view::empty_text(st.filter) }.into(),
+        );
 
         // the notice card
         match &m.notice {
@@ -482,7 +490,7 @@ impl Downloads {
                 self.ui.set_has_notice(true);
                 self.ui.set_notice_tile(tiles::tile(n.links[0].site));
                 self.ui.set_notice_headline(view::headline(n).into());
-                self.ui.set_notice_detail(view::detail(n, |k| titles.get(k).map(|s| s.to_string())).into());
+                self.ui.set_notice_detail(view::detail(n, |k| titles.get(k).map(ToString::to_string)).into());
                 self.ui.set_notice_action(n.action().into());
             }
             None => self.ui.set_has_notice(false),
@@ -503,7 +511,7 @@ impl Downloads {
                 FooterItem { label: label.into(), mark }
             })
             .collect();
-        changed(self.ui.get_footer_actions(), &footer)
+        changed(&self.ui.get_footer_actions(), &footer)
             .then(|| self.ui.set_footer_actions(ModelRc::new(VecModel::from(footer))));
         let first = st.selection.first(&st.shown).and_then(|id| m.job(id).cloned());
         drop(st);
@@ -558,15 +566,15 @@ impl Downloads {
                 let now = instatray::time::now_ms();
                 let mut text = format!("{}\n{}", j.link.url, j.status_text(now));
                 if !j.message.is_empty() {
-                    text.push_str(&format!(" — {}", t(&j.message)));
+                    _ = write!(text, " — {}", t(&j.message));
                 }
                 if !j.files.is_empty() {
-                    text.push_str(&format!("\n{}", lang::f("Archivo: %s", &[&j.files.join(", ")])));
+                    _ = write!(text, "\n{}", lang::f("Archivo: %s", &[&j.files.join(", ")]));
                 }
                 let out = if out.is_empty() { t("(sin salida todavía, o de una sesión anterior)") } else { out };
-                text.push_str(&format!("\n\n{out}"));
+                _ = write!(text, "\n\n{out}");
                 d.set_details(Some(id), text);
-            })
+            });
         });
     }
 
@@ -673,9 +681,11 @@ impl Downloads {
                     self.remote.retry(j);
                 }
             }
-            FooterAction::DELETE_ALL_FAILED => {
-                self.remove_all(|j| Filter::FAILED.matches(j.status), lang::key("¿Quitar de la lista las %d descargas fallidas?"), "")
-            }
+            FooterAction::DELETE_ALL_FAILED => self.remove_all(
+                |j| Filter::FAILED.matches(j.status),
+                lang::key("¿Quitar de la lista las %d descargas fallidas?"),
+                "",
+            ),
             FooterAction::REMOVE_ALL_DONE => self.remove_all(
                 |j| j.status == Status::DONE,
                 lang::key("¿Quitar de la lista las %d descargas listas?"),
@@ -707,7 +717,7 @@ impl Downloads {
         self.confirm(q, true, Box::new(move |d| d.remote.remove_finished(&ids)));
     }
 
-    /// The yes/no sheet; yes_default false = Enter answers No (questions that delete files).
+    /// The yes/no sheet; `yes_default` false = Enter answers No (questions that delete files).
     fn confirm(&self, question: crate::Question, yes_default: bool, on_yes: Pending) {
         self.st.borrow_mut().pending = Some(on_yes);
         self.ui.set_confirm_question(question);
@@ -829,8 +839,8 @@ fn row_data(j: &Job, queue_position: usize, now: i64, tools_busy: bool, selected
             Bar::Indeterminate => 2,
         },
         fraction: j.percent.max(0) as f32 / 100.0,
-        primary_label: primary.map(|a| a.text()).unwrap_or_default().into(),
-        primary_glyph: primary.map(|a| glyph(a.glyph())).unwrap_or(GlyphKind::None),
+        primary_label: primary.map(Action::text).unwrap_or_default().into(),
+        primary_glyph: primary.map_or(GlyphKind::None, |a| glyph(a.glyph())),
         has_primary: primary.is_some(),
         secondary_label: secondary.text().into(),
         secondary_glyph: glyph(secondary.glyph()),
@@ -855,7 +865,7 @@ fn site_menu(chosen: Option<Site>, found: &[(Site, usize)]) -> (Vec<Option<Site>
     let label = |v: &Option<Site>| match v {
         None => t("Todos los sitios"),
         Some(s) => {
-            let n = found.iter().find(|(x, _)| x == s).map(|(_, n)| *n).unwrap_or(0);
+            let n = found.iter().find(|(x, _)| x == s).map_or(0, |(_, n)| *n);
             format!("{} ({n})", names::display(*s))
         }
     };
@@ -874,7 +884,7 @@ fn author_menu(chosen: &str, found: &[(String, usize)]) -> (Vec<String>, Vec<Men
         if v.is_empty() {
             t("Todos los autores")
         } else {
-            let n = found.iter().find(|(x, _)| x == v).map(|(_, n)| *n).unwrap_or(0);
+            let n = found.iter().find(|(x, _)| x == v).map_or(0, |(_, n)| *n);
             format!("{v} ({n})")
         }
     };
@@ -883,11 +893,9 @@ fn author_menu(chosen: &str, found: &[(String, usize)]) -> (Vec<String>, Vec<Men
     (values, entries, text)
 }
 
-
-
 /// A list property differs from these values: a new model always counts as a change (models compare by identity),
 /// and every change repaints the whole window, so the 500 ms poll replaces only what changed.
-fn changed<T: Clone + PartialEq + 'static>(current: ModelRc<T>, new: &[T]) -> bool {
+fn changed<T: Clone + PartialEq + 'static>(current: &ModelRc<T>, new: &[T]) -> bool {
     current.row_count() != new.len() || current.iter().zip(new).any(|(a, b)| a != *b)
 }
 

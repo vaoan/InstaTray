@@ -1,6 +1,6 @@
 //! "Acciones" of one download (port of ActionsDialog.java): watch it, whether its file is still where it was
 //! saved, its sound, its quality against Ajustes and the site today, and — when the file is there and the quality
-//! differs — delete it and download it again. What it says is actions_view.rs; actions.slint paints it.
+//! differs — delete it and download it again. What it says is `actions_view.rs`; actions.slint paints it.
 
 use crate::actions_view as av;
 use crate::remote::Remote;
@@ -57,7 +57,7 @@ pub fn is_open() -> bool {
 
 impl Actions {
     /// Builds the window for a download (not shown); None when the back doesn't list it any more.
-    pub fn new(remote: Arc<Remote>, job: u64) -> Option<Result<Rc<Actions>, slint::PlatformError>> {
+    pub fn new(remote: &Arc<Remote>, job: u64) -> Option<Result<Rc<Actions>, slint::PlatformError>> {
         let job = remote.mirror.lock().unwrap().job(job).cloned()?;
         let ui = match ActionsWindow::new() {
             Ok(ui) => ui,
@@ -159,7 +159,7 @@ impl Actions {
                     a.render();
                     a.fit();
                 }
-            })
+            });
         });
     }
 
@@ -180,7 +180,10 @@ impl Actions {
     fn render(&self) {
         let st = self.st.borrow();
         let (j, i) = (&st.job, st.shown.as_ref());
-        let finished = matches!(j.status, instatray::job::Status::DONE | instatray::job::Status::FAILED | instatray::job::Status::CANCELLED);
+        let finished = matches!(
+            j.status,
+            instatray::job::Status::DONE | instatray::job::Status::FAILED | instatray::job::Status::CANCELLED
+        );
         let exists = i.is_some_and(|i| i.exists);
         let ui = &self.ui;
         ui.set_video_title(view::title(j).into());
@@ -200,7 +203,9 @@ impl Actions {
         ui.set_can_watch(exists);
         ui.set_can_delete(exists && finished);
         ui.set_can_extract(exists && finished && !st.extracting);
-        ui.set_sound_help(if st.extracting { t("Extrayendo el sonido…") } else { av::sound_text(st.sound.as_ref()) }.into());
+        ui.set_sound_help(
+            if st.extracting { t("Extrayendo el sonido…") } else { av::sound_text(st.sound.as_ref()) }.into(),
+        );
         let sound_tip = st.sound.as_ref().and_then(|r| r.file.as_ref()).map(|f| f.to_string_lossy().into_owned());
         ui.set_sound_tip(sound_tip.unwrap_or_default().into());
         ui.set_can_redownload(finished && i.is_some_and(Inspection::can_redownload));
@@ -241,7 +246,7 @@ impl Actions {
                 }
                 a.render();
                 a.fit();
-            })
+            });
         });
     }
 

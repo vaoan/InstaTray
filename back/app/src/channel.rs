@@ -18,14 +18,13 @@ pub fn bind(port: u16) -> std::io::Result<TcpListener> {
 
 /// The port, for the first copy to run. None when another copy has it: that one was asked to show its window.
 pub fn claim() -> Option<TcpListener> {
-    match TcpListener::bind(addr()) {
-        Ok(l) => Some(l),
-        Err(_) => {
-            if let Ok(mut s) = TcpStream::connect_timeout(&addr(), Duration::from_secs(2)) {
-                let _ = s.write_all(b"\n");
-            }
-            None
+    if let Ok(l) = TcpListener::bind(addr()) {
+        Some(l)
+    } else {
+        if let Ok(mut s) = TcpStream::connect_timeout(&addr(), Duration::from_secs(2)) {
+            let _ = s.write_all(b"\n");
         }
+        None
     }
 }
 
@@ -37,7 +36,11 @@ pub trait Handoff: Send + Sync {
 /// Answers each line with the command's reply, forever, on a thread of its own (not a daemon in spirit: main
 /// waits on the tray's event loop, and this keeps answering). A first line starting with "{" is offered to the
 /// front link first; the old one-line text commands keep working next to it.
-pub fn serve(listener: TcpListener, command: impl Fn(&str) -> String + Send + Sync + 'static, front: impl Handoff + 'static) {
+pub fn serve(
+    listener: TcpListener,
+    command: impl Fn(&str) -> String + Send + Sync + 'static,
+    front: impl Handoff + 'static,
+) {
     let command = std::sync::Arc::new(command);
     std::thread::Builder::new()
         .name("instance".into())

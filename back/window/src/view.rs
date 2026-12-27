@@ -9,6 +9,7 @@ use instatray::lang::{self, key, t};
 use instatray::names;
 use instatray::query::Sort;
 use instatray_engine::links;
+use std::fmt::Write as _;
 
 /// The buttons' icons (Glyph.java; drawn by glyph.slint).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,7 +221,7 @@ pub fn title(j: &Job) -> String {
     }
 }
 
-/// The grey line. queue_position: 1-based place among waiting jobs (QUEUED only); tools_busy: the queue is on
+/// The grey line. `queue_position`: 1-based place among waiting jobs (QUEUED only); `tools_busy`: the queue is on
 /// hold while the download tools are being installed or replaced.
 pub fn subtitle(j: &Job, queue_position: usize, now: i64, tools_busy: bool) -> String {
     let site = names::label(&j.link);
@@ -229,15 +230,15 @@ pub fn subtitle(j: &Job, queue_position: usize, now: i64, tools_busy: bool) -> S
             let mut s = site;
             s.push_str(" · ");
             if j.percent >= 0 {
-                s.push_str(&format!("{}{}", j.percent, if lang::is_english() { "%" } else { " %" }));
+                _ = write!(s, "{}{}", j.percent, if lang::is_english() { "%" } else { " %" });
             } else {
                 s.push_str(&t("preparando…"));
             }
             if !j.speed.trim().is_empty() {
-                s.push_str(&format!(" · {}", j.speed));
+                _ = write!(s, " · {}", j.speed);
             }
             if !j.eta.trim().is_empty() {
-                s.push_str(&format!(" · {}", lang::f("quedan %s", &[&j.eta])));
+                _ = write!(s, " · {}", lang::f("quedan %s", &[&j.eta]));
             }
             s
         }
@@ -319,7 +320,7 @@ pub fn tone(j: &Job) -> Tone {
 }
 
 pub fn footer(f: Filter) -> Vec<FooterAction> {
-    use FooterAction::*;
+    use FooterAction::{CANCEL_ALL, DELETE_ALL_FAILED, DETAILS, PAUSE, REMOVE_ALL_DONE, RETRY_ALL};
     match f {
         Filter::ALL => vec![PAUSE, DETAILS],
         Filter::DOWNLOADING | Filter::QUEUED => vec![PAUSE, CANCEL_ALL, DETAILS],
@@ -377,7 +378,7 @@ pub fn headline(n: &Notice) -> String {
     }
 }
 
-/// The card's grey line: "Site · title" when the earlier download's title is known (title_of: key → title), else
+/// The card's grey line: "Site · title" when the earlier download's title is known (`title_of`: key → title), else
 /// "Site · id"; with several links, their sites.
 pub fn detail(n: &Notice, title_of: impl Fn(&str) -> Option<String>) -> String {
     if n.links.len() > 1 {
@@ -413,7 +414,7 @@ pub struct Rect {
 
 /// [primary, secondary, trash, actions] in a row of this size: the same column for every row. Left to right: ⋯
 /// (Acciones), icon, blue, plain, so the two wide buttons end flush with the window edge like the toolbar's.
-/// rows.slint places them with the same arithmetic from the Grid global (install_grid).
+/// rows.slint places them with the same arithmetic from the Grid global (`install_grid`).
 pub fn button_bounds(row_w: i32, row_h: i32) -> [Rect; 4] {
     let y = (row_h - BUTTON_H) / 2;
     let second_x = row_w - RIGHT_INSET - BUTTON_W;
@@ -436,12 +437,13 @@ pub fn install_grid(g: &Grid) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use instatray_engine::{Link, Site};
-    use crate::LANG; // lang is process-wide: every test that switches it takes this one lock
+    use crate::LANG;
+    use instatray_engine::{Link, Site}; // lang is process-wide: every test that switches it takes this one lock
     const NOW: i64 = 1_800_000_000_000;
 
     fn job(status: Status) -> Job {
-        let link = Link::new(Site::YOUTUBE, format!("yt:{}", status.name()), format!("https://youtu.be/{}", status.name()));
+        let link =
+            Link::new(Site::YOUTUBE, format!("yt:{}", status.name()), format!("https://youtu.be/{}", status.name()));
         let mut m = crate::wire::Obj::new();
         m.insert("site".into(), "YOUTUBE".into());
         let mut j = Job::read(&m).unwrap();
@@ -492,6 +494,7 @@ mod tests {
 
     #[test]
     fn texts() {
+        use FooterAction::{CANCEL_ALL, DELETE_ALL_FAILED, DETAILS, PAUSE, REMOVE_ALL_DONE, RETRY_ALL};
         let _l = LANG.lock().unwrap();
         lang::force(false);
         let mut done = job(Status::DONE);
@@ -549,7 +552,6 @@ mod tests {
             .collect();
         assert_eq!(tones, [Tone::Normal, Tone::Normal, Tone::Ok, Tone::Bad, Tone::Muted]);
 
-        use FooterAction::*;
         assert_eq!(footer(Filter::ALL), [PAUSE, DETAILS]);
         assert_eq!(footer(Filter::DOWNLOADING), [PAUSE, CANCEL_ALL, DETAILS]);
         assert_eq!(footer(Filter::QUEUED), [PAUSE, CANCEL_ALL, DETAILS]);

@@ -55,7 +55,7 @@ impl Cancel {
     }
 
     fn lock(&self) -> MutexGuard<'_, bool> {
-        self.0.cancelled.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.cancelled.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Wakes the waiters so they look at their `done` condition again (it is no cancel request).
@@ -81,9 +81,9 @@ impl Cancel {
                     if now >= d {
                         return Some(Stop::TimedOut);
                     }
-                    g = self.0.changed.wait_timeout(g, d - now).unwrap_or_else(|e| e.into_inner()).0;
+                    g = self.0.changed.wait_timeout(g, d - now).unwrap_or_else(std::sync::PoisonError::into_inner).0;
                 }
-                None => g = self.0.changed.wait(g).unwrap_or_else(|e| e.into_inner()),
+                None => g = self.0.changed.wait(g).unwrap_or_else(std::sync::PoisonError::into_inner),
             }
         }
     }

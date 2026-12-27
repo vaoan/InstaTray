@@ -61,7 +61,7 @@ pub(crate) fn low_on_space(usable_bytes: i64, biggest_file: i64) -> bool {
     usable_bytes >= 0 && usable_bytes < MIN_FREE_BYTES.max(biggest_file)
 }
 
-/// low_on_space for the output folder and the files the run worked on; false when the space can't be read.
+/// `low_on_space` for the output folder and the files the run worked on; false when the space can't be read.
 pub(crate) fn low_on_space_in(out_dir: &Path, destinations: &[String]) -> bool {
     let mut biggest = 0i64;
     for d in destinations {
@@ -86,11 +86,11 @@ pub(crate) fn usable_space(dir: &Path) -> Option<i64> {
     let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
     // SAFETY: statvfs fills the struct it is given; zeroed is a valid starting value for it
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+    if unsafe { libc::statvfs(c.as_ptr(), &raw mut st) } != 0 {
         return None;
     }
     #[allow(clippy::unnecessary_cast)] // the field types differ between systems
-    let bytes = (st.f_bavail as u64).saturating_mul(st.f_frsize as u64);
+    let bytes = u64::from(st.f_bavail).saturating_mul(st.f_frsize as u64);
     Some(bytes.min(i64::MAX as u64) as i64)
 }
 
@@ -107,7 +107,7 @@ pub(crate) fn usable_space(dir: &Path) -> Option<i64> {
     let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
     let (mut available, mut total, mut free) = (0u64, 0u64, 0u64);
     // SAFETY: a NUL-terminated wide path and three valid out-pointers
-    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free) };
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &raw mut available, &raw mut total, &raw mut free) };
     (ok != 0).then(|| available.min(i64::MAX as u64) as i64)
 }
 

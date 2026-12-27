@@ -5,12 +5,17 @@
 //!   prefs.rs: the choices (read from each state, changed with "set").
 //! - view.rs: what a row / chip / footer says and offers (pure, tested); selection.rs: which rows are selected.
 //! - downloads.rs: the window's behaviour; ui/*.slint: its look (theme.slint = Liquid Glass, widgets.slint).
-//! - settings.rs / settings_view.rs: Ajustes (behaviour / what it says, tested); actions.rs / actions_view.rs: the
+//! - settings.rs / `settings_view.rs`: Ajustes (behaviour / what it says, tested); actions.rs / `actions_view.rs`: the
 //!   Acciones of a row; form.slint: their cards and rows; placement.rs: where they open, how tall.
 //! - front.rs: the process (connect, show/hide, quit); look.rs: the language; theme.rs: the palettes.
 //! - preview.rs: `--preview DIR`, pictures drawn headless.
 
-slint::include_modules!();
+// the code Slint generates from ui/*.slint (its paths are fully qualified on purpose)
+#[allow(unused_qualifications)]
+mod generated {
+    slint::include_modules!();
+}
+pub use generated::*;
 
 pub mod actions;
 pub mod actions_view;
@@ -33,6 +38,8 @@ pub mod wire;
 
 #[cfg(test)]
 mod lang_check;
+#[cfg(test)]
+mod ui_tests;
 
 /// The language is process-wide: tests that switch it take turns.
 #[cfg(test)]

@@ -9,7 +9,7 @@ use regex::Regex;
 
 use crate::jre;
 
-/// yt-dlp progress-template lines: "PROG downloaded_bytes total_bytes speed eta".
+/// yt-dlp progress-template lines: "PROG `downloaded_bytes` `total_bytes` speed eta".
 pub const PREFIX: &str = "PROG ";
 
 /// One reading: fraction 0..1 or -1 while unknown; speed and eta formatted for people, "" when unknown.

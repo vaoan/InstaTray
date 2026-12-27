@@ -6,6 +6,7 @@
 
 use super::{Backend, Clipboard, Events, Line};
 use crate::b64;
+use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -24,7 +25,7 @@ pub struct Helper {
     last_icon: Mutex<Option<String>>,
     last_tip: Mutex<Option<String>>,
     last_menu: Mutex<Option<String>>,
-    /// Answers to "read", in order: the reader thread sends, read() waits. Two locks, so that read() waiting
+    /// Answers to "read", in order: the reader thread sends, `read()` waits. Two locks, so that `read()` waiting
     /// never keeps the reader from handing the answer over.
     answer_tx: Mutex<Sender<Clip>>,
     answer_rx: Mutex<Receiver<Clip>>,
@@ -32,7 +33,7 @@ pub struct Helper {
     watching: AtomicBool,
 }
 
-/// Contents/Resources/InstaTrayBar next to Contents/MacOS/<this program>; INSTATRAY_HELPER for a cargo run.
+/// Contents/Resources/InstaTrayBar next to Contents/MacOS/<this program>; `INSTATRAY_HELPER` for a cargo run.
 fn helper_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("INSTATRAY_HELPER").map(PathBuf::from) {
         return Some(p);
@@ -127,7 +128,7 @@ impl Helper {
     fn send_raw(&self, lines: &str) {
         let mut io = self.io.lock().unwrap();
         let Some((_, stdin)) = io.as_mut() else { return };
-        if stdin.write_all(lines.as_bytes()).and_then(|_| stdin.flush()).is_err() {
+        if stdin.write_all(lines.as_bytes()).and_then(|()| stdin.flush()).is_err() {
             // the reader sees EOF and starts it again
             if let Some((c, _)) = io.as_mut() {
                 let _ = c.kill();
@@ -135,15 +136,15 @@ impl Helper {
         }
     }
 
-    fn send_kept(&self, slot: &Mutex<Option<String>>, cmd: String) {
+    fn send_kept(&self, slot: &Mutex<Option<String>>, cmd: &str) {
         {
             let mut s = slot.lock().unwrap();
-            if s.as_deref() == Some(cmd.as_str()) {
+            if s.as_deref() == Some(cmd) {
                 return;
             }
-            *s = Some(cmd.clone());
+            *s = Some(cmd.to_owned());
         }
-        self.send_raw(&cmd);
+        self.send_raw(cmd);
     }
 }
 
@@ -153,14 +154,14 @@ fn decode(b: &str) -> String {
     let mut buf = 0u32;
     let mut bits = 0;
     for c in b.bytes() {
-        let v = match c {
+        let v = u32::from(match c {
             b'A'..=b'Z' => c - b'A',
             b'a'..=b'z' => c - b'a' + 26,
             b'0'..=b'9' => c - b'0' + 52,
             b'+' => 62,
             b'/' => 63,
             _ => continue,
-        } as u32;
+        });
         buf = buf << 6 | v;
         bits += 6;
         if bits >= 8 {
@@ -180,11 +181,11 @@ fn clean(s: &str) -> String {
 impl Backend for Helper {
     fn set_icon(&self, png: &[u8], template: bool) {
         let cmd = format!("icon\t{}{}\n", b64::encode(png), if template { "\ttemplate" } else { "" });
-        self.send_kept(&self.last_icon, cmd);
+        self.send_kept(&self.last_icon, &cmd);
     }
 
     fn set_tooltip(&self, text: &str) {
-        self.send_kept(&self.last_tip, format!("tip\t{}\n", clean(text)));
+        self.send_kept(&self.last_tip, &format!("tip\t{}\n", clean(text)));
     }
 
     /// "menu N" and one line per item; tags are the line indexes.
@@ -199,11 +200,11 @@ impl Backend for Helper {
                         Some(true) => 1,
                         Some(false) => 0,
                     };
-                    cmd.push_str(&format!("item\t{i}\t{}\t{c}\t{}\n", *enabled as u8, clean(label)));
+                    _ = writeln!(cmd, "item\t{i}\t{}\t{c}\t{}", u8::from(*enabled), clean(label));
                 }
             }
         }
-        self.send_kept(&self.last_menu, cmd);
+        self.send_kept(&self.last_menu, &cmd);
     }
 
     fn toggle_menu(&self) -> bool {
@@ -221,7 +222,7 @@ impl Backend for Helper {
     }
 
     fn clipboard(&self) -> Arc<dyn Clipboard> {
-        Arc::new(HelperClipboard(self as *const Helper as usize))
+        Arc::new(HelperClipboard(std::ptr::from_ref::<Helper>(self) as usize))
     }
 }
 
@@ -238,7 +239,8 @@ impl HelperClipboard {
 impl Clipboard for HelperClipboard {
     fn read(&self) -> (String, String) {
         let h = self.helper();
-        let rx = h.answer_rx.lock().unwrap(); // one read at a time
+        // one read at a time
+        let rx = h.answer_rx.lock().unwrap();
         // answers left over from a read that timed out
         while rx.try_recv().is_ok() {}
         h.send_raw("read\n");
@@ -262,10 +264,11 @@ impl Clipboard for HelperClipboard {
 mod tests {
     use super::super::Events;
 
-    /// The clipboard comes back through the helper's reader thread while read() waits for it (it once waited on
+    /// The clipboard comes back through the helper's reader thread while `read()` waits for it (it once waited on
     /// the very lock the reader needed, and every read timed out empty).
     #[test]
     fn reads_the_clipboard_through_the_helper() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("instatray-helper-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("InstaTrayBar");
@@ -274,7 +277,6 @@ mod tests {
             "#!/bin/sh\necho clip\nwhile read line; do case \"$line\" in read) printf 'clipboard\\taGk=\\tPGI+\\n';; esac; done\n",
         )
         .unwrap();
-        use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::env::set_var("INSTATRAY_HELPER", &script);
         crate::log::to(None);

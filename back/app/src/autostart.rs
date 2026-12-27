@@ -70,7 +70,7 @@ pub fn windows_list_command() -> Vec<String> {
     )
 }
 
-/// Creates Startup\InstaTray.lnk from the IT_EXE / IT_ICO environment variables (no quoting issues).
+/// Creates Startup\InstaTray.lnk from the `IT_EXE` / `IT_ICO` environment variables (no quoting issues).
 pub fn windows_create_command() -> Vec<String> {
     powershell(
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path \
@@ -82,7 +82,7 @@ pub fn windows_create_command() -> Vec<String> {
 
 /// The script goes base64-encoded (UTF-16LE), so no quoting can break it.
 fn powershell(script: &str) -> Vec<String> {
-    let bytes: Vec<u8> = script.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     platform::strings(&[
         "powershell.exe",
         "-NoProfile",
@@ -100,7 +100,7 @@ fn opens_instatray(command: &str) -> bool {
     c.contains("instatray.jar") || c.contains("instatray.exe")
 }
 
-/// The entries of windows_list_command's output that open InstaTray.
+/// The entries of `windows_list_command`'s output that open InstaTray.
 pub fn parse_windows(output: &str) -> Vec<Entry> {
     output
         .lines()
@@ -127,7 +127,7 @@ pub fn agent_plist(app: &str) -> String {
     )
 }
 
-/// The .app an agent_plist opens; None when the file isn't one of ours.
+/// The .app an `agent_plist` opens; None when the file isn't one of ours.
 pub fn agent_app(plist: &str) -> Option<String> {
     static R: OnceLock<Regex> = OnceLock::new();
     let r = R.get_or_init(|| Regex::new(r"<string>([^<]*\.app)/?</string>").unwrap());
@@ -222,7 +222,8 @@ pub fn set(on: bool) -> Status {
     }
     if on && platform::WINDOWS {
         let ico = Path::new(&mine).with_file_name("InstaTray.ico");
-        let env = vec![("IT_EXE".to_string(), mine.clone()), ("IT_ICO".to_string(), ico.to_string_lossy().into_owned())];
+        let env =
+            vec![("IT_EXE".to_string(), mine.clone()), ("IT_ICO".to_string(), ico.to_string_lossy().into_owned())];
         let _ = proc::run(&windows_create_command(), &env);
     } else if on {
         let f = agent_file();

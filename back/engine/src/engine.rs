@@ -15,7 +15,7 @@ impl Engine {
         Self::ALL
     }
 
-    /// The Java constant's name ("YT_DLP").
+    /// The Java constant's name ("`YT_DLP`").
     pub fn name(&self) -> &'static str {
         match self {
             Engine::YT_DLP => "YT_DLP",
