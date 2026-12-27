@@ -74,8 +74,7 @@ impl BackLink {
         if !self.is_open() {
             return;
         }
-        let mut line = m.to_string();
-        line.push('\n');
+        let line = wire::line(m);
         let failed = {
             let mut out = self.out.lock().unwrap();
             out.write_all(line.as_bytes()).and_then(|()| out.flush()).is_err()
@@ -207,11 +206,7 @@ impl BackLink {
             "set" => {
                 let key = wire::str_or(req, "key", "");
                 // a string as settings.properties has it; numbers and booleans too
-                let value = match req.get("value") {
-                    None | Some(Value::Null) => None,
-                    Some(Value::String(s)) => Some(s.clone()),
-                    Some(other) => Some(other.to_string()),
-                };
+                let value = req.get("value").and_then(wire::setting_text);
                 if key == "paused" {
                     host.set_paused(value.as_deref() == Some("true"));
                 } else {
@@ -348,20 +343,7 @@ impl BackLink {
                 author: wire::str_or(f, "author", "").to_string(),
             };
             let r = host.filter(status, wire::str_or(f, "text", ""), sort, &menus, &job::ordered(&queue, &finished));
-            let mut counts = Obj::new();
-            for f in Filter::VALUES {
-                counts.insert(f.name().into(), r.counts.get(&f).copied().unwrap_or(0).into());
-            }
-            m.insert(
-                "filtered".into(),
-                json!({
-                    "shown": r.shown.iter().map(|j| j.id).collect::<Vec<_>>(),
-                    "counts": counts,
-                    "summary": r.summary,
-                    "sites": r.sites.iter().map(|(s, n)| json!({"site": s.name(), "count": n})).collect::<Vec<_>>(),
-                    "authors": r.authors.iter().map(|(a, n)| json!({"name": a, "count": n})).collect::<Vec<_>>(),
-                }),
-            );
+            m.insert("filtered".into(), wire::filtered(&r));
         }
         m
     }

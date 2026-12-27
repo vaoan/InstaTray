@@ -511,8 +511,7 @@ impl DownloadQueue {
         } else if files.len() > 1 {
             lang::f("%d videos en %s", &[&files.len(), &names::path(out_dir)])
         } else {
-            let file_name =
-                Path::new(&files[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let file_name = names::file_name(Path::new(&files[0]));
             lang::f("Guardado en %s", &[&format!("{}/{}", names::path(out_dir), file_name)])
         };
         s.files = files;

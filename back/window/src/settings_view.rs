@@ -75,7 +75,7 @@ pub fn cookie_file_text(row: &CookieRow) -> String {
         return t("Apagada: sus enlaces copiados no se bajan");
     }
     let Some(file) = &row.file else { return t("Sin cookies") };
-    let name = names::shorten(&file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), 44);
+    let name = names::shorten(&names::file_name(file), 44);
     if row.chosen {
         name
     } else {
@@ -87,12 +87,7 @@ pub fn cookie_file_text(row: &CookieRow) -> String {
 /// system opens InstaTray at login, also another copy: the help then names that copy, and a click makes it this one.
 pub fn autostart_view(s: &Status) -> (bool, String, String) {
     let on = matches!(s.state, State::ON | State::OTHER);
-    let chars: Vec<char> = s.other.chars().collect();
-    let other = if chars.len() > 52 {
-        format!("…{}", chars[chars.len() - 51..].iter().collect::<String>())
-    } else {
-        s.other.clone()
-    };
+    let other = names::keep_end(&s.other, 52);
     let help = match s.state {
         State::OTHER => lang::f("Ahora abre otra copia: %s. Pulsa para que abra esta.", &[&other]),
         State::UNAVAILABLE => t("Solo con la app instalada."),

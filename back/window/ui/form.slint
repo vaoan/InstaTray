@@ -3,7 +3,14 @@
 // scroll with the thin glass bar, and the tabs as pills.
 
 import { Theme, Glass, Fonts, FocusTrack } from "theme.slint";
-import { PillButton, Tip, Ring } from "widgets.slint";
+import {
+    PillButton,
+    Tip,
+    Ring,
+    Switch,
+    Choice,
+    MenuEntry,
+} from "widgets.slint";
 
 // Form.PAD: the rows' side padding. Form.CONTROL_W: what menus and plain buttons share, so controls form a column.
 export global Form {
@@ -121,6 +128,39 @@ export component Option inherits Rectangle {
             alignment: center;
             horizontal-stretch: 0;
             @children
+        }
+    }
+}
+
+// An option row with a switch, which screen readers name with the row's own title and help.
+export component OptionSwitch inherits Option {
+    in property <bool> on;
+    callback toggled;
+
+    Switch {
+        label: root.title;
+        description: root.help;
+        on: root.on;
+        toggled => {
+            root.toggled();
+        }
+    }
+}
+
+// An option row with a pill menu in the controls' column, named like OptionSwitch.
+export component OptionChoice inherits Option {
+    in property <string> text;
+    in property <[MenuEntry]> options;
+    callback picked(int);
+
+    Choice {
+        label: root.title;
+        description: root.help;
+        width: Form.control-w;
+        text: root.text;
+        options: root.options;
+        picked(i) => {
+            root.picked(i);
         }
     }
 }

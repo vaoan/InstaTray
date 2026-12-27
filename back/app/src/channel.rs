@@ -7,13 +7,18 @@ use std::time::Duration;
 
 pub const PORT: u16 = 48623;
 
+/// The channel's address on a loopback port (the app's own is PORT).
+pub fn loopback(port: u16) -> SocketAddr {
+    SocketAddr::from((Ipv4Addr::LOCALHOST, port))
+}
+
 fn addr() -> SocketAddr {
-    SocketAddr::from((Ipv4Addr::LOCALHOST, PORT))
+    loopback(PORT)
 }
 
 /// A listener on another loopback port (0 = any free one): the fake back of the front's tests.
 pub fn bind(port: u16) -> std::io::Result<TcpListener> {
-    TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+    TcpListener::bind(loopback(port))
 }
 
 /// The port, for the first copy to run. None when another copy has it: that one was asked to show its window.

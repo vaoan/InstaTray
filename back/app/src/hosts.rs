@@ -101,6 +101,20 @@ pub enum AudioOutcome {
 }
 
 impl AudioOutcome {
+    pub const VALUES: [AudioOutcome; 6] = [
+        AudioOutcome::SAVED,
+        AudioOutcome::ALREADY_THERE,
+        AudioOutcome::NO_AUDIO,
+        AudioOutcome::NO_FFMPEG,
+        AudioOutcome::NO_FILE,
+        AudioOutcome::FAILED,
+    ];
+
+    /// The outcome a name stands for (what crosses the channel).
+    pub fn parse(name: &str) -> Option<AudioOutcome> {
+        AudioOutcome::VALUES.into_iter().find(|o| o.name() == name)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             AudioOutcome::SAVED => "SAVED",

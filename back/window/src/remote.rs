@@ -11,12 +11,12 @@ use instatray::hosts::{AudioResult, CookieRow, Inspection, Residue};
 use instatray::job::{Filter, Notice};
 use instatray::query::Sort;
 use instatray::settings::Props;
-use instatray::{autostart, lang};
+use instatray::{autostart, channel, lang};
 use instatray_engine::Site;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -101,7 +101,7 @@ impl Mirror {
         self.paused = wire::boolean(m, "paused", false);
         self.notice = wire::notice(m.get("notice"));
         let props = wire::obj(m.get("prefs"));
-        Some(props.into_iter().filter_map(|(k, v)| Some((k, text(&v)?))).collect())
+        Some(props.into_iter().filter_map(|(k, v)| Some((k, instatray::wire::setting_text(&v)?))).collect())
     }
 
     pub fn job(&self, id: u64) -> Option<&Job> {
@@ -119,15 +119,6 @@ impl Mirror {
     /// The rows the back's filter keeps, in its order (nothing until it answered one).
     pub fn shown(&self) -> Vec<&Job> {
         self.filtered.as_ref().map(|f| f.shown.iter().filter_map(|id| self.jobs.get(id)).collect()).unwrap_or_default()
-    }
-}
-
-/// A pref's value as settings.properties keeps it (numbers and booleans as their text).
-fn text(v: &Value) -> Option<String> {
-    match v {
-        Value::Null => None,
-        Value::String(s) => Some(s.clone()),
-        other => Some(other.to_string()),
     }
 }
 
@@ -192,12 +183,10 @@ impl Remote {
 
     /// Connects and says hello; None when no back answers on that port.
     pub fn connect(port: u16, dispatch: Dispatch) -> Option<Arc<Remote>> {
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let s = TcpStream::connect_timeout(&addr, TIMEOUT).ok()?;
+        let s = TcpStream::connect_timeout(&channel::loopback(port), TIMEOUT).ok()?;
         s.set_nodelay(true).ok()?;
         let mut reader = BufReader::new(s.try_clone().ok()?);
-        let mut hello = json!({"hello": "front", "v": wire::VERSION}).to_string();
-        hello.push('\n');
+        let hello = instatray::wire::line(&json!({"hello": "front", "v": wire::VERSION}));
         (&s).write_all(hello.as_bytes()).ok()?;
         s.set_read_timeout(Some(TIMEOUT)).ok()?;
         let mut line = String::new();
@@ -273,8 +262,7 @@ impl Remote {
         let Some(out) = &self.out else {
             return self.answer_offline(m);
         };
-        let mut line = m.to_string();
-        line.push('\n');
+        let line = instatray::wire::line(m);
         let mut s = out.lock().unwrap();
         s.write_all(line.as_bytes()).and_then(|()| s.flush()).is_ok()
     }

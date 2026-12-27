@@ -13,8 +13,9 @@
 use crate::job::{Filter, JobRef, JobState};
 use crate::lang::{self, t};
 use crate::names;
-use chrono::{Duration, Local, NaiveDate, TimeZone};
+use crate::time;
 use instatray_engine::Site;
+use jiff::tz::TimeZone;
 use regex::Regex;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -112,17 +113,17 @@ struct Row<'a> {
 }
 
 pub fn run(status: Filter, text: &str, sort: Sort, menus: &Menus, ordered: &[JobRef], now: i64) -> QueryResult {
-    run_in(status, text, sort, menus, ordered, now, &Local)
+    run_in(status, text, sort, menus, ordered, now, &time::local_zone())
 }
 
-pub fn run_in<Tz: TimeZone>(
+pub fn run_in(
     status: Filter,
     text: &str,
     sort: Sort,
     menus: &Menus,
     ordered: &[JobRef],
     now: i64,
-    zone: &Tz,
+    zone: &TimeZone,
 ) -> QueryResult {
     let p = parse(text);
     let mut counts: HashMap<Filter, usize> = Filter::VALUES.iter().map(|f| (*f, 0)).collect();
@@ -261,7 +262,7 @@ pub fn parse(text: &str) -> Parsed {
     p
 }
 
-fn matches<Tz: TimeZone>(p: &Parsed, r: &Row, now: i64, zone: &Tz) -> bool {
+fn matches(p: &Parsed, r: &Row, now: i64, zone: &TimeZone) -> bool {
     if !p.sites.is_empty() && !p.sites.contains(&r.job.link.site) {
         return false;
     }
@@ -287,17 +288,15 @@ fn matches<Tz: TimeZone>(p: &Parsed, r: &Row, now: i64, zone: &Tz) -> bool {
     p.words.iter().all(|w| hay.contains(w.as_str())) && !p.excluded.iter().any(|w| hay.contains(w.as_str()))
 }
 
-/// [from, to) in epoch ms.
-pub fn range<Tz: TimeZone>(s: Since, now: i64, zone: &Tz) -> (i64, i64) {
+/// [from, to) in epoch ms; hoy / ayer are local days of `zone`.
+pub fn range(s: Since, now: i64, zone: &TimeZone) -> (i64, i64) {
     const DAY: i64 = 24 * 3600 * 1000;
-    let today: NaiveDate = zone.timestamp_millis_opt(now).single().map(|d| d.date_naive()).unwrap_or_default();
-    let start = |d: NaiveDate| {
-        zone.from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap()).earliest().map_or(now, |t| t.timestamp_millis())
-    };
+    let today = time::date_in(now, zone);
+    let start = |d| time::start_of_day(d, zone).unwrap_or(now);
     match s {
         Since::All => (i64::MIN, i64::MAX),
         Since::Today => (start(today), i64::MAX),
-        Since::Yesterday => (start(today - Duration::days(1)), start(today)),
+        Since::Yesterday => (start(today.yesterday().unwrap_or(today)), start(today)),
         Since::Week => (now - 7 * DAY, i64::MAX),
         Since::Month => (now - 30 * DAY, i64::MAX),
         Since::Year => (now - 365 * DAY, i64::MAX),
@@ -397,18 +396,18 @@ pub fn summary(p: &Parsed, shown: usize, total: usize) -> String {
 mod tests {
     use super::*;
     use crate::job::{Job, Status};
-    use chrono::FixedOffset;
     use instatray_engine::Link;
+    use jiff::{civil::date, tz};
 
     const H: i64 = 3_600_000;
     const D: i64 = 24 * H;
 
-    fn zone() -> FixedOffset {
-        FixedOffset::west_opt(5 * 3600).unwrap() // America/Bogota: no summer time
+    fn zone() -> TimeZone {
+        TimeZone::fixed(tz::offset(-5)) // America/Bogota: no summer time
     }
 
     fn now() -> i64 {
-        zone().with_ymd_and_hms(2026, 12, 26, 15, 0, 0).unwrap().timestamp_millis()
+        date(2026, 12, 26).at(15, 0, 0, 0).to_zoned_datetime(zone()).unwrap().timestamp().as_millisecond()
     }
 
     fn job(site: Site, key: &str, at: i64, st: Status, title: &str) -> JobRef {
@@ -443,6 +442,22 @@ mod tests {
         let cola = job(Site::YOUTUBE, "yt:q", n - D, Status::QUEUED, "En espera");
         let bajando = job(Site::TWITCH, "twvod:9", n, Status::DOWNLOADING, "Directo");
         vec![bajando, cola, pan, baile, gato, viejo]
+    }
+
+    #[test]
+    fn days_are_local_days() {
+        // now = 26 Dec 15:00 in Bogota (20:00 UTC): today starts at 05:00 UTC, yesterday 24 h before
+        let midnight = now() - 15 * H;
+        assert_eq!(range(Since::Today, now(), &zone()), (midnight, i64::MAX));
+        assert_eq!(range(Since::Yesterday, now(), &zone()), (midnight - D, midnight));
+        assert_eq!(range(Since::Week, now(), &zone()), (now() - 7 * D, i64::MAX));
+        assert_eq!(range(Since::Month, now(), &zone()), (now() - 30 * D, i64::MAX));
+        assert_eq!(range(Since::Year, now(), &zone()), (now() - 365 * D, i64::MAX));
+        assert_eq!(range(Since::All, now(), &zone()), (i64::MIN, i64::MAX));
+        // the same instant is already the 27th in Tokyo
+        let tokyo = TimeZone::fixed(tz::offset(9));
+        assert_eq!(range(Since::Today, now(), &tokyo).0, now() - 5 * H);
+        assert_eq!(range(Since::Today, now(), &TimeZone::UTC).0, now() - 20 * H);
     }
 
     fn keys(jobs: &[JobRef]) -> Vec<String> {

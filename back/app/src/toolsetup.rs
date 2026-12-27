@@ -560,11 +560,7 @@ pub fn homebrew_pkg_url(release_json: &str) -> Option<String> {
 
 /// setup.command sits in the bundle's Resources; it installs Homebrew (asks for the password) in Terminal.
 fn open_setup_command() {
-    let Some(setup) =
-        std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("../Resources/setup.command")))
-    else {
-        return;
-    };
+    let Some(setup) = platform::bundle_resource("setup.command") else { return };
     let ok = proc::start(&platform::strings(&["open", "-a", "Terminal", &setup.to_string_lossy()]), &[]);
     crate::log::write(format!("{}{}", if ok { "Opened " } else { "ERROR opening " }, setup.display()));
 }

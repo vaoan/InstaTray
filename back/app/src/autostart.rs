@@ -21,6 +21,13 @@ pub enum State {
 }
 
 impl State {
+    pub const VALUES: [State; 4] = [State::OFF, State::ON, State::OTHER, State::UNAVAILABLE];
+
+    /// The state a name stands for (what crosses the channel).
+    pub fn parse(name: &str) -> Option<State> {
+        State::VALUES.into_iter().find(|s| s.name() == name)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             State::OFF => "OFF",

@@ -3,7 +3,8 @@
 
 use crate::autostart;
 use crate::hosts::{AudioResult, CookieRow, Inspection, Residue};
-use crate::job::{JobRef, Notice};
+use crate::job::{Filter, JobRef, Notice};
+use crate::query::QueryResult;
 use instatray_engine::Link;
 use serde_json::{json, Map, Value};
 
@@ -40,6 +41,19 @@ pub fn job(j: &JobRef) -> Value {
         "bytes": s.bytes,
         "missing": s.missing,
         "notBefore": s.not_before,
+    })
+}
+
+/// The answer to the window's filter (a state's "filtered"): the rows to list by id, the chips' counts, the menus.
+pub fn filtered(r: &QueryResult) -> Value {
+    let counts: Obj =
+        Filter::VALUES.iter().map(|f| (f.name().into(), r.counts.get(f).copied().unwrap_or(0).into())).collect();
+    json!({
+        "shown": r.shown.iter().map(|j| j.id).collect::<Vec<_>>(),
+        "counts": counts,
+        "summary": r.summary,
+        "sites": r.sites.iter().map(|(s, n)| json!({"site": s.name(), "count": n})).collect::<Vec<_>>(),
+        "authors": r.authors.iter().map(|(a, n)| json!({"name": a, "count": n})).collect::<Vec<_>>(),
     })
 }
 
@@ -121,4 +135,55 @@ pub fn strings(m: &Obj, key: &str) -> Vec<String> {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
         .unwrap_or_default()
+}
+
+/// A pref's value as settings.properties keeps it: a string as it is, numbers and booleans as their text, null =
+/// none (`set` requests and the prefs of a `state`).
+pub fn setting_text(v: &Value) -> Option<String> {
+    match v {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string()),
+    }
+}
+
+/// One message as it crosses the channel: its JSON on one line.
+pub fn line(m: &Value) -> String {
+    let mut line = m.to_string();
+    line.push('\n');
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_and_lines() {
+        assert_eq!(setting_text(&json!("a b")).as_deref(), Some("a b"));
+        assert_eq!(setting_text(&json!(true)).as_deref(), Some("true"));
+        assert_eq!(setting_text(&json!(30)).as_deref(), Some("30"));
+        assert_eq!(setting_text(&Value::Null), None);
+        assert_eq!(line(&json!({"op": "x", "s": "a\nb"})), "{\"op\":\"x\",\"s\":\"a\\nb\"}\n");
+    }
+
+    #[test]
+    fn names_read_back() {
+        // what crosses the channel by name: every value is read back as itself
+        use crate::hosts::AudioOutcome;
+        use crate::job::NoticeKind;
+        for o in AudioOutcome::VALUES {
+            assert_eq!(AudioOutcome::parse(o.name()), Some(o));
+        }
+        for s in autostart::State::VALUES {
+            assert_eq!(autostart::State::parse(s.name()), Some(s));
+        }
+        for k in NoticeKind::VALUES {
+            assert_eq!(NoticeKind::parse(k.name()), Some(k));
+        }
+        assert_eq!(
+            (AudioOutcome::parse("x"), autostart::State::parse(""), NoticeKind::parse("NEW")),
+            (None, None, None)
+        );
+    }
 }

@@ -61,6 +61,21 @@ pub fn shorten(s: &str, max: usize) -> String {
     }
 }
 
+/// A path's file name as text, "" without one.
+pub fn file_name(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Keeps the end of s (a path's file name) within max characters ("…" + its last max-1).
+pub fn keep_end(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max {
+        s.to_string()
+    } else {
+        format!("…{}", chars[chars.len() - (max - 1)..].iter().collect::<String>())
+    }
+}
+
 /// "~/Documents/Videos" -> "Documentos/Videos" (Finder's name for Documents in the current language).
 pub fn path(p: &Path) -> String {
     path_from(p, crate::platform::home(), crate::platform::WINDOWS)
@@ -116,6 +131,10 @@ mod tests {
         // ported from FormatTest
         assert_eq!(shorten("corto", 10), "corto");
         assert_eq!(shorten("un título larguísimo", 10), "un título…");
+        assert_eq!(keep_end("/a/b/video.mp4", 8), "…deo.mp4");
+        assert_eq!(keep_end("video.mp4", 9), "video.mp4");
+        assert_eq!(file_name(Path::new("a").join("b c.mp4").as_path()), "b c.mp4");
+        assert_eq!(file_name(Path::new("")), "");
         assert_eq!(
             found("Generic · hls-1080 · m3u8_native · 1920x1080 · 734003200 · https://cdn.example/v.m3u8"),
             "Encontrado por Generic: formato hls-1080, HLS (fragmentos .ts/.m4s), 1920x1080, 700.0 MB\n  origen: https://cdn.example/v.m3u8"

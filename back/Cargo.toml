@@ -10,6 +10,8 @@ resolver = "2"
 [workspace.package]
 edition = "2021"
 license = "0BSD"
+# none of these go to crates.io (cargo-deny then accepts the path dependencies between them)
+publish = false
 
 [profile.release]
 opt-level = "s"

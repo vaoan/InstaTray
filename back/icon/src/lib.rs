@@ -473,8 +473,13 @@ fn push_moved(pb: &mut PathBuilder, path: &Path, dx: f32, dy: f32) {
 }
 
 mod font {
+    use skrifa::attribute::{Stretch, Style, Weight};
+    use skrifa::instance::{LocationRef, Size};
+    use skrifa::outline::pen::PathStyle;
+    use skrifa::outline::{DrawSettings, OutlinePen};
+    use skrifa::raw::{FileRef, TableProvider};
+    use skrifa::{FontRef, MetadataProvider};
     use tiny_skia::{Path, PathBuilder};
-    use ttf_parser::{Face, OutlineBuilder, Weight, Width};
 
     /// Bold sans faces to try, in order (path, preferred face in a collection).
     #[cfg(target_os = "macos")]
@@ -500,24 +505,31 @@ mod font {
 
     /// The plain bold face of a collection (Helvetica Neue's index 1: weight 700, upright, normal width), else the
     /// first face (a single-face file is already the bold one).
-    pub(super) fn face(data: &[u8]) -> Option<Face<'_>> {
-        let count = ttf_parser::fonts_in_collection(data).unwrap_or(1);
-        let faces: Vec<Face> = (0..count).filter_map(|i| Face::parse(data, i).ok()).collect();
+    pub(super) fn face(data: &[u8]) -> Option<FontRef<'_>> {
+        let faces: Vec<FontRef> = FileRef::new(data).ok()?.fonts().filter_map(Result::ok).collect();
         let bold = faces.iter().position(|f| {
-            f.weight() == Weight::Bold && !f.is_italic() && !f.is_oblique() && f.width() == Width::Normal
+            let a = f.attributes();
+            a.weight == Weight::BOLD && a.style == Style::Normal && a.stretch == Stretch::NORMAL
         });
         faces.into_iter().nth(bold.unwrap_or(0))
     }
 
     /// The text's outline at `size` px per em, baseline at y = 0, as Java's `GlyphVector` lays it out: one glyph
     /// after another with advances rounded to whole pixels (fractional metrics off), no kerning.
-    pub(super) fn outline(face: &Face, text: &str, size: f32) -> Option<Path> {
-        let scale = size / f32::from(face.units_per_em());
+    pub(super) fn outline(face: &FontRef, text: &str, size: f32) -> Option<Path> {
+        let scale = size / f32::from(face.head().ok()?.units_per_em());
+        let (charmap, outlines) = (face.charmap(), face.outline_glyphs());
+        let metrics = face.glyph_metrics(Size::unscaled(), LocationRef::default());
+        // in font units, unhinted; a contour that starts off the curve is read as HarfBuzz (and ttf-parser) do
+        let settings =
+            || DrawSettings::unhinted(Size::unscaled(), LocationRef::default()).with_path_style(PathStyle::HarfBuzz);
         let mut sink = Sink { pb: PathBuilder::new(), scale, x: 0.0 };
         for ch in text.chars() {
-            let gid = face.glyph_index(ch)?;
-            face.outline_glyph(gid, &mut sink);
-            let adv = f32::from(face.glyph_hor_advance(gid).unwrap_or(0)) * scale;
+            let gid = charmap.map(ch)?;
+            if let Some(glyph) = outlines.get(gid) {
+                let _ = glyph.draw(settings(), &mut sink);
+            }
+            let adv = metrics.advance_width(gid).unwrap_or(0.0) * scale;
             sink.x += adv.round();
         }
         sink.pb.finish()
@@ -535,7 +547,7 @@ mod font {
         }
     }
 
-    impl OutlineBuilder for Sink {
+    impl OutlinePen for Sink {
         fn move_to(&mut self, x: f32, y: f32) {
             let (x, y) = self.p(x, y);
             self.pb.move_to(x, y);

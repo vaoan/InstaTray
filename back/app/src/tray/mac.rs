@@ -38,8 +38,7 @@ fn helper_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("INSTATRAY_HELPER").map(PathBuf::from) {
         return Some(p);
     }
-    let exe = std::env::current_exe().ok()?;
-    let p = exe.parent()?.join("../Resources/InstaTrayBar");
+    let p = crate::platform::bundle_resource("InstaTrayBar")?;
     p.is_file().then_some(p)
 }
 

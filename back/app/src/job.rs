@@ -98,8 +98,8 @@ pub const RESUMED: &str = "Retomado al abrir InstaTray";
 const MAX_OUTPUT_LINES: usize = 400;
 static IDS: AtomicU64 = AtomicU64::new(0);
 
-/// What changes while a job lives.
-#[derive(Clone, Debug)]
+/// What changes while a job lives (the window's copy of a row holds one too, read from the channel).
+#[derive(Clone, Debug, PartialEq)]
 pub struct JobState {
     pub status: Status,
     /// 0..100 while downloading, -1 when unknown.
@@ -124,6 +124,28 @@ pub struct JobState {
     pub missing: bool,
     /// A waiting automatic retry is not started before this time (epoch ms).
     pub not_before: i64,
+}
+
+impl Default for JobState {
+    /// A new job: waiting, nothing known yet.
+    fn default() -> JobState {
+        JobState {
+            status: Status::QUEUED,
+            percent: -1,
+            message: String::new(),
+            files: Vec::new(),
+            page: String::new(),
+            attempt: 0,
+            title: String::new(),
+            published: String::new(),
+            author: String::new(),
+            speed: String::new(),
+            eta: String::new(),
+            bytes: -1,
+            missing: false,
+            not_before: 0,
+        }
+    }
 }
 
 impl JobState {
@@ -158,22 +180,7 @@ impl Job {
             id: IDS.fetch_add(1, Ordering::Relaxed) + 1,
             link,
             created_at,
-            state: Mutex::new(JobState {
-                status: Status::QUEUED,
-                percent: -1,
-                message: String::new(),
-                files: Vec::new(),
-                page: String::new(),
-                attempt: 0,
-                title: String::new(),
-                published: String::new(),
-                author: String::new(),
-                speed: String::new(),
-                eta: String::new(),
-                bytes: -1,
-                missing: false,
-                not_before: 0,
-            }),
+            state: Mutex::new(JobState::default()),
             cancel_requested: AtomicBool::new(false),
             destinations: Mutex::new(Vec::new()),
             output: Mutex::new(VecDeque::new()),
@@ -302,6 +309,13 @@ pub enum NoticeKind {
 }
 
 impl NoticeKind {
+    pub const VALUES: [NoticeKind; 2] = [NoticeKind::ALREADY_DONE, NoticeKind::COPIED_BEFORE];
+
+    /// The kind a name stands for (what crosses the channel).
+    pub fn parse(name: &str) -> Option<NoticeKind> {
+        NoticeKind::VALUES.into_iter().find(|k| k.name() == name)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             NoticeKind::ALREADY_DONE => "ALREADY_DONE",

@@ -3,10 +3,10 @@
 //! back saves and applies it. A change shows at once here, before the back's next state confirms it.
 
 use instatray::lang;
-use instatray::prefs::Appearance;
+use instatray::prefs::{self, Appearance, Values};
 use instatray::query::Sort;
 use instatray::settings::Props;
-use instatray_engine::{Engine, Quality, Site};
+use instatray_engine::{Quality, Site};
 use std::path::PathBuf;
 use std::sync::RwLock;
 
@@ -14,40 +14,53 @@ use std::sync::RwLock;
 pub type Sender = Box<dyn Fn(&str, Option<&str>) + Send + Sync>;
 
 pub struct Prefs {
-    props: RwLock<Props>,
+    shown: RwLock<Shown>,
     send: Sender,
+}
+
+/// The back's choices as they came (settings.properties form) and as read with the back's own defaults.
+struct Shown {
+    props: Props,
+    v: Values,
+}
+
+impl Shown {
+    fn new(props: Props) -> Shown {
+        let mut v = prefs::read(&props);
+        // never in the back's file (every start watches), but in every state
+        v.watching = props.get("watching").is_none_or(|w| w.eq_ignore_ascii_case("true"));
+        Shown { props, v }
+    }
 }
 
 impl Prefs {
     pub fn new(start: Props, send: Sender) -> Prefs {
-        Prefs { props: RwLock::new(start), send }
+        Prefs { shown: RwLock::new(Shown::new(start)), send }
     }
 
     /// The values of a newer state.
     pub fn refresh(&self, props: Props) {
-        *self.props.write().unwrap() = props;
+        *self.shown.write().unwrap() = Shown::new(props);
     }
 
     pub fn get(&self, key: &str) -> Option<String> {
-        self.props.read().unwrap().get(key).cloned()
+        self.shown.read().unwrap().props.get(key).cloned()
     }
 
-    fn flag(&self, key: &str, default: bool) -> bool {
-        self.get(key).map_or(default, |v| v.eq_ignore_ascii_case("true"))
-    }
-
-    fn number(&self, key: &str, default: u32) -> u32 {
-        self.get(key).and_then(|v| v.trim().parse().ok()).unwrap_or(default)
+    fn value<T>(&self, f: impl FnOnce(&Values) -> T) -> T {
+        f(&self.shown.read().unwrap().v)
     }
 
     /// Any choice in settings.properties form (PROTOCOL.md "Settings"); None removes it (back to the default).
     pub fn set(&self, key: &str, value: Option<&str>) {
         {
-            let mut p = self.props.write().unwrap();
+            let mut shown = self.shown.write().unwrap();
+            let mut props = std::mem::take(&mut shown.props);
             match value {
-                Some(v) => p.insert(key.to_string(), v.to_string()),
-                None => p.remove(key),
+                Some(v) => props.insert(key.to_string(), v.to_string()),
+                None => props.remove(key),
             };
+            *shown = Shown::new(props);
         }
         (self.send)(key, value);
     }
@@ -56,10 +69,10 @@ impl Prefs {
         self.set(key, Some(if on { "true" } else { "false" }));
     }
 
-    // ------------------------------------------------------------ the defaults are the back's (prefs.rs read())
+    // ------------------------------------------------------------ read with the back's defaults (prefs.rs read())
 
     pub fn is_watching(&self) -> bool {
-        self.flag("watching", true)
+        self.value(|v| v.watching)
     }
 
     pub fn set_watching(&self, on: bool) {
@@ -67,23 +80,23 @@ impl Prefs {
     }
 
     pub fn notifications(&self) -> bool {
-        self.flag("notifications", true)
+        self.value(|v| v.notifications)
     }
 
     pub fn subfolders(&self) -> bool {
-        self.flag("subfolders", false)
+        self.value(|v| v.subfolders)
     }
 
     pub fn embeds(&self) -> bool {
-        self.flag("embeds", false)
+        self.value(|v| v.embeds)
     }
 
     pub fn fast(&self) -> bool {
-        self.flag("fast", true)
+        self.value(|v| v.fast)
     }
 
     pub fn details_open(&self) -> bool {
-        self.flag("details", false)
+        self.value(|v| v.details_open)
     }
 
     pub fn set_details_open(&self, open: bool) {
@@ -91,32 +104,32 @@ impl Prefs {
     }
 
     pub fn front_at_start(&self) -> bool {
-        self.flag("frontAtStart", false)
+        self.value(|v| v.front_at_start)
     }
 
     pub fn max_retries(&self) -> u32 {
-        self.number("maxRetries", 2)
+        self.value(|v| v.max_retries)
     }
 
     pub fn retry_delay_sec(&self) -> u32 {
-        self.number("retryDelaySec", 30)
+        self.value(|v| v.retry_delay_sec)
     }
 
     pub fn quality(&self) -> Quality {
-        Quality::parse(&self.get("quality").unwrap_or_default())
+        self.value(|v| v.quality)
     }
 
     /// The site's own cap, None when it follows the general one.
     pub fn site_quality(&self, site: Site) -> Option<Quality> {
-        self.get(&format!("quality.{}", site.name())).map(|q| Quality::parse(&q))
+        self.value(|v| v.site_qualities.get(site.name()).copied())
     }
 
     pub fn site_on(&self, site: Site) -> bool {
-        self.get(&format!("site.{}", site.name())).is_none_or(|v| v != "off")
+        self.value(|v| !v.sites_off.contains(site.name()))
     }
 
     pub fn chosen_cookies(&self, site: Site) -> Option<PathBuf> {
-        self.get(&format!("cookies.{}", site.name())).filter(|f| !f.trim().is_empty()).map(PathBuf::from)
+        self.value(|v| v.chosen_cookies.get(site.name()).cloned())
     }
 
     pub fn set_chosen_cookies(&self, site: Site, file: Option<&std::path::Path>) {
@@ -126,7 +139,7 @@ impl Prefs {
 
     /// The videos folder (the back always sends it; its default when it didn't).
     pub fn videos_dir(&self) -> PathBuf {
-        self.get("videosDir").map_or_else(instatray::platform::default_videos_dir, PathBuf::from)
+        self.value(|v| v.videos_dir.clone())
     }
 
     pub fn set_videos_dir(&self, dir: &std::path::Path) {
@@ -134,15 +147,15 @@ impl Prefs {
     }
 
     pub fn language(&self) -> lang::Choice {
-        lang::Choice::parse(&self.get("language").unwrap_or_default())
+        self.value(|v| v.language)
     }
 
     pub fn appearance(&self) -> Appearance {
-        Appearance::parse(&self.get("appearance").unwrap_or_default())
+        self.value(|v| v.appearance)
     }
 
     pub fn sort(&self) -> Sort {
-        Sort::parse(&self.get("sort").unwrap_or_default())
+        self.value(|v| v.sort)
     }
 
     pub fn set_sort(&self, s: Sort) {
@@ -190,7 +203,7 @@ impl Prefs {
 
     /// The sites a quality applies to (yt-dlp's; gallery-dl takes the original file), as the back lists them.
     pub fn quality_sites(&self) -> Vec<Site> {
-        Site::values().iter().copied().filter(|s| s.engine() == Engine::YT_DLP).collect()
+        prefs::quality_sites()
     }
 
     /// Off: its copied links are not downloaded (saved as "off"; on = the key removed, like the back).

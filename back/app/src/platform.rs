@@ -24,6 +24,11 @@ pub fn env_map() -> HashMap<String, String> {
     env::vars().collect()
 }
 
+/// A file of the macOS bundle: Contents/Resources/<name>, next to Contents/MacOS/<this program>.
+pub fn bundle_resource(name: &str) -> Option<PathBuf> {
+    Some(env::current_exe().ok()?.parent()?.join("../Resources").join(name))
+}
+
 // ---------------------------------------------------------------- folders
 
 /// Settings, history, log: ~/Library/Application Support/InstaTray or %APPDATA%\InstaTray.

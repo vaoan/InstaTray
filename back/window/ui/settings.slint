@@ -4,7 +4,17 @@
 import { AboutSlint, Palette as Std } from "std-widgets.slint";
 import { Theme, Fonts } from "theme.slint";
 import { PillButton, Choice, Switch, MenuEntry } from "widgets.slint";
-import { Form, Header, Hint, Card, Option, Tab, FormScroll } from "form.slint";
+import {
+    Form,
+    Header,
+    Hint,
+    Card,
+    Option,
+    OptionSwitch,
+    OptionChoice,
+    Tab,
+    FormScroll,
+} from "form.slint";
 import { ConfirmSheet, Question } from "confirm.slint";
 
 // A site's menu in the Calidad tab: "Predeterminada (1080p)" or its own cap.
@@ -177,33 +187,21 @@ export component SettingsWindow inherits Window {
                         }
 
                         Card {
-                            Option {
+                            OptionChoice {
                                 title: @tr("Tema");
                                 help: @tr("Claro, oscuro o igual que el sistema.");
-
-                                Choice {
-                                    label: @tr("Tema");
-                                    description: @tr("Claro, oscuro o igual que el sistema.");
-                                    width: Form.control-w;
-                                    text: theme-text;
-                                    options: theme-options;
-                                    picked(i) => { root.theme-picked(i); }
-                                }
+                                text: theme-text;
+                                options: theme-options;
+                                picked(i) => { root.theme-picked(i); }
                             }
 
-                            Option {
+                            OptionChoice {
                                 first: false;
                                 title: @tr("Idioma");
                                 help: @tr("Español, inglés o el del sistema.");
-
-                                Choice {
-                                    label: @tr("Idioma");
-                                    description: @tr("Español, inglés o el del sistema.");
-                                    width: Form.control-w;
-                                    text: language-text;
-                                    options: language-options;
-                                    picked(i) => { root.language-picked(i); }
-                                }
+                                text: language-text;
+                                options: language-options;
+                                picked(i) => { root.language-picked(i); }
                             }
                         }
 
@@ -224,17 +222,12 @@ export component SettingsWindow inherits Window {
                                 }
                             }
 
-                            Option {
+                            OptionSwitch {
                                 first: false;
                                 title: @tr("Una subcarpeta por red social");
                                 help: @tr("Videos/Instagram, Videos/YouTube…");
-
-                                Switch {
-                                    label: @tr("Una subcarpeta por red social");
-                                    description: @tr("Videos/Instagram, Videos/YouTube…");
-                                    on: subfolders;
-                                    toggled => { root.flip("subfolders"); }
-                                }
+                                on: subfolders;
+                                toggled => { root.flip("subfolders"); }
                             }
                         }
 
@@ -243,72 +236,45 @@ export component SettingsWindow inherits Window {
                         }
 
                         Card {
-                            Option {
+                            OptionSwitch {
                                 title: @tr("Vigilar portapapeles");
                                 help: @tr("Descarga sola cada enlace de video que copies.");
-
-                                Switch {
-                                    label: @tr("Vigilar portapapeles");
-                                    description: @tr("Descarga sola cada enlace de video que copies.");
-                                    on: watching;
-                                    toggled => { root.flip("watching"); }
-                                }
+                                on: watching;
+                                toggled => { root.flip("watching"); }
                             }
 
-                            Option {
+                            OptionSwitch {
                                 first: false;
                                 title: @tr("Buscar video embebido en otras páginas");
                                 help: @tr("Reproductores, HLS y <video> de sitios que no están en la lista.");
-
-                                Switch {
-                                    label: @tr("Buscar video embebido en otras páginas");
-                                    description: @tr("Reproductores, HLS y <video> de sitios que no están en la lista.");
-                                    on: embeds;
-                                    toggled => { root.flip("embeds"); }
-                                }
+                                on: embeds;
+                                toggled => { root.flip("embeds"); }
                             }
 
-                            Option {
+                            OptionSwitch {
                                 first: false;
                                 title: @tr("Descarga rápida");
                                 help: @tr("Baja en paralelo los pedazos de los videos largos (Twitch, Kick…).");
-
-                                Switch {
-                                    label: @tr("Descarga rápida");
-                                    description: @tr("Baja en paralelo los pedazos de los videos largos (Twitch, Kick…).");
-                                    on: fast;
-                                    toggled => { root.flip("fast"); }
-                                }
+                                on: fast;
+                                toggled => { root.flip("fast"); }
                             }
 
-                            Option {
+                            OptionChoice {
                                 first: false;
                                 title: @tr("Si falla, reintentar");
                                 help: @tr("Solo errores temporales: red, servidor, límite de peticiones.");
-
-                                Choice {
-                                    label: @tr("Si falla, reintentar");
-                                    description: @tr("Solo errores temporales: red, servidor, límite de peticiones.");
-                                    width: Form.control-w;
-                                    text: retries-text;
-                                    options: retries-options;
-                                    picked(i) => { root.retries-picked(i); }
-                                }
+                                text: retries-text;
+                                options: retries-options;
+                                picked(i) => { root.retries-picked(i); }
                             }
 
-                            Option {
+                            OptionChoice {
                                 first: false;
                                 title: @tr("Espera entre reintentos");
                                 help: @tr("Cada reintento espera un poco más.");
-
-                                Choice {
-                                    label: @tr("Espera entre reintentos");
-                                    description: @tr("Cada reintento espera un poco más.");
-                                    width: Form.control-w;
-                                    text: delay-text;
-                                    options: delay-options;
-                                    picked(i) => { root.delay-picked(i); }
-                                }
+                                text: delay-text;
+                                options: delay-options;
+                                picked(i) => { root.delay-picked(i); }
                             }
                         }
 
@@ -317,30 +283,20 @@ export component SettingsWindow inherits Window {
                         }
 
                         Card {
-                            Option {
+                            OptionSwitch {
                                 title: @tr("Abrir al iniciar sesión");
                                 help: startup-help;
                                 help-tip: startup-tip;
-
-                                Switch {
-                                    label: @tr("Abrir al iniciar sesión");
-                                    description: startup-help;
-                                    on: startup;
-                                    toggled => { root.startup-toggled(); }
-                                }
+                                on: startup;
+                                toggled => { root.startup-toggled(); }
                             }
 
-                            Option {
+                            OptionSwitch {
                                 first: false;
                                 title: @tr("Cargar también la ventana");
                                 help: @tr("Apagada, solo arranca lo que descarga: la ventana tarda un poco más en abrir.");
-
-                                Switch {
-                                    label: @tr("Cargar también la ventana");
-                                    description: @tr("Apagada, solo arranca lo que descarga: la ventana tarda un poco más en abrir.");
-                                    on: front-at-start;
-                                    toggled => { root.flip("frontAtStart"); }
-                                }
+                                on: front-at-start;
+                                toggled => { root.flip("frontAtStart"); }
                             }
                         }
 
@@ -349,16 +305,11 @@ export component SettingsWindow inherits Window {
                         }
 
                         Card {
-                            Option {
+                            OptionSwitch {
                                 title: @tr("Avisar si una descarga falla");
                                 help: @tr("Las descargas que salen bien nunca avisan.");
-
-                                Switch {
-                                    label: @tr("Avisar si una descarga falla");
-                                    description: @tr("Las descargas que salen bien nunca avisan.");
-                                    on: notify;
-                                    toggled => { root.flip("notifications"); }
-                                }
+                                on: notify;
+                                toggled => { root.flip("notifications"); }
                             }
                         }
 
@@ -473,18 +424,12 @@ export component SettingsWindow inherits Window {
                         }
 
                         Card {
-                            Option {
+                            OptionChoice {
                                 title: @tr("Calidad predeterminada");
                                 help: @tr("La usan todas las redes sin una propia.");
-
-                                Choice {
-                                    label: @tr("Calidad predeterminada");
-                                    description: @tr("La usan todas las redes sin una propia.");
-                                    width: Form.control-w;
-                                    text: quality-text;
-                                    options: quality-options;
-                                    picked(i) => { root.quality-picked(i); }
-                                }
+                                text: quality-text;
+                                options: quality-options;
+                                picked(i) => { root.quality-picked(i); }
                             }
                         }
 
@@ -577,8 +522,6 @@ export component SettingsWindow inherits Window {
         question: confirm-question;
         yes-default: confirm-yes-default;
         icon: app-icon;
-        yes-text: @tr("Sí");
-        no-text: @tr("No");
         answered(yes) => { root.confirm-answered(yes); }
     }
 }

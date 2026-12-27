@@ -3,11 +3,11 @@
 
 use crate::wire::Job;
 use crate::Grid;
-use chrono::{Local, NaiveDate, TimeZone};
 use instatray::job::{Filter, Notice, NoticeKind, Status, ALREADY_THERE};
 use instatray::lang::{self, key, t};
 use instatray::names;
 use instatray::query::Sort;
+use instatray::time;
 use instatray_engine::links;
 use std::fmt::Write as _;
 
@@ -177,11 +177,7 @@ pub fn question(headline: String, subject: &str, detail: String) -> crate::Quest
 
 /// The name of a job's (first) file, "" without one.
 pub fn file_name(j: &Job) -> String {
-    j.files
-        .first()
-        .and_then(|f| std::path::Path::new(f).file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+    j.files.first().map(|f| names::file_name(std::path::Path::new(f))).unwrap_or_default()
 }
 
 /// "Delete the file for good?" naming it (Dialogs.confirmDeleteFile); asked with No by default.
@@ -271,10 +267,10 @@ pub fn posted_by(j: &Job) -> String {
 
 /// "20261220" -> "20/12/2026" (English: "Dec 20, 2026"); anything else as it is.
 pub fn published_date(yyyymmdd: &str) -> String {
-    match NaiveDate::parse_from_str(yyyymmdd, "%Y%m%d") {
-        Ok(d) if lang::is_english() => d.format("%b %-d, %Y").to_string(),
-        Ok(d) => d.format("%d/%m/%Y").to_string(),
-        Err(_) => yyyymmdd.to_string(),
+    match time::parse_yyyymmdd(yyyymmdd) {
+        Some(d) if lang::is_english() => d.strftime("%b %-d, %Y").to_string(),
+        Some(d) => d.strftime("%d/%m/%Y").to_string(),
+        None => yyyymmdd.to_string(),
     }
 }
 
@@ -292,12 +288,8 @@ fn ago(then: i64, now: i64) -> String {
     if min < 48 * 60 {
         return t("ayer");
     }
-    let day = Local.timestamp_millis_opt(then).single().map(|d| d.date_naive()).unwrap_or_default();
-    if lang::is_english() {
-        day.format("%b %-d").to_string()
-    } else {
-        day.format("%d/%m").to_string()
-    }
+    let day = time::local_date(then);
+    day.strftime(if lang::is_english() { "%b %-d" } else { "%d/%m" }).to_string()
 }
 
 /// Downloading rows always show a bar; before the tool reports a percentage it sweeps back and forth.
@@ -598,6 +590,22 @@ mod tests {
         assert_eq!(Action::TOP.text(), "Poner primero");
         assert_eq!(footer_label(PAUSE, true, false), "▶ Reanudar");
         assert_eq!(published_date("x"), "x");
+    }
+
+    #[test]
+    fn dates() {
+        let _l = LANG.lock().unwrap();
+        lang::force(false);
+        assert_eq!(published_date("20261220"), "20/12/2026");
+        assert_eq!(published_date("20260305"), "05/03/2026");
+        assert_eq!((published_date(""), published_date("-")), (String::new(), "-".to_string()));
+        // older than two days: the local date (NOW - 10 days is 5 Jan around the world, UTC-8 to UTC+15)
+        assert_eq!(ago(NOW - 10 * 24 * 3_600_000, NOW), "05/01");
+        lang::force(true);
+        assert_eq!(published_date("20260305"), "Mar 5, 2026");
+        assert_eq!(ago(NOW - 10 * 24 * 3_600_000, NOW), "Jan 5");
+        assert_eq!(ago(NOW - 30 * 3_600_000, NOW), "yesterday");
+        lang::force(false);
     }
 
     #[test]

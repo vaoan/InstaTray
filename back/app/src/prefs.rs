@@ -67,35 +67,36 @@ impl Appearance {
     }
 }
 
+/// Every choice, read from settings.properties form (the back's file, or the "prefs" of a state in the window).
 #[derive(Clone)]
 #[expect(clippy::struct_excessive_bools, reason = "independent switches of Ajustes, one field each")]
-struct Values {
+pub struct Values {
     /// The clipboard is watched. Not saved: every start watches.
-    watching: bool,
-    notifications: bool,
+    pub watching: bool,
+    pub notifications: bool,
     /// One subfolder per site (Videos/Instagram, Videos/YouTube…) instead of everything together.
-    subfolders: bool,
+    pub subfolders: bool,
     /// Opt-in: pages no extractor knows go to yt-dlp's Generic extractor.
-    embeds: bool,
+    pub embeds: bool,
     /// Descarga rápida: fragments in parallel (`fetch::FAST_FRAGMENTS`).
-    fast: bool,
-    max_retries: u32,
-    retry_delay_sec: u32,
+    pub fast: bool,
+    pub max_retries: u32,
+    pub retry_delay_sec: u32,
     /// Downloads window: the "Detalles" panel is open.
-    details_open: bool,
-    videos_dir: PathBuf,
-    quality: Quality,
-    site_qualities: BTreeMap<&'static str, Quality>,
+    pub details_open: bool,
+    pub videos_dir: PathBuf,
+    pub quality: Quality,
+    pub site_qualities: BTreeMap<&'static str, Quality>,
     /// Sites turned off in Ajustes → Cookies ("site.<SITE>=off"): the watcher ignores their links.
-    sites_off: BTreeSet<&'static str>,
+    pub sites_off: BTreeSet<&'static str>,
     /// Cookie files picked in Ajustes → Cookies ("cookies.<SITE>"); they win over the ones in Downloads.
-    chosen_cookies: BTreeMap<&'static str, PathBuf>,
-    language: lang::Choice,
-    appearance: Appearance,
+    pub chosen_cookies: BTreeMap<&'static str, PathBuf>,
+    pub language: lang::Choice,
+    pub appearance: Appearance,
     /// Ajustes → Inicio → "Cargar también la ventana": the back starts the front (hidden) with itself.
-    front_at_start: bool,
+    pub front_at_start: bool,
     /// The window's list order.
-    sort: Sort,
+    pub sort: Sort,
 }
 
 type Listener = Box<dyn Fn(&str) + Send + Sync>;
@@ -114,7 +115,14 @@ fn number(p: &Props, key: &str, default: u32) -> u32 {
     p.get(key).and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
 
-fn read(p: &Props) -> Values {
+/// The sites a quality applies to (yt-dlp's; gallery-dl takes the original file).
+pub fn quality_sites() -> Vec<Site> {
+    Site::values().iter().copied().filter(|s| s.engine() == Engine::YT_DLP).collect()
+}
+
+/// The choices in `p`, the defaults for what it lacks (the one place the defaults are written; the window reads its
+/// copy of the back's choices with it too).
+pub fn read(p: &Props) -> Values {
     let mut site_qualities = BTreeMap::new();
     for site in Site::values() {
         if let Some(q) = p.get(&format!("quality.{}", site.name())) {
@@ -275,7 +283,7 @@ impl Prefs {
 
     /// The sites a quality applies to (yt-dlp's; gallery-dl takes the original file).
     pub fn quality_sites(&self) -> Vec<Site> {
-        Site::values().iter().copied().filter(|s| s.engine() == Engine::YT_DLP).collect()
+        quality_sites()
     }
 
     /// The site's own cap, None when it follows the general one.
@@ -339,7 +347,7 @@ impl Prefs {
                 v.sites_off.insert(site.name());
             }
         });
-        crate::log::write(format!("Site {} {}", site.name(), if on { "on" } else { "off" }));
+        crate::log::write(format!("Site {} {}", site.name(), on_off(on)));
     }
 
     /// The cookie file picked for the site, or None: then the one in Downloads is used.
@@ -485,7 +493,8 @@ impl Prefs {
     }
 }
 
-fn on_off(on: bool) -> &'static str {
+/// "on" / "off", as the log says a switch went.
+pub fn on_off(on: bool) -> &'static str {
     if on {
         "on"
     } else {

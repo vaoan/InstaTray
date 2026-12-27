@@ -133,7 +133,8 @@ reason constants mapped in `queue.rs` `reason_text`).
 - The back is small modules wired in `back/app/src/main.rs` (user asked for clean/DRY/SOLID/KISS, 2026-12-21).
   Keep it so: a new feature goes in the module that owns it, or a new one; nothing but wiring and the control
   channel's commands goes into `main.rs`. Modules (the Java classes they replaced, for older notes):
-  - `prefs.rs` (`Prefs`; the window has its own mirror, `back/window/src/prefs.rs`) + `settings.rs` (settings.properties).
+  - `prefs.rs` (`Prefs`; `read` = the one place keys get their defaults; the window's mirror, `back/window/src/prefs.rs`,
+    reads each state with it) + `settings.rs` (settings.properties).
   - `tray/` (`TrayUi`, `Ui`, `NativeBar`): `mod.rs` = icon, menu, status line, badge, tooltip, notifications, the
     `Backend` trait; `mac.rs` = the Swift helper; `windows.rs` = `Shell_NotifyIconW`, menu, balloons, clipboard.
     Icons come from the `back/icon` crate (port of `AeroIcon`'s tray renders).
@@ -146,7 +147,11 @@ reason constants mapped in `queue.rs` `reason_text`).
   - `setup.rs` (`Setup`), `jobfiles.rs` (`JobFiles`), `audio.rs` (`AudioExtract`), `residues.rs` (`Residues`),
     `cookiefiles.rs`, `autostart.rs`, `opener.rs` (`Opener`, `playable_path`), `proc.rs`, `platform.rs`, `log.rs`
     (`log::to(None)` in tests), `names.rs` (`SiteNames`/`Format`), `query.rs` (`JobQuery`), `job.rs`, `hosts.rs`
-    (the four host traits), `wire.rs`, `channel.rs`, `backlink.rs`, `frontlink.rs`, `lang.rs`.
+    (the four host traits), `wire.rs`, `channel.rs`, `backlink.rs`, `frontlink.rs`, `lang.rs`, `time.rs` (`jiff`:
+    local dates/day starts, stamps, YYYYMMDD; the window's dates use it too).
+  Shared helpers have one owner: `names.rs` (`shorten`, `keep_end`, `file_name`), `wire.rs` (`setting_text`, `line`,
+  `filtered`), `channel::loopback`, `platform::bundle_resource`, `proc::command`; enums that cross the channel have
+  `VALUES` + `parse`. The window's `wire::Job` wraps the back's `JobState` (Deref), it doesn't copy it.
   The window crate (`back/window`, see "Back and front") depends on this one (`instatray` lib: `lang`, `job`,
   `query`, `wire`, `channel`…), so its previews use the back's own `Job`/`query.rs`/`wire.rs`.
 - The window never opens files itself: open/reveal/openFolder/output/copy are requests to the back (PROTOCOL.md);
@@ -155,7 +160,8 @@ reason constants mapped in `queue.rs` `reason_text`).
 - Widgets (`back/window/ui/widgets.slint`): `PillButton` (text+icon, ellipsized), `IconButton`, `Switch`, `Chip`,
   `Choice` (pill menu, opens a `MenuList`), `Field` (placeholder), `ProgressBar` (shimmer/sweep), `GlassScroll`;
   `glyph.slint` (the drawn icons), `rows.slint` (the list: one painted row per job, its mouse/context menu),
-  `notice.slint` (NoticeBanner), `confirm.slint` (ConfirmSheet), `form.slint` (cards/option rows, `Form.control-w`).
+  `notice.slint` (NoticeBanner), `confirm.slint` (ConfirmSheet, Sí/No by default), `form.slint` (cards/option rows,
+  `OptionSwitch`/`OptionChoice` = a row whose control is named by its own title/help, `Form.control-w`).
   Keys: Esc + ⌘W close Ajustes/Acciones; ⌘, opens Ajustes; Delete/Backspace = the row's dismiss action (confirm).
 - `job.rs` (back) — one download: `id` (session-unique, how the channel names rows), status
   (QUEUED/DOWNLOADING/DONE/FAILED/CANCELLED), percent, retry attempt, `notBefore`, title, `published`, `author`, yt-dlp
@@ -238,6 +244,8 @@ reason constants mapped in `queue.rs` `reason_text`).
 - `back/icon` (`instatray-icon`) — procedural Liquid Glass squircle icons (port of the old `AeroIcon.java`, same
   pixels within antialiasing); one `Palette` per `Site` with the same enum name (`Palette::for_site`; kept out of the
   engine). Its bin: `instatray-icon iconset DIR` (PNG set for iconutil) / `ico FILE` (Windows icon), used by build.sh.
+  Badge digits: the system's bold font read with `skrifa` 0.44 (the version Slint builds; HarfBuzz contour style, as
+  ttf-parser drew them: the renders stayed byte-identical when it replaced ttf-parser, 2026-12-27).
 - `src/InstaTrayBar.swift` (→ `Contents/Resources/InstaTrayBar`, built by `swiftc` in build.sh; driven by
   `back/app/src/tray/mac.rs`): the menu-bar item drawn natively (user wanted the least margin: a Java TrayIcon was
   45pt wide; native variable-length item around the 22pt icon = 38pt, the 8pt each side is macOS's own item spacing).
@@ -426,6 +434,12 @@ sea posible sin comprometer la ram". Keep all of this when adding UI:
 - Coverage: cargo-llvm-cov, floor `COVERAGE_FLOOR` in test.sh (78 % lines; 79.5 % reached 2026-12-26). Raise it
   with new tests, never lower it to pass. Queue tests use fake tools through `DownloadQueue::use_tools`.
   `back/target/llvm-cov-target` (~2 GB) is regenerable; delete it when the disk is tight.
+- Dependencies: `cargo machete` (declared but unused deps) and `cargo deny check` (`back/deny.toml`: licences =
+  only those in use, permissive + Slint's royalty-free; RustSec advisories, yanked = error, unmaintained reported for
+  our direct deps only; crates.io only; our crates `publish = false`). Offline, test.sh checks against the last
+  fetched RustSec copy (WARN). A new advisory on a direct dep: replace it (chrono → jiff, ttf-parser → skrifa,
+  2026-12-27); one deep in Slint's tree is not reported (`unmaintained = "workspace"`) — a real vulnerability there
+  still is: update Slint, or `ignore` it in deny.toml with the reason.
 
 ## Idle cost (user: "que apenas se sienta en RAM y CPU")
 Measured idle, window closed, 2026-12-26: Rust back **5.5 MB physical footprint**, 7 threads, 0 % CPU (the Java back

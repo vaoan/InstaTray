@@ -3,6 +3,7 @@ name = "instatray"
 version = "2.0.0"
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [lib]
 name = "instatray"
@@ -16,7 +17,11 @@ path = "src/main.rs"
 [dependencies]
 instatray-engine = { path = "../engine" }
 serde_json = { version = "1", features = ["preserve_order"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# local time (time.rs; the window uses it through this crate): the system's zone (tz-system: /etc/localtime on
+# macOS, the Windows zone mapped to its IANA name) looked up in the system's zone database (tzdb-zoneinfo:
+# /usr/share/zoneinfo), or a bundled copy where the system has none (tzdb-bundle-platform: Windows only, ~200 KB).
+# Left out: tz-fat (faster lookups, more memory), perf-inline (size), tzdb-concatenated (Android's format).
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 sys-locale = "0.3"
 regex = "1"
 unicode-normalization = "0.1"

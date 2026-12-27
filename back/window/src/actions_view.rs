@@ -10,16 +10,6 @@ use instatray_engine::Site;
 /// The path line keeps its end (the file name) within the window's width.
 pub const PATH_CHARS: usize = 64;
 
-/// Keeps the end of s within max characters ("…" + its last max-1).
-pub fn keep_end(s: &str, max: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() <= max {
-        s.to_string()
-    } else {
-        format!("…{}", chars[chars.len() - (max - 1)..].iter().collect::<String>())
-    }
-}
-
 /// The Archivo card: its title, the path under it (its tooltip is the whole path), and whether it reads as gone.
 pub struct FileView {
     pub state: String,
@@ -39,7 +29,7 @@ pub fn file_view(i: Option<&Inspection>, finished: bool) -> FileView {
         Some(Inspection { file: Some(f), exists, .. }) => {
             v.state = if *exists { t("Está en la carpeta donde se bajó") } else { t("Ya no está en esa ruta") };
             v.tip = f.to_string_lossy().into_owned();
-            v.path = keep_end(&v.tip, PATH_CHARS);
+            v.path = names::keep_end(&v.tip, PATH_CHARS);
             v.gone = !exists;
         }
     }
@@ -117,9 +107,7 @@ pub fn redownload_reason(i: Option<&Inspection>, finished: bool) -> String {
 /// The grey line under "Extraer sonido": what it does, then what it did.
 pub fn sound_text(r: Option<&AudioResult>) -> String {
     let Some(r) = r else { return t("Guarda solo el sonido junto al video, con la calidad con que se bajó.") };
-    let name =
-        r.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let name = keep_end(&name, 40);
+    let name = names::keep_end(&r.file.as_deref().map(names::file_name).unwrap_or_default(), 40);
     match r.outcome {
         AudioOutcome::SAVED if r.encoder == "copy" => {
             lang::f("Guardado %s: %s tal como se bajó, sin recomprimir.", &[&name, &r.codec.to_uppercase()])
@@ -262,6 +250,6 @@ mod tests {
         assert_eq!(sound_text(Some(&there)), "Ya estaba en la carpeta: clip.m4a");
         assert_eq!(sound_text(Some(&AudioResult::of(AudioOutcome::NO_AUDIO))), "Este video no tiene sonido.");
         assert_eq!(sound_text(Some(&AudioResult::of(AudioOutcome::FAILED))), "No se pudo extraer el sonido.");
-        assert_eq!(keep_end(&format!("{}.opus", "b".repeat(50)), 40).chars().count(), 40);
+        assert_eq!(names::keep_end(&format!("{}.opus", "b".repeat(50)), 40).chars().count(), 40);
     }
 }

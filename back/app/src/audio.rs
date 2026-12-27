@@ -5,6 +5,7 @@
 //! Never a lossy encoder; never overwrites. (Port of AudioExtract.java.)
 
 use crate::hosts::{AudioOutcome, AudioResult};
+use crate::names;
 use crate::proc;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -76,7 +77,7 @@ pub fn candidates(codec: &str) -> Vec<Candidate> {
 
 /// "video.mp4" + "m4a" → "video.m4a", next to the video.
 pub fn target(video: &Path, extension: &str) -> PathBuf {
-    let name = video.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = names::file_name(video);
     let (mut base, ext) = match name.rfind('.') {
         Some(d) if d > 0 => (name[..d].to_string(), name[d + 1..].to_string()),
         _ => (name.clone(), name.clone()),
@@ -154,7 +155,7 @@ pub fn run(video: Option<&Path>, ffmpeg: Option<&str>, env: &[(String, String)])
             };
         }
     }
-    let file_name = video.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let file_name = names::file_name(video);
     let temps: Vec<PathBuf> = candidates
         .iter()
         .enumerate()

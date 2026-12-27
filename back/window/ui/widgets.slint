@@ -156,9 +156,7 @@ export component PillButton inherits Rectangle {
         enabled: root.enabled;
         focus-on-click: false;
         focus-gained => {
-            FocusTrack.y = root.absolute-position.y;
-            FocusTrack.h = root.height;
-            FocusTrack.serial += 1;
+            FocusTrack.report(root.absolute-position.y, root.height);
         }
         focus-on-tab-navigation: root.tab-stop;
         accessible-role: button;
@@ -219,9 +217,7 @@ export component IconButton inherits Rectangle {
     keys := FocusScope {
         focus-on-click: false;
         focus-gained => {
-            FocusTrack.y = root.absolute-position.y;
-            FocusTrack.h = root.height;
-            FocusTrack.serial += 1;
+            FocusTrack.report(root.absolute-position.y, root.height);
         }
         focus-on-tab-navigation: root.tab-stop;
         accessible-role: button;
@@ -304,9 +300,7 @@ export component Switch inherits Rectangle {
     keys := FocusScope {
         focus-on-click: false;
         focus-gained => {
-            FocusTrack.y = root.absolute-position.y;
-            FocusTrack.h = root.height;
-            FocusTrack.serial += 1;
+            FocusTrack.report(root.absolute-position.y, root.height);
         }
         accessible-role: switch;
         accessible-label: root.label != "" ? root.label : root.tip;
@@ -600,9 +594,7 @@ export component Choice inherits Rectangle {
     keys := FocusScope {
         focus-on-click: false;
         focus-gained => {
-            FocusTrack.y = root.absolute-position.y;
-            FocusTrack.h = root.height;
-            FocusTrack.serial += 1;
+            FocusTrack.report(root.absolute-position.y, root.height);
         }
         accessible-role: combobox;
         accessible-label: root.label != "" ? root.label : root.tip;

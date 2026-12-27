@@ -109,11 +109,7 @@ impl SetupHost for Setup {
         answer(
             move || {
                 let status = autostart::set(on);
-                crate::log::write(format!(
-                    "Open at login {} -> {}",
-                    if on { "on" } else { "off" },
-                    status.state.name()
-                ));
+                crate::log::write(format!("Open at login {} -> {}", crate::prefs::on_off(on), status.state.name()));
                 status
             },
             to,

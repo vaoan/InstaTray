@@ -4,43 +4,36 @@
 
 use instatray::autostart;
 use instatray::hosts::{AudioOutcome, AudioResult, CookieRow, Inspection, Residue};
-use instatray::job::{Filter, Notice, NoticeKind, Status};
-use instatray::lang;
+use instatray::job::{self, Filter, JobState, Notice, NoticeKind, Status};
 use instatray_engine::{Link, Quality, Site};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 
 pub use instatray::wire::{boolean, num, str_of, str_or, strings, Obj, VERSION};
 
-/// The front's copy of one row (port of the front half of Job.java). `id` names it in requests.
+/// The front's copy of one row (port of the front half of Job.java): the back's `JobState`, read from the channel,
+/// plus what names the row. `id` names it in requests; the state's fields read as the job's own (`Deref`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
     pub id: u64,
     pub link: Link,
     pub created: i64,
-    pub status: Status,
-    /// 0–100, -1 unknown.
-    pub percent: i32,
-    /// Spanish (or the language it was made in); shown through `lang::t`.
-    pub message: String,
-    pub files: Vec<String>,
-    /// The pasted page an embedded video came from ("" none).
-    pub page: String,
-    pub attempt: u32,
-    pub title: String,
-    /// YYYYMMDD, "" not known yet, "-" can't be known.
-    pub published: String,
-    /// "" not known yet, "-" the site doesn't say.
-    pub author: String,
-    pub speed: String,
-    pub eta: String,
-    /// Size of the first file, -1 unknown.
-    pub bytes: i64,
-    /// DONE but the file is gone.
-    pub missing: bool,
-    /// Epoch ms before which a waiting retry won't start.
-    pub not_before: i64,
+    pub state: JobState,
+}
+
+impl Deref for Job {
+    type Target = JobState;
+    fn deref(&self) -> &JobState {
+        &self.state
+    }
+}
+
+impl DerefMut for Job {
+    fn deref_mut(&mut self) -> &mut JobState {
+        &mut self.state
+    }
 }
 
 impl Job {
@@ -51,20 +44,7 @@ impl Job {
             id: num(m, "id", 0) as u64,
             link: Link::new(site, str_or(m, "key", "").into(), str_or(m, "url", "").into()),
             created: num(m, "created", 0),
-            status: Status::QUEUED,
-            percent: -1,
-            message: String::new(),
-            files: Vec::new(),
-            page: String::new(),
-            attempt: 0,
-            title: String::new(),
-            published: String::new(),
-            author: String::new(),
-            speed: String::new(),
-            eta: String::new(),
-            bytes: -1,
-            missing: false,
-            not_before: 0,
+            state: JobState::default(),
         };
         j.update(m);
         Some(j)
@@ -72,41 +52,28 @@ impl Job {
 
     /// The fields that change, in place (the window keeps its selection by id).
     pub fn update(&mut self, m: &Obj) {
-        if let Some(s) = Status::parse(str_or(m, "status", "QUEUED")) {
-            self.status = s;
+        let s = &mut self.state;
+        if let Some(status) = Status::parse(str_or(m, "status", "QUEUED")) {
+            s.status = status;
         }
-        self.percent = num(m, "percent", -1) as i32;
-        self.message = str_or(m, "message", "").into();
-        self.files = strings(m, "files");
-        self.page = str_or(m, "page", "").into();
-        self.attempt = num(m, "attempt", 0).max(0) as u32;
-        self.title = str_or(m, "title", "").into();
-        self.published = str_or(m, "published", "").into();
-        self.author = str_or(m, "author", "").into();
-        self.speed = str_or(m, "speed", "").into();
-        self.eta = str_or(m, "eta", "").into();
-        self.bytes = num(m, "bytes", -1);
-        self.missing = boolean(m, "missing", false);
-        self.not_before = num(m, "notBefore", 0);
-    }
-
-    pub fn has_author(&self) -> bool {
-        !self.author.is_empty() && self.author != "-"
-    }
-
-    pub fn has_published(&self) -> bool {
-        !self.published.is_empty() && self.published != "-"
+        s.percent = num(m, "percent", -1) as i32;
+        s.message = str_or(m, "message", "").into();
+        s.files = strings(m, "files");
+        s.page = str_or(m, "page", "").into();
+        s.attempt = num(m, "attempt", 0).max(0) as u32;
+        s.title = str_or(m, "title", "").into();
+        s.published = str_or(m, "published", "").into();
+        s.author = str_or(m, "author", "").into();
+        s.speed = str_or(m, "speed", "").into();
+        s.eta = str_or(m, "eta", "").into();
+        s.bytes = num(m, "bytes", -1);
+        s.missing = boolean(m, "missing", false);
+        s.not_before = num(m, "notBefore", 0);
     }
 
     /// "Descargando 45%", "Reintento en 12 s", "Listo"… (Job.statusText; Detalles' second line).
     pub fn status_text(&self, now: i64) -> String {
-        if self.status == Status::DOWNLOADING && self.percent >= 0 {
-            return format!("{} {}%", lang::t(self.status.label()), self.percent);
-        }
-        if self.status == Status::QUEUED && self.not_before > now {
-            return lang::f("Reintento en %d s", &[&((self.not_before - now) / 1000).max(1)]);
-        }
-        lang::t(self.status.label())
+        job::status_text(&self.state, now)
     }
 }
 
@@ -154,11 +121,7 @@ pub fn notice(v: Option<&Value>) -> Option<Notice> {
     if links.is_empty() {
         return None;
     }
-    let kind = match str_or(m, "kind", "") {
-        "ALREADY_DONE" => NoticeKind::ALREADY_DONE,
-        "COPIED_BEFORE" => NoticeKind::COPIED_BEFORE,
-        _ => return None,
-    };
+    let kind = NoticeKind::parse(str_or(m, "kind", ""))?;
     Some(Notice { kind, links })
 }
 
@@ -181,11 +144,7 @@ pub fn inspection(m: &Obj) -> Inspection {
 }
 
 pub fn audio(m: &Obj) -> AudioResult {
-    use AudioOutcome::{ALREADY_THERE, FAILED, NO_AUDIO, NO_FFMPEG, NO_FILE, SAVED};
-    let outcome = [SAVED, ALREADY_THERE, NO_AUDIO, NO_FFMPEG, NO_FILE, FAILED]
-        .into_iter()
-        .find(|o| o.name() == str_or(m, "outcome", ""))
-        .unwrap_or(FAILED);
+    let outcome = AudioOutcome::parse(str_or(m, "outcome", "")).unwrap_or(AudioOutcome::FAILED);
     AudioResult {
         outcome,
         file: str_of(m, "file").map(PathBuf::from),
@@ -219,9 +178,7 @@ pub fn cookie_rows(m: &Obj) -> Vec<CookieRow> {
 }
 
 pub fn autostart(m: &Obj) -> autostart::Status {
-    use autostart::State::{OFF, ON, OTHER, UNAVAILABLE};
-    let state =
-        [OFF, ON, OTHER, UNAVAILABLE].into_iter().find(|s| s.name() == str_or(m, "state", "")).unwrap_or(UNAVAILABLE);
+    let state = autostart::State::parse(str_or(m, "state", "")).unwrap_or(autostart::State::UNAVAILABLE);
     autostart::Status { state, other: str_or(m, "other", "").into() }
 }
 

@@ -9,7 +9,7 @@ use crate::platform;
 use std::io::BufReader;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -74,14 +74,13 @@ impl FrontLink {
             crate::log::write("ERROR starting the interface: instatray-window is missing");
             return;
         };
-        let mut c = Command::new(&cmd[0]);
-        c.args(&cmd[1..]).stdin(Stdio::null()).stdout(Stdio::null());
+        let mut c = crate::proc::command(&cmd, &[]);
+        c.stdin(Stdio::null()).stdout(Stdio::null());
         // its last run only
         match std::fs::File::create(self.state_dir.join("front.log")) {
             Ok(f) => c.stderr(f),
             Err(_) => c.stderr(Stdio::null()),
         };
-        crate::proc::no_window(&mut c);
         match c.spawn() {
             Ok(child) => {
                 crate::log::write(format!(

@@ -5,7 +5,9 @@
 #   Java: the engine library (core/, published for Unichat) with its plain-main tests (no JUnit: the build has no
 #   dependencies), and LangTest (the English tables in lang/en against every Spanish literal of the Rust sources
 #   and .slint files; it reads them with src/Lang.java, the only Java left of the app).
-# A missing tool prints SKIP and the rest still runs (cargo, slint-lsp, cargo-llvm-cov, the Windows target).
+#   Dependencies: cargo-machete (declared but unused) and cargo-deny (licences, RustSec advisories, sources).
+# A missing tool prints SKIP and the rest still runs (cargo, slint-lsp, cargo-llvm-cov, the Windows target,
+# cargo-machete, cargo-deny).
 set -uo pipefail
 cd "$(dirname "$0")"
 
@@ -76,6 +78,35 @@ if [ -n "$CARGO" ]; then
     fi
     # the channel's fake back (fake parts, text commands to inspect it), for trying the window by hand
     step "fake_back" bash -c 'cd back && cargo build -q -p instatray --example fake_back'
+
+    # dependencies: none declared and unused (cargo-machete), and the tree's licences, advisories and sources
+    # (cargo-deny, back/deny.toml)
+    if command -v cargo-machete >/dev/null; then
+        step "cargo machete" bash -c 'cd back && cargo machete >/dev/null || cargo machete'
+    else
+        echo "SKIP unused dependencies: no cargo-machete (cargo install cargo-machete)"
+    fi
+    if command -v cargo-deny >/dev/null; then
+        # cargo-deny fetches the RustSec advisory database first; offline, the copy fetched last time is used
+        deny_out="$(cd back && cargo deny --log-level error check 2>&1)"
+        if [ $? -ne 0 ]; then
+            if grep -q "failed to fetch advisory database" <<<"$deny_out"; then
+                if ls "${CARGO_HOME:-$HOME/.cargo}"/advisory-dbs/*/ >/dev/null 2>&1; then
+                    echo "WARN cargo deny: no network, advisories checked against the RustSec database fetched before"
+                    step "cargo deny" bash -c 'cd back && cargo deny --offline --log-level error check'
+                else
+                    echo "SKIP advisories: no network and no RustSec database fetched yet"
+                    step "cargo deny" bash -c 'cd back && cargo deny --log-level error check bans licenses sources'
+                fi
+            else
+                echo "$deny_out"
+                echo "FAIL cargo deny"
+                failed=1
+            fi
+        fi
+    else
+        echo "SKIP dependency policy: no cargo-deny (brew install cargo-deny)"
+    fi
 else
     echo "SKIP Rust: no cargo"
 fi

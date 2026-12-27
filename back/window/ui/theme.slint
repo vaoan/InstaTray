@@ -99,4 +99,10 @@ export global FocusTrack {
     in-out property <length> y;
     in-out property <length> h;
     in-out property <int> serial;
+    // a control took the focus: where it is (window coordinates) and how tall
+    public function report(y: length, h: length) {
+        self.y = y;
+        self.h = h;
+        self.serial += 1;
+    }
 }

@@ -1,0 +1,33 @@
+# cargo-deny (test.sh runs `cargo deny check`): licences we may ship, known security advisories, crates from
+# nowhere but crates.io. Only the two systems the app is built for.
+[graph]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-gnu"]
+all-features = false
+
+[advisories]
+# RustSec database (fetched by cargo-deny); unmaintained crates are reported only for our direct dependencies
+unmaintained = "workspace"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# The licences our dependency tree actually uses (cargo-deny warns about a listed one nobody uses: keep it trimmed;
+# a new dependency under another permissive licence is added here on purpose). Permissive licences only, plus
+# Slint's royalty-free licence (the app shows AboutSlint, as it requires; GPL is not the one we use). Our own
+# crates are 0BSD (LICENSE) and unpublished (publish = false).
+allow = [
+    "0BSD", "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause",
+    "Zlib", "Unicode-3.0", "Unlicense", "CC0-1.0", "BSL-1.0",
+    "LicenseRef-Slint-Royalty-free-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Several versions of one crate come from Slint/winit's own dependency tree: shown, not fatal
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

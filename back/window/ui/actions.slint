@@ -217,8 +217,6 @@ export component ActionsWindow inherits Window {
         question: confirm-question;
         yes-default: confirm-yes-default;
         icon: app-icon;
-        yes-text: @tr("Sí");
-        no-text: @tr("No");
         answered(yes) => { root.confirm-answered(yes); }
     }
 }

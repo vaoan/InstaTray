@@ -18,8 +18,8 @@ export component ConfirmSheet inherits Rectangle {
     in property <Question> question;
     in property <bool> yes-default: true;
     in property <image> icon;
-    in property <string> yes-text;
-    in property <string> no-text;
+    in property <string> yes-text: @tr("Sí");
+    in property <string> no-text: @tr("No");
     callback answered(bool);
     // takes the keyboard as soon as it shows
     init => { keys.focus(); }
