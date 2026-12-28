@@ -297,6 +297,7 @@ export component SettingsWindow inherits FormWindow {
                             help: @tr("Exporta las cookies de cada sitio a Descargas para videos privados.");
                             text: @tr("Ver sitios");
                             control-w: Form.control-w;
+                            // the Cookies tab (settings.rs COOKIES_TAB)
                             clicked => { root.tab-picked(2); }
                         }
                     }

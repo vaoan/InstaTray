@@ -30,7 +30,7 @@ instatray = { path = "app" }
 [workspace.package]
 # the app's version (back, window, shared; build.sh puts it in Info.plist, Ajustes → Acerca de shows it); the engine
 # and the icon crate have their own
-version = "2.0.0"
+version = "2.0.1"
 edition = "2021"
 license = "0BSD"
 # none of these go to crates.io (cargo-deny then accepts the path dependencies between them)

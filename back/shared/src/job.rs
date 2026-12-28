@@ -60,6 +60,17 @@ impl Filter {
 /// Job.message (its template) of a download that finished without new data: its files were already in the folder.
 pub const ALREADY_THERE: &str = lang::key("Ya estaba en la carpeta");
 
+/// Job.message (its template) of a failure the site's cookies would fix: the window's blue button opens Ajustes →
+/// Cookies for it.
+pub const COOKIES_NEEDED: &str = lang::key("%s pide sesión: exporta cookies nuevas de %s a Descargas");
+
+impl JobState {
+    /// Failed because the site wants a session: new cookies, then a retry.
+    pub fn needs_cookies(&self) -> bool {
+        self.status == Status::FAILED && self.message.template == COOKIES_NEEDED
+    }
+}
+
 /// What changes while a job lives (the window's copy of a row holds one too, read from the channel).
 #[derive(Clone, Debug, PartialEq)]
 pub struct JobState {

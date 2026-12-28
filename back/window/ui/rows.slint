@@ -5,6 +5,7 @@ import { Theme, Glass, Fonts, Grid, Pictures } from "theme.slint";
 import { Glyph, GlyphKind } from "glyph.slint";
 import {
     PillButton,
+    HoverTip,
     IconButton,
     ProgressBar,
     SiteTile,
@@ -146,7 +147,7 @@ export component JobRow inherits Rectangle {
         source: data.tile;
     }
 
-    Text {
+    title := Text {
         x: text-x;
         y: with-bar ? 5px : 9px;
         width: text-w;
@@ -165,7 +166,7 @@ export component JobRow inherits Rectangle {
         kind: data.mark;
         ink: subtitle-color;
     }
-    Text {
+    subtitle := Text {
         x: text-x + mark-w;
         y: subtitle-y;
         width: text-w - mark-w;
@@ -173,6 +174,16 @@ export component JobRow inherits Rectangle {
         font-size: Fonts.small;
         color: subtitle-color;
         overflow: elide;
+    }
+    // what "…" cut off, whole, under the pointer (a narrow window cuts the grey line's date and author)
+    Rectangle {
+        x: text-x;
+        width: text-w;
+
+        HoverTip {
+            tip: title.preferred-width > title.width || subtitle.preferred-width > subtitle.width
+                ? data.title + "\n" + data.subtitle : "";
+        }
     }
 
     if with-bar: ProgressBar {

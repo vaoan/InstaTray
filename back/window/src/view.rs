@@ -24,6 +24,8 @@ pub enum Action {
     DELETE,
     DELETE_FILE,
     ACTIONS,
+    /// Ajustes → Cookies: a failure the site's cookies would fix.
+    COOKIES,
 }
 
 impl Action {
@@ -40,6 +42,7 @@ impl Action {
             Action::DELETE => key("Borrar de la lista"),
             Action::DELETE_FILE => key("Borrar archivo"),
             Action::ACTIONS => key("Acciones"),
+            Action::COOKIES => key("Ver cookies"),
         }
     }
 
@@ -58,6 +61,7 @@ impl Action {
             Action::RETRY => GlyphKind::Retry,
             Action::DELETE | Action::DELETE_FILE => GlyphKind::Trash,
             Action::ACTIONS => GlyphKind::More,
+            Action::COOKIES => GlyphKind::Gear,
         }
     }
 }
@@ -112,6 +116,8 @@ pub fn primary(j: &Row) -> Option<Action> {
         Status::QUEUED => Some(Action::TOP),
         Status::DONE if gone(j) => Some(Action::OPEN_PAGE),
         Status::DONE => Some(Action::PLAY),
+        // the page wouldn't help: new cookies would, then Reintentar
+        Status::FAILED if j.needs_cookies() => Some(Action::COOKIES),
         Status::FAILED | Status::CANCELLED => Some(Action::OPEN_PAGE),
     }
 }
@@ -174,13 +180,15 @@ pub enum MenuCmd {
     Separator,
 }
 
-/// The row's context menu: its buttons' actions, Acciones…, then copying the link and Detalles.
+/// The row's context menu: its buttons' actions (and Abrir página, when no button has it), Acciones…, then copying
+/// the link and Detalles.
 pub fn row_menu(j: &Row) -> Vec<(MenuCmd, MenuEntry)> {
-    let mut menu: Vec<(MenuCmd, MenuEntry)> = [primary(j), Some(secondary(j)), Some(dismiss(j))]
-        .into_iter()
-        .flatten()
-        .map(|a| (MenuCmd::Act(a), entry(&a.text(), false)))
-        .collect();
+    let mut acts: Vec<Action> = [primary(j), Some(secondary(j)), Some(dismiss(j))].into_iter().flatten().collect();
+    if !acts.contains(&Action::OPEN_PAGE) {
+        acts.push(Action::OPEN_PAGE);
+    }
+    let mut menu: Vec<(MenuCmd, MenuEntry)> =
+        acts.into_iter().map(|a| (MenuCmd::Act(a), entry(&a.text(), false))).collect();
     menu.extend([
         (MenuCmd::Act(Action::ACTIONS), entry(&t("Acciones…"), false)),
         (MenuCmd::Separator, separator()),
@@ -495,6 +503,12 @@ mod tests {
         assert_eq!(acts(&done), "Some(PLAY)/REVEAL/DELETE_FILE");
         assert_eq!(acts(&job(Status::FAILED)), "Some(OPEN_PAGE)/RETRY/DELETE");
         assert_eq!(acts(&job(Status::CANCELLED)), "Some(OPEN_PAGE)/RETRY/DELETE");
+        // a session the site wants: new cookies would fix it, the page wouldn't
+        let mut login = job(Status::FAILED);
+        login.message = Message::new(instatray_shared::job::COOKIES_NEEDED).arg("YouTube").arg("YouTube");
+        assert_eq!(acts(&login), "Some(COOKIES)/RETRY/DELETE");
+        login.status = Status::CANCELLED;
+        assert_eq!(acts(&login), "Some(OPEN_PAGE)/RETRY/DELETE", "cancelled by hand: nothing to fix");
         assert_eq!(acts(&job(Status::DONE)), "Some(OPEN_PAGE)/RETRY/DELETE", "done without files offers the page");
         // every row fills the plain and the icon column (only the downloading row lends the blue one to its bar)
         for st in Status::VALUES {
@@ -635,6 +649,7 @@ mod tests {
         assert_eq!(footer(Filter::DONE), [REMOVE_ALL_DONE, DETAILS]);
         assert_eq!(empty_text(Filter::ALL, true), "Copia el enlace de un video y aparecerá aquí.");
         assert_eq!(empty_text(Filter::ALL, false), "Pega el enlace de un video para descargarlo.");
+        assert_eq!(Action::COOKIES.text(), "Ver cookies");
         assert_eq!(empty_text(Filter::FAILED, true), "No hay descargas fallidas.");
         let resume = footer_item(PAUSE, true, false);
         assert_eq!((resume.label.as_str(), resume.mark, resume.mark_after), ("Reanudar", GlyphKind::Play, false));

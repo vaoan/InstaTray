@@ -9,8 +9,9 @@ use crate::frame::Frame;
 use crate::remote::Remote;
 use crate::settings::{self, Settings};
 use instatray_engine::{Link, Quality, Site};
-use instatray_shared::job::{Filter, JobState, Notice, NoticeKind, Row, Status};
+use instatray_shared::job::{Filter, JobState, Notice, NoticeKind, Row, Status, COOKIES_NEEDED};
 use instatray_shared::lang;
+use instatray_shared::message::Message;
 use instatray_shared::ops::Op;
 use instatray_shared::prefs::Thumbnails;
 use instatray_shared::query::{self, Request};
@@ -92,7 +93,8 @@ fn sample(f: &Fixture, now: i64) -> (Vec<Row>, Vec<Row>, HashMap<u64, String>) {
         "[generic] Extracting URL: https://embed.ejemplo.com/video/123\nERROR: HTTP Error 403: Forbidden".to_string();
     let outputs = HashMap::from([(f1.id, output)]);
     let mut f2 = job(Site::INSTAGRAM, "ig:5", now - 60 * 60_000, Status::FAILED, &"Un título larguísimo ".repeat(15));
-    f2.message = "Faltan las cookies de Instagram".into();
+    // the back's own reason (queue::reason_text): the row's blue button is then "Ver cookies"
+    f2.message = Message::new(COOKIES_NEEDED).arg("Instagram").arg("Instagram");
     (vec![dl, waiting], vec![done, f1, f2], outputs)
 }
 

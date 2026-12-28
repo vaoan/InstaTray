@@ -329,6 +329,7 @@ claro (texto azul sobre un fondo suave); solo el de la fila seleccionada se pone
 | Lista sin archivo de video | *Abrir página* · *Reintentar* · 🗑 | ✓ Listo |
 | Lista, pero el video ya no está (lo moviste o borraste) | *Abrir página* · *Reintentar* · 🗑 | ✕ El video ya no está en la carpeta (en rojo, como una fallida). Se revisa cada 3 s mientras la ventana está abierta |
 | Fallida o cancelada | *Abrir página* · *Reintentar* · 🗑 | ✕ motivo del fallo |
+| Fallida porque el sitio pide sesión | *Ver cookies* (abre Ajustes → Cookies) · *Reintentar* · 🗑 | ✕ «Instagram pide sesión: exporta cookies nuevas…» |
 
 Todas las filas llenan las mismas cuatro columnas (⋯, ícono, azul y normal), así que los botones forman una cuadrícula
 pareja que termina justo en el borde de la ventana; la que está bajando no
@@ -361,7 +362,9 @@ cuadro para pegarlo; con el portapapeles en pausa no dice «cópialo», porque c
 
 - **Doble clic** o **Enter** = botón azul. **⌫** quita de la lista las seleccionadas (nunca la que está bajando;
   pregunta antes).
-  **Clic derecho**: las mismas acciones, *Copiar enlace* (no dispara otra descarga) y *Detalles*.
+  **Clic derecho**: las mismas acciones (y *Abrir página* si ningún botón la tiene), *Copiar enlace* (no dispara
+  otra descarga) y *Detalles*. Si el título o la línea gris no caben y terminan en «…», al dejar el mouse encima se
+  ven enteros.
 - *Ver* abre el video; si lo moviste o borraste, lo avisa y abre la carpeta. En macOS, QuickTime no puede leer
   videos de Documentos cuando los abre otra app (decía «no es compatible»): *Ver* crea un enlace duro del video en
   la carpeta oculta `~/Películas/.InstaTray-play` (el mismo archivo con otro nombre, no ocupa espacio) y lo abre
@@ -529,7 +532,7 @@ Lo que reconoce enlaces, elige cookies y baja **un** video con yt-dlp o gallery-
 <dependency>
   <groupId>com.github.vaoan</groupId>
   <artifactId>InstaTray</artifactId>
-  <version>core-1.0.7</version>
+  <version>core-1.0.8</version>
 </dependency>
 ```
 

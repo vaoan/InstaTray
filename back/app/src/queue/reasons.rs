@@ -15,7 +15,7 @@ pub fn reason_text(reason: &str, link: &Link) -> Message {
         fetch::LOGIN_NEEDED => {
             // the site's own name as a message: worded in the language shown
             let site = || Message::new(names::folder_name(link.site));
-            let m = Message::new("%s pide sesión: exporta cookies nuevas de %s a Descargas");
+            let m = Message::new(crate::job::COOKIES_NEEDED);
             let m = match link.library_name() {
                 Some(extractor) => m.arg(extractor),
                 None => m.nested(site()),

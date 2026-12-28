@@ -52,7 +52,7 @@ pub fn run(port: u16, show: bool, also: Also) -> i32 {
         show_window();
     }
     match also {
-        Also::Settings => open_settings(&remote),
+        Also::Settings => open_settings(&remote, None),
         Also::Actions(id) => open_actions(&remote, id),
         Also::Nothing => {}
     }
@@ -109,7 +109,7 @@ fn show_window() {
 fn hooks(remote: &Arc<Remote>) -> Hooks {
     let (r1, r2, r3) = (remote.clone(), remote.clone(), remote.clone());
     Hooks {
-        settings: Rc::new(move || open_settings(&r1)),
+        settings: Rc::new(move |tab| open_settings(&r1, tab)),
         actions: Rc::new(move |job| open_actions(&r2, job)),
         close: Rc::new(move || close_window(&r3)),
     }
@@ -126,10 +126,14 @@ fn close_window(remote: &Arc<Remote>) {
     }
 }
 
-/// Ajustes: one at a time (opened again = brought to the front), centred over the downloads window.
-fn open_settings(remote: &Arc<Remote>) {
+/// Ajustes: one at a time (opened again = brought to the front), centred over the downloads window; on `tab`
+/// when given.
+fn open_settings(remote: &Arc<Remote>, tab: Option<i32>) {
     if settings::is_open() {
-        settings::with(|s| placement::raise(&s.ui));
+        settings::with(|s| {
+            s.show_tab(tab);
+            placement::raise(&s.ui);
+        });
         return;
     }
     let s = match Settings::new(remote, crate::settings_view::quality_sites(), Rc::new(settings::close)) {
@@ -137,6 +141,7 @@ fn open_settings(remote: &Arc<Remote>) {
         Err(e) => return eprintln!("InstaTray front: can't build Ajustes: {e}"),
     };
     s.open();
+    s.show_tab(tab);
     place(&s.ui);
 }
 

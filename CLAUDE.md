@@ -167,6 +167,7 @@ reason constants mapped in `queue.rs` `reason_text`).
   (Rust engine 1.0.7): `AUTHOR_PREFIX`, `AUTHOR_FIELDS`, `Details`, `details`, `detailsCommand`, `author(text)`, `Listener.author`,
   `Tools.YT_DLP`/`Tools.GALLERY_DL` (Rust `tools::YT_DLP`/`GALLERY_DL`: the tools' command names).
   The Rust engine has no `published_date` (the app uses `details`).
+  Since core-1.0.8 (Rust engine 1.0.8): YouTube's "This video is unavailable" = `NOT_FOUND` (not retried).
 - Behind `Fetch` (package-private, free to change; `Fetch`'s public methods only forward to them): `Commands` (the
   command lines), `FetchOutput` (reads the running tool: one small method per kind of line), `CookieCopy`
   (try-with-resources temp copy), `Leftovers` (partials, `isLeftover`, `lowOnSpace`), `Media` (`plannedHeight`,
@@ -280,7 +281,10 @@ reason constants mapped in `queue.rs` `reason_text`).
   off/on/both, default on; Slint enum `Pictures`): on = picture with a 16 px site tile on its corner (the tile alone
   where there is none), both = tile then picture, off = tile only. Rows' text start: `Grid.row-text-x(pictures)`.
 - Downloads window (`downloads.rs` + `downloads.slint`) — the only window (empty list with nothing filtered out:
-  `view::empty_text(filter, watching)` + a tinted "Pegar enlace" = the link sheet; the search `Field` shows a
+  `view::empty_text(filter, watching)` + a tinted "Pegar enlace" = the link sheet; a failure whose message is
+  `job::COOKIES_NEEDED` (`JobState::needs_cookies`) gets `Action::COOKIES` "Ver cookies" as its blue button =
+  Ajustes on `settings::COOKIES_TAB` (`Hooks::settings(Option<tab>)`); the row menu adds Abrir página when no
+  button has it; a row whose title or grey line is cut shows both whole in a tooltip; the search `Field` shows a
   magnifier `glyph`; Ajustes' section headers are sentence case, bold, text colour; its Cookies card has "Ver
   sitios" → the Cookies tab): a frosted bar on top (filter chips, then
   Descargar + an icon-only ⚙ Ajustes on their right; the notice; search and menus; user asked 2026-12-27 for the

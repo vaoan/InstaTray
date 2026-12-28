@@ -69,7 +69,7 @@ pub struct Downloads {
     anim: Timer,
     anim_start: Instant,
     message: Timer,
-    on_settings: Rc<dyn Fn()>,
+    on_settings: Rc<dyn Fn(Option<i32>)>,
     on_actions: Rc<dyn Fn(u64)>,
     on_close: Rc<dyn Fn()>,
 }
@@ -113,14 +113,15 @@ impl Seen {
 /// What the downloads window asks of whoever owns it: Ajustes and a row's Acciones (other windows), and what
 /// closing it does. The default does nothing (previews, tests).
 pub struct Hooks {
-    pub settings: Rc<dyn Fn()>,
+    /// Ajustes, on the tab given (else where it was).
+    pub settings: Rc<dyn Fn(Option<i32>)>,
     pub actions: Rc<dyn Fn(u64)>,
     pub close: Rc<dyn Fn()>,
 }
 
 impl Default for Hooks {
     fn default() -> Hooks {
-        Hooks { settings: Rc::new(|| {}), actions: Rc::new(|_| {}), close: Rc::new(|| {}) }
+        Hooks { settings: Rc::new(|_| {}), actions: Rc::new(|_| {}), close: Rc::new(|| {}) }
     }
 }
 
@@ -171,7 +172,7 @@ impl Downloads {
         on!(self, on_download, |d| d.download());
         on!(self, on_ask_link, |d| d.ask_link());
         on!(self, on_link_answered, |d, ok| d.link_answered(ok));
-        on!(self, on_open_settings, |d| (d.on_settings)());
+        on!(self, on_open_settings, |d| (d.on_settings)(None));
         on!(self, on_notice_accept, |d| {
             d.remote.accept_notice();
             d.reload();
@@ -713,6 +714,7 @@ impl Downloads {
                 // Enter answers No
             }
             Action::ACTIONS => (self.on_actions)(j.id),
+            Action::COOKIES => (self.on_settings)(Some(crate::settings::COOKIES_TAB)),
         }
         self.reload();
     }

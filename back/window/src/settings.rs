@@ -20,6 +20,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// The Cookies tab's place (settings.slint's `tab-names`): a row that failed for lack of cookies opens it.
+pub const COOKIES_TAB: i32 = 2;
+
 struct State {
     /// Sites with a quality menu, in the Calidad tab's order.
     sites: Vec<Site>,
@@ -91,10 +94,10 @@ impl Settings {
     }
 
     fn wire(self: &Rc<Self>) {
-        on!(self, on_tab_picked, |s, i| s.show_tab(i));
+        on!(self, on_tab_picked, |s, i| s.show_tab(Some(i)));
         on!(self, on_tab_step, |s, delta, wrap| {
             let (page, count) = (s.ui.get_page(), s.ui.get_tab_names().row_count());
-            s.show_tab(view::step(page.max(0) as usize, delta, count, wrap) as i32);
+            s.show_tab(Some(view::step(page.max(0) as usize, delta, count, wrap) as i32));
         });
         on!(self, on_theme_picked, |s, i| s.pick(&APPEARANCES, i, Prefs::set_appearance));
         on!(self, on_language_picked, |s, i| s.pick(&LANGUAGES, i, Prefs::set_language));
@@ -140,8 +143,9 @@ impl Settings {
         fit(&self.ui);
     }
 
-    /// The tab at `i`, when there is one.
-    fn show_tab(&self, i: i32) {
+    /// The tab at `i`, when there is one (None: where it was).
+    pub fn show_tab(&self, i: Option<i32>) {
+        let Some(i) = i else { return };
         if (0..self.ui.get_tab_names().row_count() as i32).contains(&i) {
             self.ui.set_page(i);
         }

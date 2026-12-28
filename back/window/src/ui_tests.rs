@@ -22,7 +22,7 @@ use instatray_shared::wire::{self, Obj};
 use serde_json::{json, Value};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model, SharedString};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -270,7 +270,11 @@ fn context_menu_opens_and_picks() {
         .expect("the failed row");
     right_click(w, &row);
     let entries: Vec<String> = d.ui.get_menu_entries().iter().map(|e| e.label.to_string()).collect();
-    assert_eq!(entries[..3], ["Abrir página", "Reintentar", "Borrar de la lista"], "the row's own buttons first");
+    assert_eq!(
+        entries[..4],
+        ["Ver cookies", "Reintentar", "Borrar de la lista", "Abrir página"],
+        "the row's own buttons first, then the page they left out"
+    );
     assert!(labelled(&d.ui, "Copiar enlace").is_some(), "the menu shows");
     assert_eq!(selected_rows(&d).len(), 1, "the clicked row is selected");
 
@@ -363,6 +367,43 @@ fn closing_the_window() {
     downloads::forget();
 }
 
+#[test]
+fn a_cookies_failure_opens_the_cookies_tab() {
+    let _g = start();
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let a = asked.clone();
+    let settings: Rc<dyn Fn(Option<i32>)> = Rc::new(move |tab| a.borrow_mut().push(tab));
+    let (d, _, _) = downloads_hooked(&sample(), |_, _| None, Hooks { settings, ..Hooks::default() });
+    click(&d.ui, "Ver cookies");
+    assert_eq!(*asked.borrow(), [Some(settings::COOKIES_TAB)], "the failed Instagram row");
+    d.ui.invoke_open_settings();
+    assert_eq!(asked.borrow().last(), Some(&None), "⚙ opens Ajustes where it was");
+    downloads::forget();
+}
+
+#[test]
+fn an_empty_list_asks_for_a_link() {
+    let _g = start();
+    let watching = fixture_state(&Request::default(), &Fixture { jobs: false, ..Fixture::default() });
+    let (d, _, _) = downloads(&watching);
+    assert!(d.ui.get_empty_invites());
+    assert_eq!(d.ui.get_empty_text(), "Copia el enlace de un video y aparecerá aquí.");
+    click(&d.ui, "Pegar enlace");
+    assert!(d.ui.get_link_sheet_open(), "the button opens the link sheet");
+    downloads::forget();
+
+    // with the watcher off, copying does nothing: the text says to paste
+    let paused = fixture_state(&Request::default(), &Fixture { jobs: false, watching: false, ..Fixture::default() });
+    let (d, _, _) = downloads(&paused);
+    assert_eq!(d.ui.get_empty_text(), "Pega el enlace de un video para descargarlo.");
+    // another chip, or a search, has nothing to paste for
+    d.ui.invoke_chip_clicked(4);
+    settle();
+    assert!(!d.ui.get_empty_invites());
+    assert_eq!(d.ui.get_empty_text(), "No hay descargas fallidas.");
+    downloads::forget();
+}
+
 // ---------------------------------------------------------------- Ajustes
 
 fn settings_window() -> (Rc<Settings>, Calls) {
@@ -399,6 +440,9 @@ fn settings_tabs() {
     assert_eq!(s.ui.get_page(), 0, "⇧⌃Tab: the previous one");
     click(&s.ui, "Cookies");
     assert_eq!(s.ui.get_page(), 2, "a click on the tab");
+    click(&s.ui, "General");
+    click(&s.ui, "Ver sitios");
+    assert_eq!(s.ui.get_page(), settings::COOKIES_TAB, "the General tab's cookie card leads there");
     settings::forget();
 }
 
