@@ -9,7 +9,8 @@ mod locate;
 mod pixiv;
 mod upgrade;
 
-pub use locate::{find_bin, library_python, locate, missing_tools, tool_environment, Located};
+pub use instatray_engine::tools::{GALLERY_DL, YT_DLP};
+pub use locate::{find_bin, library_python, locate, missing_tools, tool_environment, tool_name, Located};
 
 use crate::lang;
 use crate::message::Message;
@@ -28,8 +29,6 @@ pub trait Gate: Send + Sync {
     fn downloading(&self) -> bool;
 }
 
-pub const YT_DLP: &str = "yt-dlp";
-pub const GALLERY_DL: &str = "gallery-dl";
 pub const FFMPEG: &str = "ffmpeg";
 pub const DENO: &str = "deno";
 /// Every tool the app needs, in install order.
@@ -122,25 +121,13 @@ fn run_logged(cmd: &[String], what: &str, out: &mut dyn FnMut(&str)) -> bool {
 /// A brew command line. Homebrew on /opt/homebrew refuses installs from a process running under Rosetta.
 fn brew_command(brew: &str, args: &[&str]) -> Vec<String> {
     let mut cmd = Vec::new();
-    if std::path::Path::new(brew).starts_with(platform::ARM_BREW_BIN) && running_under_rosetta() {
+    if std::path::Path::new(brew).starts_with(platform::ARM_BREW_BIN) && platform::running_under_rosetta() {
         cmd.push("arch".into());
         cmd.push("-arm64".into());
     }
     cmd.push(brew.to_string());
     cmd.extend(args.iter().map(ToString::to_string));
     cmd
-}
-
-/// An `x86_64` build on an Apple Silicon Mac (the native build never is).
-fn running_under_rosetta() -> bool {
-    cfg!(all(target_os = "macos", target_arch = "x86_64"))
-        && proc::run(&platform::strings(&["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"]), &[])
-            .is_ok_and(|o| o.text.trim() == "1")
-}
-
-/// The tool names as owned strings (the install functions take `&[String]`).
-fn owned(tools: &[&str]) -> Vec<String> {
-    tools.iter().map(ToString::to_string).collect()
 }
 
 /// "Installing X…" or "Updating X…", both while the queue waits.

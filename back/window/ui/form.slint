@@ -3,6 +3,7 @@
 // scroll with the thin glass bar, and the tabs as pills.
 
 import { Theme, Glass, Fonts, Grid } from "theme.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
 import {
     PillButton,
     HoverTip,
@@ -10,7 +11,9 @@ import {
     GlassScroll,
     Choice,
     MenuEntry,
+    Edge,
 } from "widgets.slint";
+import { WindowState } from "confirm.slint";
 
 // Form.pad: the rows' side padding. Form.control-w: what menus and plain buttons share, so controls form a column.
 export global Form {
@@ -22,7 +25,8 @@ export global Form {
     out property <length> side: 20px;
 }
 
-// "APARIENCIA": the section's header, grey bold caps, 14 px above and 6 below, aligned with the rows' text.
+// "Apariencia": the section's header, bold in the text colour as written (sentence case, like System Settings),
+// 14 px above and 6 below, aligned with the rows' text.
 export component Header {
     in property <string> text;
 
@@ -32,10 +36,10 @@ export component Header {
         padding-left: Form.pad;
 
         Text {
-            text: root.text.to-uppercase();
-            font-size: Fonts.help;
+            text: root.text;
+            font-size: Fonts.small;
             font-weight: 700;
-            color: Theme.c.secondary;
+            color: Theme.c.text;
         }
     }
 }
@@ -73,16 +77,19 @@ export component Card inherits Rectangle {
     }
 }
 
-// The inset hairline between two rows of a card, on top of the lower one (as wide as it).
-export component Divider inherits Rectangle {
-    y: 0;
-    height: 1px;
-
-    Rectangle {
+// The inset hairline between two rows of a card, on top of the lower one.
+export component Divider inherits Edge {
+    Edge {
         x: Form.pad;
         width: parent.width - 2 * Form.pad;
         background: Theme.c.separator;
     }
+}
+
+// An option's title.
+component Title inherits Text {
+    font-size: Fonts.base;
+    overflow: elide;
 }
 
 // One row of a card: title over help on the left, the control (the children) right-aligned and centred. Every
@@ -92,6 +99,9 @@ export component Option inherits Rectangle {
     in property <string> help;
     in property <bool> first: true;
     in property <color> title-color: Theme.c.text;
+    // a mark drawn after the title ("Todo instalado ✓": not every system font has the sign); the title then keeps
+    // to one line
+    in property <GlyphKind> title-mark: GlyphKind.none;
     in property <string> help-tip;
     // one line each, cut with "…" (a title or a path that must not wrap)
     in property <bool> single-line;
@@ -109,12 +119,28 @@ export component Option inherits Rectangle {
             spacing: 2px;
             horizontal-stretch: 1;
 
-            Text {
+            if title-mark == GlyphKind.none: Title {
                 text: title;
-                font-size: Fonts.base;
                 color: title-color;
                 wrap: single-line ? no-wrap : word-wrap;
-                overflow: elide;
+            }
+            if title-mark != GlyphKind.none: HorizontalLayout {
+                alignment: start;
+                spacing: 5px;
+
+                Title {
+                    text: title;
+                    color: title-color;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    Glyph {
+                        kind: title-mark;
+                        ink: title-color;
+                    }
+                }
             }
 
             if help != "": help-text := Text {
@@ -153,20 +179,44 @@ export component OptionSwitch inherits Option {
     }
 }
 
-// An option row with a pill menu in the controls' column, named like OptionSwitch.
+// An option row with a pill menu in the controls' column (`control-w` wide), named like OptionSwitch.
 export component OptionChoice inherits Option {
     in property <string> text;
     in property <[MenuEntry]> options;
+    in property <length> control-w: Form.control-w;
     callback picked(int);
 
     Choice {
         label: root.title;
         description: root.help;
-        width: Form.control-w;
+        width: root.control-w;
         text: root.text;
         options: root.options;
         picked(i) => {
             root.picked(i);
+        }
+    }
+}
+
+// An option row with a pill button, named by the row's title: at least `control-w` wide (Form.control-w puts it
+// in the controls' column; 0: as wide as its label).
+export component OptionButton inherits Option {
+    in property <string> text;
+    in property <GlyphKind> glyph: GlyphKind.none;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    in property <length> control-w;
+    callback clicked;
+
+    PillButton {
+        description: root.title;
+        width: max(self.preferred-width, root.control-w);
+        text: root.text;
+        glyph: root.glyph;
+        primary: root.primary;
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
         }
     }
 }
@@ -212,5 +262,28 @@ export component FormPage inherits Rectangle {
             padding-bottom: 20px;
             @children
         }
+    }
+}
+
+// Ajustes and Acciones: a window as tall as its content (fit-height), capped at the screen: placement.rs sets the
+// cap, and the window is fitted again (refit) whenever the content's height changes. Its content goes in a
+// WindowFrame of its own (Slint gives the Rust side only what the window itself declares, so the shared state is
+// WindowState's).
+export component FormWindow inherits Window {
+    // the width it is made for, and what its content needs
+    in property <length> fit-width;
+    in property <length> fit-height;
+    icon: WindowState.app-icon;
+    background: Theme.c.window;
+    default-font-size: Fonts.base;
+    preferred-width: fit-width;
+    preferred-height: min(fit-height, WindowState.height-cap);
+    init => {
+        WindowState.fit-width = fit-width;
+        WindowState.fit-height = fit-height;
+    }
+    changed fit-height => {
+        WindowState.fit-height = fit-height;
+        WindowState.refit();
     }
 }

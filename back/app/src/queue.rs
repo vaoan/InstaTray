@@ -17,14 +17,14 @@ use crate::opener;
 use crate::prefs::{BackPrefs, Prefs};
 use crate::residues::Running;
 use crate::time::now_ms;
-use crate::toolsetup::{self, Gate, ToolSetup, GALLERY_DL, YT_DLP};
+use crate::toolsetup::{self, Gate, ToolSetup};
 use crate::tray::{Source, Ui};
 use crate::wire;
 use history::History;
 use instatray_engine::fetch::{self, FetchResult, Listener, Outcome, Request};
 use instatray_engine::Cancel;
-use instatray_engine::{links, progress, Engine, Link, Quality, Site};
-use reasons::reason_text;
+use instatray_engine::{links, progress, Link, Quality, Site};
+pub use reasons::reason_text;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
@@ -40,6 +40,27 @@ const FETCH_START_MARGIN_MS: i64 = 1000;
 struct Pending {
     list: VecDeque<JobRef>,
     current: Option<JobRef>,
+}
+
+impl Pending {
+    /// Takes the job out of the waiting list: whether it was waiting there, and whether it is the running one.
+    fn take(&mut self, job: &JobRef) -> (bool, bool) {
+        let before = self.list.len();
+        self.list.retain(|j| !Arc::ptr_eq(j, job));
+        (self.list.len() != before, self.current.as_ref().is_some_and(|c| Arc::ptr_eq(c, job)))
+    }
+}
+
+/// How a failed download goes on: retried later (while retries are left), or failed at once, with or without a
+/// notification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Failure {
+    /// A passing reason (network, rate limit…): retried silently while retries are left.
+    Retry,
+    /// Retrying can't help (live stream, no video, login needed, tool missing): fails now and notifies.
+    Permanent,
+    /// Permanent, without a notification (a page with no video was most likely copied for its text).
+    PermanentSilent,
 }
 
 pub struct DownloadQueue {
@@ -69,6 +90,9 @@ pub struct DownloadQueue {
     fetching: Mutex<Option<Cancel>>,
     /// When the running download started (its temporary cookie copy is newer): Limpiar residuos leaves it.
     fetch_started_at: AtomicI64,
+    /// The date/author lookups (details.rs): whether their thread runs, and the rows asked about this session.
+    details_running: AtomicBool,
+    details_asked: Mutex<HashSet<u64>>,
 }
 
 impl DownloadQueue {
@@ -93,6 +117,8 @@ impl DownloadQueue {
             active_percent: AtomicI32::new(-1),
             fetching: Mutex::new(None),
             fetch_started_at: AtomicI64::new(0),
+            details_running: AtomicBool::new(false),
+            details_asked: Mutex::new(HashSet::new()),
         });
         let _ = q.me.set(Arc::downgrade(&q));
         q
@@ -103,8 +129,9 @@ impl DownloadQueue {
         let _ = self.tools.set(tools);
     }
 
-    /// Runs the downloads with these tools instead of the installed ones (tests).
-    pub fn use_tools(&self, paths: toolsetup::Located) {
+    /// Runs the downloads with these tools instead of the installed ones (the tests' fake tools: shell scripts).
+    #[cfg(all(test, unix))]
+    fn use_tools(&self, paths: toolsetup::Located) {
         let _ = self.tool_paths.set(paths);
     }
 
@@ -154,10 +181,7 @@ impl DownloadQueue {
         if !text.is_empty() {
             text.push('\n');
         }
-        // write then rename: a crash mid-write must not lose the list
-        let tmp = self.jobs_file.with_extension("tsv.tmp");
-        let r = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &self.jobs_file));
-        if let Err(e) = r {
+        if let Err(e) = crate::files::write_atomically(&self.jobs_file, &text) {
             crate::log::write(format!("ERROR saving jobs: {e}"));
         }
     }
@@ -236,6 +260,11 @@ impl DownloadQueue {
         self.wakeup.notify_all();
     }
 
+    /// A finished row whose link isn't downloading or waiting in another row: Reintentar / Borrar y volver a bajar.
+    fn can_start_again(&self, job: &JobRef) -> bool {
+        job.is_finished() && !self.is_queued(&job.link.key)
+    }
+
     /// No longer downloading nor waiting; with nothing left the tray goes back to idle.
     fn unqueue(&self, job: &JobRef) {
         let mut q = self.queued.lock().unwrap();
@@ -270,6 +299,7 @@ impl DownloadQueue {
             }
             self.pending.lock().unwrap().current = None;
             self.ui.refresh(); // tooltip back to "sin descargas" / next in queue
+            self.details_when_idle();
         }
     }
 
@@ -308,7 +338,8 @@ impl DownloadQueue {
     fn download(&self, job: &JobRef) {
         let link = &job.link;
         let name = names::job_name(link);
-        let gallery = link.site.engine() == Engine::GALLERY_DL;
+        let engine = link.site.engine();
+        let originals = job::keeps_originals(link.site);
         job.cancel_requested.store(false, Ordering::Relaxed);
         {
             let mut s = job.state();
@@ -316,15 +347,13 @@ impl DownloadQueue {
             s.speed.clear();
             s.eta.clear();
         }
-        let tool = if gallery { GALLERY_DL } else { YT_DLP };
-        let found = |at: &toolsetup::Located| if gallery { at.gallery_dl.is_some() } else { at.yt_dlp.is_some() };
         let mut paths = self.locate();
-        if !found(&paths) && self.tools().ensure_tools() {
+        if paths.for_engine(engine).is_none() && self.tools().ensure_tools() {
             paths = self.locate(); // just installed
         }
-        if found(&paths) {
+        if paths.for_engine(engine).is_some() {
             let out_dir = self.prefs.out_dir(link.site);
-            let result = self.fetch(job, &name, &out_dir, &paths);
+            let result = self.fetch(job, &name, &out_dir, &paths, originals);
             match result.outcome {
                 Outcome::CANCELLED => {
                     crate::log::write(format!(
@@ -337,11 +366,12 @@ impl DownloadQueue {
                     self.ui.status("Cancelado: %s", std::slice::from_ref(&name));
                 }
                 Outcome::DONE => {
-                    if let Err(e) = self.finish(job, &name, &out_dir, &result.files, paths.ffmpeg.as_deref()) {
+                    let ffmpeg = paths.ffmpeg.as_deref();
+                    if let Err(e) = self.finish(job, &name, &out_dir, &result.files, originals, ffmpeg) {
                         let line = format!("ERROR {}", e.text());
                         crate::log::write(&line);
                         job.add_output(&line);
-                        self.fail(job, &name, &e, false, false);
+                        self.fail(job, &name, &e, Failure::Retry);
                     }
                 }
                 _ => {
@@ -350,14 +380,20 @@ impl DownloadQueue {
                     if permanent && reason == fetch::PIXIV_LOGIN {
                         self.tools().connect_pixiv();
                     }
-                    // a page without video was most likely copied for its text: never notify
-                    let msg = if permanent { reason_text(reason, link) } else { Message::new(reason) };
-                    self.fail(job, &name, &msg, permanent, reason == fetch::NO_VIDEO_ON_PAGE);
+                    let (msg, how) = if !permanent {
+                        (Message::new(reason), Failure::Retry)
+                    } else if reason == fetch::NO_VIDEO_ON_PAGE {
+                        (reason_text(reason, link), Failure::PermanentSilent)
+                    } else {
+                        (reason_text(reason, link), Failure::Permanent)
+                    };
+                    self.fail(job, &name, &msg, how);
                 }
             }
         } else {
-            let msg = Message::new("Falta %s y no se pudo instalar (mira el registro)").arg(tool);
-            self.fail(job, &name, &msg, true, false);
+            let msg =
+                Message::new("Falta %s y no se pudo instalar (mira el registro)").arg(toolsetup::tool_name(engine));
+            self.fail(job, &name, &msg, Failure::Permanent);
         }
         if job.status() != Status::QUEUED {
             self.unqueue(job); // a retry keeps its place
@@ -368,13 +404,20 @@ impl DownloadQueue {
     }
 
     /// Runs the tool for the job. A cancel asked before it starts (e.g. while tools were installed) counts too.
-    fn fetch(&self, job: &JobRef, name: &str, out_dir: &Path, paths: &toolsetup::Located) -> FetchResult {
+    /// originals: a gallery-dl site (the site's own files: no quality cap, no percentage until a file starts).
+    fn fetch(
+        &self,
+        job: &JobRef,
+        name: &str,
+        out_dir: &Path,
+        paths: &toolsetup::Located,
+        originals: bool,
+    ) -> FetchResult {
         let link = &job.link;
-        let gallery = link.site.engine() == Engine::GALLERY_DL;
         let cookie_file = self.cookies.of_link(link);
         *self.active_site.lock().unwrap() = Some(link.site);
         // gallery-dl prints no percentage while it reads the post: until then the site-colored tile shows the arrow
-        let percent = if gallery { -1 } else { 0 };
+        let percent = if originals { -1 } else { 0 };
         self.active_percent.store(percent, Ordering::Relaxed);
         {
             let mut s = job.state();
@@ -383,7 +426,7 @@ impl DownloadQueue {
         }
         self.ui.refresh();
         self.ui.status("Descargando %s…", &[name.to_string()]);
-        let cap = if gallery { Quality::BEST } else { self.prefs.quality_for(link.site) };
+        let cap = if originals { Quality::BEST } else { self.prefs.quality_for(link.site) };
         crate::log::write(format!(
             "Downloading {}{}{}",
             link.url,
@@ -417,21 +460,22 @@ impl DownloadQueue {
         result
     }
 
-    /// The download ended well. gallery-dl keeps the site's own format (webm, gif…): those become mp4 with ffmpeg.
+    /// The download ended well. gallery-dl keeps the site's own format (webm, gif…): with `convert` those become
+    /// mp4 with ffmpeg (QuickTime-friendly).
     fn finish(
         &self,
         job: &JobRef,
         name: &str,
         out_dir: &Path,
         saved: &[String],
+        convert: bool,
         ffmpeg: Option<&str>,
     ) -> Result<(), Message> {
         if saved.is_empty() {
             return Err(Message::new("No se guardó ningún archivo"));
         }
-        let convert = job.link.site.engine() == Engine::GALLERY_DL;
         let files: Vec<String> =
-            saved.iter().map(|f| if convert { to_playable_mp4(f, ffmpeg, job) } else { f.clone() }).collect(); // QuickTime-friendly
+            saved.iter().map(|f| if convert { to_playable_mp4(f, ffmpeg, job) } else { f.clone() }).collect();
         self.history.add(&job.link.key).map_err(|e| Message::new(e.to_string()))?;
         let wrote_nothing = job.destinations.lock().unwrap().is_empty();
         let mut s = job.state();
@@ -453,10 +497,10 @@ impl DownloadQueue {
 
     /// Transient failures are retried silently (configurable count, growing delay); only the final failure
     /// notifies, unless silent. Permanent ones (live stream, no video, login needed, yt-dlp missing) fail at once.
-    fn fail(&self, job: &JobRef, name: &str, msg: &Message, permanent: bool, silent: bool) {
+    fn fail(&self, job: &JobRef, name: &str, msg: &Message, how: Failure) {
         let max = self.prefs.max_retries();
         let attempt = job.state().attempt;
-        if !permanent && attempt < max {
+        if how == Failure::Retry && attempt < max {
             let attempt = attempt + 1;
             let wait = i64::from(self.prefs.retry_delay_sec()) * i64::from(attempt);
             let when = if wait < 60 { format!("{wait} s") } else { format!("{} min", wait / 60) };
@@ -491,7 +535,7 @@ impl DownloadQueue {
             s.message.clone_from(&message);
         }
         self.ui.status("Falló %s — mira Fallidas en la ventana", &[name.to_string()]);
-        if silent {
+        if how == Failure::PermanentSilent {
             return;
         }
         self.ui.notify(
@@ -623,27 +667,19 @@ impl QueueHost for DownloadQueue {
         self.tools_busy.load(Ordering::Relaxed)
     }
 
-    fn move_job(&self, job: &JobRef, delta: i32) {
+    fn to_top(&self, job: &JobRef) {
         {
             let mut p = self.pending.lock().unwrap();
             let Some(i) = p.list.iter().position(|j| Arc::ptr_eq(j, job)) else { return };
-            let last = p.list.len() as i64 - 1;
-            let to = if delta == i32::MIN { 0 } else { (i as i64 + i64::from(delta)).clamp(0, last) as usize };
             let j = p.list.remove(i).unwrap();
-            p.list.insert(to, j);
+            p.list.push_front(j);
             self.wakeup.notify_all();
         }
-        let how = if delta == i32::MIN { "top".to_string() } else { delta.to_string() };
-        crate::log::write(format!("Queue move {} -> {how}", job.link.url));
+        crate::log::write(format!("Queue move {} -> top", job.link.url));
     }
 
     fn cancel(&self, job: &JobRef) {
-        let (was_pending, is_current) = {
-            let mut p = self.pending.lock().unwrap();
-            let before = p.list.len();
-            p.list.retain(|j| !Arc::ptr_eq(j, job));
-            (p.list.len() != before, p.current.as_ref().is_some_and(|c| Arc::ptr_eq(c, job)))
-        };
+        let (was_pending, is_current) = self.pending.lock().unwrap().take(job);
         if was_pending {
             self.mark_cancelled(job);
             return;
@@ -673,23 +709,17 @@ impl QueueHost for DownloadQueue {
     }
 
     fn retry(&self, job: &JobRef) {
-        if !job.is_finished() || self.is_queued(&job.link.key) {
-            return;
+        if self.can_start_again(job) {
+            crate::log::write(format!("Retry {}", job.link.url));
+            self.enqueue(job);
         }
-        crate::log::write(format!("Retry {}", job.link.url));
-        self.enqueue(job);
     }
 
     fn remove(&self, job: &JobRef) {
-        let was_pending = {
-            let mut p = self.pending.lock().unwrap();
-            if p.current.as_ref().is_some_and(|c| Arc::ptr_eq(c, job)) {
-                return; // only cancelled, never removed while downloading
-            }
-            let before = p.list.len();
-            p.list.retain(|j| !Arc::ptr_eq(j, job));
-            p.list.len() != before
-        };
+        let (was_pending, is_current) = self.pending.lock().unwrap().take(job);
+        if is_current {
+            return; // only cancelled, never removed while downloading
+        }
         if was_pending {
             self.unqueue(job);
         }
@@ -740,11 +770,10 @@ impl QueueHost for DownloadQueue {
     }
 
     fn redownload(&self, job: &JobRef) {
-        if !job.is_finished() || self.is_queued(&job.link.key) {
+        if !self.can_start_again(job) {
             return;
         }
-        delete_download_files(job, "Deleted for a new download ");
-        job.state().files.clear();
+        delete_download_files(job, "Deleted for a new download "); // enqueue forgets them
         crate::log::write(format!(
             "Download again {} (quality {})",
             job.link.url,
@@ -786,6 +815,7 @@ impl Gate for DownloadQueue {
         self.ui.refresh();
         if !hold {
             self.wake(None);
+            self.details_when_idle();
         }
     }
 
@@ -825,7 +855,7 @@ mod tests {
         assert_eq!(order(&q), ["yt:a", "yt:b", "yt:c"]);
         assert!(q.is_queued("yt:b"));
         let c = q.queue_snapshot()[2].clone();
-        q.move_job(&c, i32::MIN);
+        q.to_top(&c);
         assert_eq!(order(&q), ["yt:c", "yt:a", "yt:b"]);
         let a = q.queue_snapshot()[1].clone();
         q.cancel(&a);
@@ -865,11 +895,11 @@ mod tests {
         q.prefs.set_max_retries(1);
         q.add(link("x"), None);
         let j = q.queue_snapshot()[0].clone();
-        q.fail(&j, "YouTube x", &Message::new("boom"), false, false);
+        q.fail(&j, "YouTube x", &Message::new("boom"), Failure::Retry);
         assert_eq!(j.status(), Status::QUEUED);
         assert_eq!(j.state().attempt, 1);
         assert!(j.state().not_before > now_ms());
-        q.fail(&j, "YouTube x", &Message::new("boom"), false, false);
+        q.fail(&j, "YouTube x", &Message::new("boom"), Failure::Retry);
         assert_eq!(j.status(), Status::FAILED);
         let m = j.state().message.text_in(false);
         assert!(m.contains("tras 1 reintento") && m.starts_with("boom"), "{m}");

@@ -115,27 +115,14 @@ fn hooks(remote: &Arc<Remote>) -> Hooks {
     }
 }
 
-/// What closing the downloads window does.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Closing {
-    /// "Cargar también la ventana" (frontAtStart) keeps it loaded on purpose: the next show is instant.
-    Hide,
-    /// The front ends and gives its memory back; the back sees the connection close, the work goes on there.
-    Exit,
-}
-
-pub fn closing(front_at_start: bool) -> Closing {
-    if front_at_start {
-        Closing::Hide
-    } else {
-        Closing::Exit
-    }
-}
-
+/// What closing the downloads window does: "Cargar también la ventana" (frontAtStart) keeps it loaded on purpose,
+/// hidden, so the next show is instant; else the front ends and gives its memory back (the back sees the
+/// connection close, the work goes on there).
 fn close_window(remote: &Arc<Remote>) {
-    match closing(remote.prefs().front_at_start()) {
-        Closing::Hide => downloads::with(|d| d.hide()),
-        Closing::Exit => std::process::exit(0),
+    if remote.prefs().front_at_start() {
+        downloads::with(|d| d.hide());
+    } else {
+        std::process::exit(0);
     }
 }
 

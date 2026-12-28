@@ -15,7 +15,6 @@ use crate::job::{Filter, Row};
 use crate::names;
 use crate::time;
 use instatray_engine::Site;
-use jiff::tz::TimeZone;
 use regex::Regex;
 use std::collections::HashMap;
 use std::path::Path;
@@ -24,7 +23,6 @@ use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Since {
-    All,
     Today,
     Yesterday,
     Week,
@@ -32,35 +30,18 @@ pub enum Since {
     Year,
 }
 
-/// Order of the finished rows (what is downloading and waiting keeps the queue's order, on top).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(non_camel_case_types, reason = "SCREAMING names: what the channel and the files carry")]
-pub enum Sort {
-    NEWEST,
-    OLDEST,
-    PUBLISHED_NEWEST,
-    PUBLISHED_OLDEST,
-    TITLE,
-    SIZE,
-}
-
-impl Sort {
-    pub const VALUES: [Sort; 6] =
-        [Sort::NEWEST, Sort::OLDEST, Sort::PUBLISHED_NEWEST, Sort::PUBLISHED_OLDEST, Sort::TITLE, Sort::SIZE];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Sort::NEWEST => "NEWEST",
-            Sort::OLDEST => "OLDEST",
-            Sort::PUBLISHED_NEWEST => "PUBLISHED_NEWEST",
-            Sort::PUBLISHED_OLDEST => "PUBLISHED_OLDEST",
-            Sort::TITLE => "TITLE",
-            Sort::SIZE => "SIZE",
-        }
-    }
-
-    pub fn parse(s: &str) -> Sort {
-        Sort::VALUES.into_iter().find(|o| o.name().eq_ignore_ascii_case(s)).unwrap_or(Sort::NEWEST)
+channel_enum! {
+    /// Order of the finished rows (what is downloading and waiting keeps the queue's order, on top).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+    #[expect(non_camel_case_types, reason = "SCREAMING names: what the channel and the files carry")]
+    pub enum Sort {
+        #[default]
+        NEWEST,
+        OLDEST,
+        PUBLISHED_NEWEST,
+        PUBLISHED_OLDEST,
+        TITLE,
+        SIZE,
     }
 }
 
@@ -95,18 +76,12 @@ pub struct Menus {
 
 /// What the window chose: the chip, the search box, the order and the two menus (a state's "filter": the window
 /// sends it with every state, `wire::filter`; the back reads it, `wire::read_filter`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Request {
     pub status: Filter,
     pub text: String,
     pub sort: Sort,
     pub menus: Menus,
-}
-
-impl Default for Request {
-    fn default() -> Request {
-        Request { status: Filter::ALL, text: String::new(), sort: Sort::NEWEST, menus: Menus::default() }
-    }
 }
 
 /// Most authors a menu lists (the most frequent; the chosen one always): the search box reaches the rest (@name).
@@ -135,7 +110,7 @@ pub fn run(req: &Request, ordered: &[Row], now: i64) -> QueryResult {
     run_in(req, ordered, now, &time::local_zone())
 }
 
-fn run_in(req: &Request, ordered: &[Row], now: i64, zone: &TimeZone) -> QueryResult {
+fn run_in(req: &Request, ordered: &[Row], now: i64, zone: &time::Zone) -> QueryResult {
     let (status, menus) = (req.status, &req.menus);
     let p = parse(&req.text);
     let mut counts: HashMap<Filter, usize> = Filter::VALUES.iter().map(|f| (*f, 0)).collect();
@@ -267,7 +242,7 @@ pub fn parse(text: &str) -> Parsed {
     p
 }
 
-fn matches(p: &Parsed, r: &Row, now: i64, zone: &TimeZone) -> bool {
+fn matches(p: &Parsed, r: &Row, now: i64, zone: &time::Zone) -> bool {
     if !p.sites.is_empty() && !p.sites.contains(&r.link.site) {
         return false;
     }
@@ -294,14 +269,12 @@ fn matches(p: &Parsed, r: &Row, now: i64, zone: &TimeZone) -> bool {
 }
 
 /// [from, to) in epoch ms; hoy / ayer are local days of `zone`.
-fn range(s: Since, now: i64, zone: &TimeZone) -> (i64, i64) {
+fn range(s: Since, now: i64, zone: &time::Zone) -> (i64, i64) {
     const DAY: i64 = 24 * 3600 * 1000;
-    let today = time::date_in(now, zone);
-    let start = |d| time::start_of_day(d, zone).unwrap_or(now);
+    let (today, yesterday) = time::day_starts(now, zone);
     match s {
-        Since::All => (i64::MIN, i64::MAX),
-        Since::Today => (start(today), i64::MAX),
-        Since::Yesterday => (start(today.yesterday().unwrap_or(today)), start(today)),
+        Since::Today => (today, i64::MAX),
+        Since::Yesterday => (yesterday, today),
         Since::Week => (now - 7 * DAY, i64::MAX),
         Since::Month => (now - 30 * DAY, i64::MAX),
         Since::Year => (now - 365 * DAY, i64::MAX),
@@ -352,7 +325,7 @@ fn since(w: &str) -> Option<Since> {
 }
 
 /// Lower case without accents: "Canción" matches "cancion".
-pub fn fold(s: &str) -> String {
+fn fold(s: &str) -> String {
     s.nfd().filter(|c| !unicode_normalization::char::is_combining_mark(*c)).collect::<String>().to_lowercase()
 }
 
@@ -364,18 +337,18 @@ fn compact(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::job::{JobState, Status};
+    use crate::time::{fixed_zone, local_ms, Zone};
     use instatray_engine::Link;
-    use jiff::{civil::date, tz};
 
     const H: i64 = 3_600_000;
     const D: i64 = 24 * H;
 
-    fn zone() -> TimeZone {
-        TimeZone::fixed(tz::offset(-5)) // America/Bogota: no summer time
+    fn zone() -> Zone {
+        fixed_zone(-5) // America/Bogota: no summer time
     }
 
     fn now() -> i64 {
-        date(2026, 12, 26).at(15, 0, 0, 0).to_zoned_datetime(zone()).unwrap().timestamp().as_millisecond()
+        local_ms(&zone(), (2026, 12, 26), (15, 0))
     }
 
     fn job(site: Site, key: &str, at: i64, st: Status, title: &str) -> Row {
@@ -415,11 +388,10 @@ mod tests {
         assert_eq!(range(Since::Week, now(), &zone()), (now() - 7 * D, i64::MAX));
         assert_eq!(range(Since::Month, now(), &zone()), (now() - 30 * D, i64::MAX));
         assert_eq!(range(Since::Year, now(), &zone()), (now() - 365 * D, i64::MAX));
-        assert_eq!(range(Since::All, now(), &zone()), (i64::MIN, i64::MAX));
         // the same instant is already the 27th in Tokyo
-        let tokyo = TimeZone::fixed(tz::offset(9));
+        let tokyo = fixed_zone(9);
         assert_eq!(range(Since::Today, now(), &tokyo).0, now() - 5 * H);
-        assert_eq!(range(Since::Today, now(), &TimeZone::UTC).0, now() - 20 * H);
+        assert_eq!(range(Since::Today, now(), &fixed_zone(0)).0, now() - 20 * H);
     }
 
     /// The keys of the rows with these ids, in that order.
@@ -486,8 +458,8 @@ mod tests {
         assert_eq!(sort(Sort::PUBLISHED_OLDEST, &all), ["twvod:9", "yt:q", "tt:1", "yt:pan", "ig:2", "x:3"]);
         assert_eq!(sort(Sort::TITLE, &all), ["twvod:9", "yt:q", "tt:1", "yt:pan", "ig:2", "x:3"]);
         assert_eq!(sort(Sort::SIZE, &all), ["twvod:9", "yt:q", "tt:1", "yt:pan", "ig:2", "x:3"]);
-        assert_eq!(Sort::parse("title"), Sort::TITLE);
-        assert_eq!(Sort::parse("nope"), Sort::NEWEST);
+        assert_eq!(Sort::parse("TITLE"), Some(Sort::TITLE));
+        assert_eq!(Sort::parse("nope"), None);
     }
 
     #[test]

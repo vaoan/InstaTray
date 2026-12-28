@@ -10,7 +10,7 @@ use crate::replies::{AudioOutcome, AudioResult};
 use instatray_engine::fetch;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const COPY: &str = "copy";
 
@@ -96,10 +96,9 @@ fn target(video: &Path, extension: &str) -> PathBuf {
 
 /// ffmpeg's arguments to write one candidate (first audio track only; no video, subtitles or data).
 fn command(ffmpeg: &str, video: &Path, c: &Candidate, out: &Path) -> Vec<String> {
-    let mut cmd: Vec<String> =
-        [ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-i"].map(String::from).to_vec();
+    let mut cmd = proc::strings(&[ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-i"]);
     cmd.push(video.to_string_lossy().into_owned());
-    cmd.extend(["-map", "0:a:0", "-vn", "-sn", "-dn"].map(String::from));
+    cmd.extend(proc::strings(&["-map", "0:a:0", "-vn", "-sn", "-dn"]));
     cmd.extend(c.codec_args.iter().map(ToString::to_string));
     cmd.push(out.to_string_lossy().into_owned());
     cmd
@@ -166,7 +165,7 @@ pub fn run(video: Option<&Path>, ffmpeg: Option<&str>, env: &[(String, String)])
 
 /// The codec of the video's first sound stream (ffprobe); None when it has no sound.
 fn sound_codec(probe: &Path, video: &Path, env: &[(String, String)]) -> Option<String> {
-    let mut cmd: Vec<String> = [
+    let mut cmd = proc::strings(&[
         probe.to_string_lossy().as_ref(),
         "-v",
         "error",
@@ -176,9 +175,7 @@ fn sound_codec(probe: &Path, video: &Path, env: &[(String, String)]) -> Option<S
         "stream=codec_name",
         "-of",
         "csv=p=0",
-    ]
-    .map(String::from)
-    .to_vec();
+    ]);
     cmd.push(video.to_string_lossy().into_owned());
     let codec = proc::run(&cmd, env).map(|o| o.text.trim().to_string()).unwrap_or_default();
     let one_word = !codec.is_empty() && !codec.contains(' ') && !codec.contains('\n');
@@ -190,20 +187,7 @@ fn encode(ffmpeg: &str, video: &Path, c: &Candidate, temp: &Path, env: &[(String
     let mut p = proc::command(&command(ffmpeg, video, c, temp), env);
     p.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let Ok(mut child) = p.spawn() else { return -1 };
-    let started = Instant::now();
-    let ok = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break s.success(),
-            Ok(None) if started.elapsed() > ENCODE_LIMIT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
-            }
-            Ok(None) => std::thread::sleep(ENCODE_POLL),
-            Err(_) => break false,
-        }
-    };
-    if ok {
+    if proc::wait_or_kill(&mut child, ENCODE_LIMIT, ENCODE_POLL).is_some_and(|s| s.success()) {
         std::fs::metadata(temp).map_or(-1, |m| m.len() as i64)
     } else {
         -1

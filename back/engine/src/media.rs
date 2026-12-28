@@ -34,16 +34,20 @@ pub(crate) fn planned_height(r: &Request, tools: &dyn Tools, cancel: &Cancel) ->
 /// See `fetch::details`.
 pub(crate) fn details(r: &Request, tools: &dyn Tools, cancel: &Cancel) -> Result<Option<fetch::Details>, Cancelled> {
     let out = ask(r, tools, cancel, commands::details, DETAILS_LIMIT)?;
-    Ok(out.and_then(|out| {
-        jre::split_r(&out).into_iter().rev().find_map(|line| {
-            let (date, author) = line.split_once('\t')?;
-            let date = jre::strip(date);
-            // the answer line: a date or yt-dlp's "NA" before the tab (anything else is noise)
-            let published = fetch::upload_date(Some(date));
-            (published.is_some() || date == "NA")
-                .then(|| fetch::Details { published, author: fetch::author(Some(author)) })
-        })
-    }))
+    Ok(out.and_then(|out| last_answer(&out, details_line)))
+}
+
+/// "date TAB author" with a date or yt-dlp's "NA" before the tab; None for anything else (noise).
+fn details_line(line: &str) -> Option<fetch::Details> {
+    let (date, author) = line.split_once('\t')?;
+    let date = jre::strip(date);
+    let published = fetch::upload_date(Some(date));
+    (published.is_some() || date == "NA").then(|| fetch::Details { published, author: fetch::author(Some(author)) })
+}
+
+/// The answer read from the last line that gives one (None for the others), or None when none does.
+fn last_answer<T>(output: &str, read: impl Fn(&str) -> Option<T>) -> Option<T> {
+    jre::split_r(output).into_iter().rev().find_map(read)
 }
 
 /// A command line of `commands` asking yt-dlp something without downloading.
@@ -114,15 +118,8 @@ fn run_quietly<S: AsRef<OsStr>>(
     match w.stop {
         Some(Stop::Cancelled) => Err(Quiet::Cancelled),
         Some(Stop::TimedOut) => Ok(String::new()),
-        None => {
-            // Java reads it with readLine and joins the lines with '\n'
-            let text = String::from_utf8_lossy(&w.value);
-            Ok(jre::lines(&text).iter().fold(String::new(), |mut all, l| {
-                all.push_str(l);
-                all.push('\n');
-                all
-            }))
-        }
+        // as printed: Java joins readLine's lines with '\n', which reads the same, as its callers split on any break
+        None => Ok(String::from_utf8_lossy(&w.value).into_owned()),
     }
 }
 
@@ -130,14 +127,15 @@ static NUMBER: LazyLock<Regex> = LazyLock::new(|| jre::full(r"\d{1,5}"));
 
 /// The last line that is a whole number ("720"), 0 when none ("NA", errors).
 pub(crate) fn last_number(output: &str) -> u32 {
-    let mut found = 0;
-    for line in jre::split_r(output) {
+    last_answer(output, |line| {
         let t = jre::trim(line);
         if NUMBER.is_match(t) {
-            found = t.parse().unwrap_or(0);
+            t.parse().ok()
+        } else {
+            None
         }
-    }
-    found
+    })
+    .unwrap_or(0)
 }
 
 /// See `fetch::to_playable_mp4`.
@@ -181,14 +179,9 @@ pub(crate) fn to_playable_mp4(file: &Path, ffmpeg: Option<&str>, cancel: &Cancel
         let _ = fs::remove_file(&out); // half-written by the stopped ffmpeg
         return Err(io::Error::new(io::ErrorKind::Interrupted, fetch::CANCELLED));
     }
-    let err = jre::trim(&String::from_utf8_lossy(&w.value)).to_string();
     if w.status.is_some_and(|s| s.success()) && out.exists() {
-        match fs::remove_file(file) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-        }
+        jre::delete_if_exists(file)?;
         return Ok(out);
     }
-    Err(io::Error::other(err))
+    Err(io::Error::other(jre::trim(&String::from_utf8_lossy(&w.value))))
 }

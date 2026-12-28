@@ -14,6 +14,11 @@ import java.util.stream.Stream;
  */
 public interface Tools {
 
+    /** yt-dlp's command name (also the key of its Python in {@link Probe}). */
+    String YT_DLP = "yt-dlp";
+    /** gallery-dl's command name (also the key of its Python in {@link Probe}). */
+    String GALLERY_DL = "gallery-dl";
+
     String ytDlp();
 
     String galleryDl();

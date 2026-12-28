@@ -2,7 +2,7 @@
 //! labels; the notice card's lines; Detalles' text and the row's menu; the quality texts Ajustes and Acciones share.
 //! Pure functions over the front's rows, tested headless.
 
-use crate::{words, Bar, GlyphKind, MenuEntry, Tone};
+use crate::{words, Bar, FooterItem, GlyphKind, MenuEntry, Tone};
 use instatray_engine::{links, Quality};
 use instatray_shared::job::{Filter, Notice, NoticeKind, Row, Status, ALREADY_THERE};
 use instatray_shared::lang::{self, key, t};
@@ -27,7 +27,7 @@ pub enum Action {
 }
 
 impl Action {
-    /// Spanish key.
+    /// Spanish key: what the rows' buttons, their menu and Acciones say.
     pub fn label(self) -> &'static str {
         match self {
             Action::CANCEL => key("Cancelar"),
@@ -153,6 +153,12 @@ pub fn entry(label: &str, checked: bool) -> MenuEntry {
     MenuEntry { label: label.into(), checked, separator: false }
 }
 
+/// A pill menu of `values`, `current` checked: its text (the current one's label) and its entries.
+pub fn choice<T: Copy + PartialEq>(values: &[T], current: T, label: impl Fn(T) -> String) -> (String, Vec<MenuEntry>) {
+    let entries = values.iter().map(|v| entry(&label(*v), *v == current)).collect();
+    (label(current), entries)
+}
+
 /// A menu's separator line.
 pub fn separator() -> MenuEntry {
     MenuEntry { label: "".into(), checked: false, separator: true }
@@ -252,25 +258,23 @@ pub fn remove_question(jobs: &[&Row]) -> crate::Question {
     }
 }
 
+/// The place `delta` steps from `at` among `len` (chips, tabs): around past either end with `wrap`, else stopping
+/// at the ends.
+pub fn step(at: usize, delta: i32, len: usize, wrap: bool) -> usize {
+    let (at, len) = (at as i64, len.max(1) as i64);
+    let to = at + i64::from(delta);
+    (if wrap { to.rem_euclid(len) } else { to.clamp(0, len - 1) }) as usize
+}
+
 /// ← / → on the chips: the filter `delta` chips away, stopping at the ends.
 pub fn chip_step(now: Filter, delta: i32) -> Filter {
-    let at = Filter::VALUES.iter().position(|f| *f == now).unwrap_or(0) as i32;
-    Filter::VALUES[(at + delta).clamp(0, Filter::VALUES.len() as i32 - 1) as usize]
+    let at = Filter::VALUES.iter().position(|f| *f == now).unwrap_or(0);
+    Filter::VALUES[step(at, delta, Filter::VALUES.len(), false)]
 }
 
 /// Rows the Delete key may take out of the list: everything but the download in progress.
 pub fn removable_by_key(j: &Row) -> bool {
     j.status != Status::DOWNLOADING
-}
-
-/// Keeps the end of s (a path's file name) within max characters ("…" + its last max-1).
-pub fn keep_end(s: &str, max: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() <= max {
-        s.to_string()
-    } else {
-        format!("…{}", chars[chars.len() - (max - 1)..].iter().collect::<String>())
-    }
 }
 
 pub fn title(j: &Row) -> String {
@@ -281,9 +285,9 @@ pub fn title(j: &Row) -> String {
     }
 }
 
-/// The grey line, after its mark (✕ of failures, drawn: not in every system font). `queue_position`: 1-based place
-/// among waiting jobs (QUEUED only); `tools_busy`: the queue is on hold while the download tools are being
-/// installed or replaced.
+/// The grey line, after its mark (✓ done, ✕ failed: drawn, not every system font has them). `queue_position`:
+/// 1-based place among waiting jobs (QUEUED only); `tools_busy`: the queue is on hold while the download tools are
+/// being installed or replaced.
 pub fn subtitle(j: &Row, queue_position: usize, now: i64, tools_busy: bool) -> (GlyphKind, String) {
     let site = names::label(&j.link);
     let text = match j.status {
@@ -299,7 +303,7 @@ pub fn subtitle(j: &Row, queue_position: usize, now: i64, tools_busy: bool) -> (
         Status::DONE => {
             let done = if j.message.is(ALREADY_THERE) { t(ALREADY_THERE) } else { t("Listo") };
             let size = if j.bytes >= 0 { format!(" · {}", names::bytes(j.bytes as f64)) } else { String::new() };
-            format!("✓ {done} · {}{size}{}", ago(j.created, now), posted_by(j))
+            return (GlyphKind::Check, format!("{done} · {}{size}{}", ago(j.created, now), posted_by(j)));
         }
         // worded now, in the current language (a reason saved as words by an older version: if a whole entry)
         Status::FAILED => {
@@ -325,11 +329,8 @@ fn posted_by(j: &Row) -> String {
 
 /// "20261220" -> "20/12/2026" (English: "Dec 20, 2026"); anything else as it is.
 fn published_date(yyyymmdd: &str) -> String {
-    match time::parse_yyyymmdd(yyyymmdd) {
-        Some(d) if lang::is_english() => d.strftime("%b %-d, %Y").to_string(),
-        Some(d) => d.strftime("%d/%m/%Y").to_string(),
-        None => yyyymmdd.to_string(),
-    }
+    let fmt = if lang::is_english() { "%b %-d, %Y" } else { "%d/%m/%Y" };
+    time::format_day(yyyymmdd, fmt).unwrap_or_else(|| yyyymmdd.to_string())
 }
 
 fn ago(then: i64, now: i64) -> String {
@@ -358,6 +359,11 @@ pub fn bar_mode(j: &Row) -> Bar {
     }
 }
 
+/// Whether a row has a video picture to ask the back for (Ajustes → Miniaturas): finished, its file still there.
+pub fn has_picture(j: &Row) -> bool {
+    j.status == Status::DONE && !j.missing && !j.files.is_empty()
+}
+
 pub fn tone(j: &Row) -> Tone {
     match j.status {
         Status::DONE if j.missing => Tone::Bad,
@@ -378,9 +384,10 @@ pub fn footer(f: Filter) -> Vec<FooterAction> {
     }
 }
 
-/// A footer action's mark (drawn: ▶ ⏸ ✕ ↻ 🗑 aren't in every system font) and its label.
-pub fn footer_label(a: FooterAction, paused: bool, details_open: bool) -> (GlyphKind, String) {
-    match a {
+/// A footer action's label and mark (drawn: ▶ ⏸ ✕ ↻ 🗑 ▸ ▾ aren't in every system font): before the label, or
+/// after it for Detalles' ▸ / ▾.
+pub fn footer_item(a: FooterAction, paused: bool, details_open: bool) -> FooterItem {
+    let (mark, label) = match a {
         FooterAction::PAUSE if paused => (GlyphKind::Play, t("Reanudar")),
         FooterAction::PAUSE => (GlyphKind::Pause, t("Pausar")),
         FooterAction::CANCEL_ALL => (GlyphKind::Cross, t("Cancelar todas")),
@@ -388,14 +395,18 @@ pub fn footer_label(a: FooterAction, paused: bool, details_open: bool) -> (Glyph
         FooterAction::DELETE_ALL_FAILED => (GlyphKind::Trash, t("Borrar todas")),
         FooterAction::REMOVE_ALL_DONE => (GlyphKind::Trash, t("Quitar todas de la lista")),
         FooterAction::DETAILS => {
-            (GlyphKind::None, format!("{}{}", t("Detalles"), if details_open { " ▾" } else { " ▸" }))
+            let chevron = if details_open { GlyphKind::Chevron } else { GlyphKind::ChevronRight };
+            return FooterItem { label: t("Detalles").into(), mark: chevron, mark_after: true };
         }
-    }
+    };
+    FooterItem { label: label.into(), mark, mark_after: false }
 }
 
-pub fn empty_text(f: Filter) -> String {
+/// What an empty list says; with the watcher off, copying does nothing, so the text points at pasting.
+pub fn empty_text(f: Filter, watching: bool) -> String {
     match f {
-        Filter::ALL => t("Copia el enlace de un video y aparecerá aquí."),
+        Filter::ALL if watching => t("Copia el enlace de un video y aparecerá aquí."),
+        Filter::ALL => t("Pega el enlace de un video para descargarlo."),
         Filter::DOWNLOADING => t("No se está descargando nada."),
         Filter::QUEUED => t("No hay nada en cola."),
         Filter::DONE => t("Todavía no hay descargas listas."),
@@ -471,12 +482,6 @@ mod tests {
         Row { id: 0, link, created: NOW, state: JobState { status, ..JobState::default() } }
     }
 
-    #[test]
-    fn keeps_the_end() {
-        assert_eq!(keep_end("/a/b/video.mp4", 8), "…deo.mp4");
-        assert_eq!(keep_end("video.mp4", 9), "video.mp4");
-    }
-
     fn acts(j: &Row) -> String {
         format!("{:?}/{:?}/{:?}", primary(j), secondary(j), dismiss(j))
     }
@@ -492,7 +497,7 @@ mod tests {
         assert_eq!(acts(&job(Status::CANCELLED)), "Some(OPEN_PAGE)/RETRY/DELETE");
         assert_eq!(acts(&job(Status::DONE)), "Some(OPEN_PAGE)/RETRY/DELETE", "done without files offers the page");
         // every row fills the plain and the icon column (only the downloading row lends the blue one to its bar)
-        for st in Status::ALL {
+        for st in Status::VALUES {
             assert_eq!(primary(&job(st)).is_some(), st != Status::DOWNLOADING, "{st:?}");
         }
         assert!(!removable_by_key(&job(Status::DOWNLOADING)));
@@ -518,7 +523,6 @@ mod tests {
 
     #[test]
     fn texts() {
-        use FooterAction::{CANCEL_ALL, DELETE_ALL_FAILED, DETAILS, PAUSE, REMOVE_ALL_DONE, RETRY_ALL};
         let _l = LANG.lock().unwrap();
         lang::force(false);
         let mut done = job(Status::DONE);
@@ -543,16 +547,16 @@ mod tests {
         let mut d = job(Status::DONE);
         d.created = NOW - 5 * 60_000;
         d.bytes = 12_582_912;
-        assert_eq!(subtitle(&d, 0, NOW, false).1, "✓ Listo · hace 5 min · 12.0 MB");
+        assert_eq!(subtitle(&d, 0, NOW, false), (GlyphKind::Check, "Listo · hace 5 min · 12.0 MB".to_string()));
         d.bytes = -1;
-        assert_eq!(subtitle(&d, 0, NOW, false).1, "✓ Listo · hace 5 min");
+        assert_eq!(subtitle(&d, 0, NOW, false).1, "Listo · hace 5 min");
         d.message = ALREADY_THERE.into();
-        assert_eq!(subtitle(&d, 0, NOW, false).1, "✓ Ya estaba en la carpeta · hace 5 min");
+        assert_eq!(subtitle(&d, 0, NOW, false).1, "Ya estaba en la carpeta · hace 5 min");
         d.message = Message::default();
         d.created = NOW - 20_000;
-        assert_eq!(subtitle(&d, 0, NOW, false).1, "✓ Listo · ahora");
+        assert_eq!(subtitle(&d, 0, NOW, false).1, "Listo · ahora");
         d.created = NOW - 3 * 3_600_000;
-        assert_eq!(subtitle(&d, 0, NOW, false).1, "✓ Listo · hace 3 h");
+        assert_eq!(subtitle(&d, 0, NOW, false).1, "Listo · hace 3 h");
         d.published = "20261220".into();
         d.author = "horse dentist".into();
         assert_eq!(posted_by(&d), " · publicado 20/12/2026 por horse dentist");
@@ -584,14 +588,6 @@ mod tests {
             .collect();
         assert_eq!(tones, [Tone::Normal, Tone::Normal, Tone::Ok, Tone::Bad, Tone::Muted]);
 
-        assert_eq!(footer(Filter::ALL), [PAUSE, DETAILS]);
-        assert_eq!(footer(Filter::DOWNLOADING), [PAUSE, CANCEL_ALL, DETAILS]);
-        assert_eq!(footer(Filter::QUEUED), [PAUSE, CANCEL_ALL, DETAILS]);
-        assert_eq!(footer(Filter::FAILED), [RETRY_ALL, DELETE_ALL_FAILED, DETAILS]);
-        assert_eq!(footer(Filter::DONE), [REMOVE_ALL_DONE, DETAILS]);
-        assert_eq!(empty_text(Filter::ALL), "Copia el enlace de un video y aparecerá aquí.");
-        assert_eq!(empty_text(Filter::FAILED), "No hay descargas fallidas.");
-
         // notices about links the watcher did not download
         let la = Link::new(Site::X, "x:1".into(), "https://x.com/a/status/1".into());
         let lb = Link::new(Site::X, "x:2".into(), "https://x.com/b/status/2".into());
@@ -620,14 +616,38 @@ mod tests {
         assert_eq!(subtitle(&job(Status::QUEUED), 1, NOW, true).1, "YouTube · updating tools…");
         assert_eq!(headline(&done1), "You already downloaded it");
         assert_eq!(notice_action(done1.kind), "Download again");
-        assert_eq!(footer_label(DETAILS, false, false), (GlyphKind::None, "Details ▸".to_string()));
         assert_eq!(published_date("20261220"), "Dec 20, 2026");
         assert_eq!(t(sort_label(Sort::NEWEST)), "Newest");
         lang::force(false);
         assert_eq!(Action::TOP.text(), "Poner primero");
-        assert_eq!(footer_label(PAUSE, true, false), (GlyphKind::Play, "Reanudar".to_string()));
-        assert_eq!(footer_label(PAUSE, false, false).0, GlyphKind::Pause);
         assert_eq!(published_date("x"), "x");
+    }
+
+    #[test]
+    fn footer_texts() {
+        use FooterAction::{CANCEL_ALL, DELETE_ALL_FAILED, DETAILS, PAUSE, REMOVE_ALL_DONE, RETRY_ALL};
+        let _l = LANG.lock().unwrap();
+        lang::force(false);
+        assert_eq!(footer(Filter::ALL), [PAUSE, DETAILS]);
+        assert_eq!(footer(Filter::DOWNLOADING), [PAUSE, CANCEL_ALL, DETAILS]);
+        assert_eq!(footer(Filter::QUEUED), [PAUSE, CANCEL_ALL, DETAILS]);
+        assert_eq!(footer(Filter::FAILED), [RETRY_ALL, DELETE_ALL_FAILED, DETAILS]);
+        assert_eq!(footer(Filter::DONE), [REMOVE_ALL_DONE, DETAILS]);
+        assert_eq!(empty_text(Filter::ALL, true), "Copia el enlace de un video y aparecerá aquí.");
+        assert_eq!(empty_text(Filter::ALL, false), "Pega el enlace de un video para descargarlo.");
+        assert_eq!(empty_text(Filter::FAILED, true), "No hay descargas fallidas.");
+        let resume = footer_item(PAUSE, true, false);
+        assert_eq!((resume.label.as_str(), resume.mark, resume.mark_after), ("Reanudar", GlyphKind::Play, false));
+        assert_eq!(footer_item(PAUSE, false, false).mark, GlyphKind::Pause);
+        // Detalles' ▸ / ▾ after its label
+        lang::force(true);
+        let details = footer_item(DETAILS, false, false);
+        assert_eq!(
+            (details.label.as_str(), details.mark, details.mark_after),
+            ("Details", GlyphKind::ChevronRight, true)
+        );
+        assert_eq!(footer_item(DETAILS, false, true).mark, GlyphKind::Chevron);
+        lang::force(false);
     }
 
     #[test]
@@ -654,6 +674,19 @@ mod tests {
         assert_eq!(bar_mode(&job(Status::DOWNLOADING)), Bar::Indeterminate);
         assert_eq!(bar_mode(&job(Status::QUEUED)), Bar::None);
         assert_eq!(bar_mode(&job(Status::DONE)), Bar::None);
+    }
+
+    #[test]
+    fn pictures_only_of_files_there() {
+        let mut done = job(Status::DONE);
+        assert!(!has_picture(&done), "no file");
+        done.files = vec!["/v/a.mp4".into()];
+        assert!(has_picture(&done));
+        done.missing = true;
+        assert!(!has_picture(&done));
+        let mut failed = job(Status::FAILED);
+        failed.files = vec!["/v/a.mp4".into()];
+        assert!(!has_picture(&failed));
     }
 
     #[test]
@@ -699,6 +732,20 @@ mod tests {
         assert_eq!(quality_text(Quality::P2160), "2160p (4K)");
         assert_eq!(quality_text(Quality::P720), "720p");
         assert_eq!((height_text(1080), height_text(0)), ("1080p".to_string(), "No se pudo leer".to_string()));
+    }
+
+    #[test]
+    fn choices() {
+        let (text, entries) = choice(&[1, 2, 3], 2, |n| format!("{n} s"));
+        assert_eq!(text, "2 s");
+        let shown: Vec<(&str, bool)> = entries.iter().map(|e| (e.label.as_str(), e.checked)).collect();
+        assert_eq!(shown, [("1 s", false), ("2 s", true), ("3 s", false)]);
+    }
+
+    #[test]
+    fn steps() {
+        assert_eq!((step(0, 1, 3, true), step(2, 1, 3, true), step(0, -1, 3, true)), (1, 0, 2), "around");
+        assert_eq!((step(0, -1, 3, false), step(2, 1, 3, false), step(1, 5, 3, false)), (0, 2, 2), "stops");
     }
 
     #[test]

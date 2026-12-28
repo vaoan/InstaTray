@@ -1,12 +1,13 @@
-//! "Acciones" of one download: watch it, whether its file is still where it was
+//! "Acciones" of one download: watch it, copy its link, whether its file is still where it was
 //! saved, its sound, its quality against Ajustes and the site today, and — when the file is there and the quality
 //! differs — delete it and download it again. What it says is `actions_view.rs`; actions.slint paints it.
 
 use crate::actions_view as av;
+use crate::frame::fit;
 use crate::frame::{self, on_yes, Sheet};
 use crate::remote::Remote;
+use crate::view::{self, Action};
 use crate::ActionsWindow;
-use crate::{placement, view};
 use instatray_shared::job::Row;
 use instatray_shared::lang::t;
 use instatray_shared::names;
@@ -24,6 +25,8 @@ struct State {
     /// The last "Extraer", None until it answers.
     sound: Option<AudioResult>,
     extracting: bool,
+    /// "Copiar enlace" was pressed: the button says "Copiado".
+    copied: bool,
     /// Counts the downloads shown: answers about an earlier one are dropped.
     generation: u64,
 }
@@ -31,7 +34,7 @@ struct State {
 impl State {
     /// What is known of a download just shown: nothing yet.
     fn new(job: Row, generation: u64) -> State {
-        State { job, shown: None, sound: None, extracting: false, generation }
+        State { job, shown: None, sound: None, extracting: false, copied: false, generation }
     }
 }
 
@@ -82,11 +85,17 @@ impl Actions {
                 a.remote.reveal(&f.to_string_lossy());
             }
         });
+        on!(self, on_copy_link, |a| {
+            let url = a.st.borrow().job.link.url.clone();
+            a.remote.copy(&url);
+            a.st.borrow_mut().copied = true;
+            a.render();
+        });
         on!(self, on_extract, |a| a.extract());
         on!(self, on_redownload, |a| a.redownload());
         on!(self, on_delete_file, |a| a.delete_file());
-        on!(self, on_confirm_answered, |a, yes| a.sheet.answered(&a.ui, &a, yes));
-        on!(self, on_refit, |a| a.fit());
+        on!(self, state on_answered, |a, yes| a.sheet.answered(&a.ui, &a, yes));
+        on!(self, state on_refit, |a| fit(&a.ui));
         close_with!(self, CloseRequestResponse::HideWindow);
     }
 
@@ -110,7 +119,7 @@ impl Actions {
             return;
         }
         self.ui.invoke_focus_keys();
-        self.fit();
+        fit(&self.ui);
     }
 
     /// The answers come twice: the file first, then what the site offers today.
@@ -124,7 +133,7 @@ impl Actions {
                 if a.st.borrow().generation == generation {
                     a.st.borrow_mut().shown = Some(i);
                     a.render();
-                    a.fit();
+                    fit(&a.ui);
                 }
             });
         });
@@ -149,7 +158,11 @@ impl Actions {
         let ui = &self.ui;
         ui.set_video_title(view::title(j).into());
         ui.set_site_text(names::label(&j.link).into());
-        ui.set_reveal_text(view::Action::REVEAL.text().into());
+        ui.set_link_url(j.link.url.clone().into());
+        ui.set_copy_text(if st.copied { t("Copiado") } else { t("Copiar enlace") }.into());
+        ui.set_watch_text(Action::PLAY.text().into());
+        ui.set_reveal_text(Action::REVEAL.text().into());
+        ui.set_delete_text(Action::DELETE_FILE.text().into());
         let file = av::file_view(i, finished);
         ui.set_file_state(file.state.into());
         ui.set_file_path(file.path.into());
@@ -194,18 +207,18 @@ impl Actions {
                 if a.st.borrow().generation != generation {
                     return;
                 }
-                if r.outcome == AudioOutcome::ALREADY_THERE {
-                    if let Some(f) = &r.file {
-                        a.remote.reveal(&f.to_string_lossy());
-                    }
+                if let Some(f) =
+                    r.as_ref().filter(|r| r.outcome == AudioOutcome::ALREADY_THERE).and_then(|r| r.file.as_ref())
+                {
+                    a.remote.reveal(&f.to_string_lossy());
                 }
                 {
                     let mut st = a.st.borrow_mut();
                     st.extracting = false;
-                    st.sound = Some(r);
+                    st.sound = r; // None (the back failed): as before the first try, "Extraer" again
                 }
                 a.render();
-                a.fit();
+                fit(&a.ui);
             });
         });
     }
@@ -242,15 +255,5 @@ impl Actions {
             a.inspect();
         });
         self.sheet.ask(&self.ui, question, false, answer); // Enter answers No
-    }
-
-    /// As tall as its content, never taller than the screen (then it scrolls).
-    fn fit(&self) {
-        placement::fit_shown(
-            &self.ui,
-            self.ui.get_fit_height(),
-            self.ui.get_fit_width(),
-            ActionsWindow::set_height_cap,
-        );
     }
 }

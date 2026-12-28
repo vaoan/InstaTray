@@ -8,9 +8,9 @@ mkdir -p build
 
 # Rust (back/): the back (menu-bar item, clipboard, queue, downloads), the window (the front) and the icon renderer.
 # No Java: the engine's Java library (core/) is only published for Unichat (pom.xml, JitPack), test.sh tests it.
-. back/cargo-env.sh # CARGO, PATH, windows_target
+. back/cargo-env.sh # CARGO (only to know there is one), PATH, windows_target
 [ -n "$CARGO" ] || { echo "No cargo: install rustup (https://rustup.rs)"; exit 1; }
-(cd back && "$CARGO" build -q --release -p instatray -p instatray-window -p instatray-icon)
+(cd back && cargo build -q --release -p instatray -p instatray-window -p instatray-icon)
 REL=back/target/release
 
 # Icon: render PNGs (instatray-icon), pack with iconutil
@@ -30,14 +30,15 @@ else
 fi
 cp build/InstaTray.icns "$APP/Resources/"
 
-# Launcher checks/installs the requirements (Homebrew, then common.sh's TOOLS) and starts the back detached
+# Launcher: offers Homebrew's installer (setup.command) when it is missing, else starts the back detached (the back
+# installs the tools)
 cp src/launcher.sh "$APP/MacOS/InstaTray"
 cp src/setup.command "$APP/Resources/setup.command"
 cp src/common.sh "$APP/Resources/common.sh" # sourced by both
 chmod +x "$APP/MacOS/InstaTray" "$APP/Resources/setup.command"
 
-# The bundle's version is the back's (back/app/Cargo.toml)
-VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' back/app/Cargo.toml | head -1)
+# The bundle's version is the app's ([workspace.package] in back/Cargo.toml)
+VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' back/Cargo.toml | head -1)
 cat > "$APP/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -81,7 +82,7 @@ if [ -L "$LINK" ] || [ ! -e "$LINK" ]; then
   ln -sfn "$INSTALLED" "$LINK"
   echo "Shortcut: $LINK"
 fi
-touch InstaTray.app # refresh Finder icon cache
+touch "$INSTALLED" # refresh Finder's icon cache
 
 # Windows package, zipped. At the top only "Install InstaTray.cmd" (user asked: obvious what to click, and no
 # .ps1 files, which nobody knows how to open); the two programs, the .ico and the uninstaller go in files/. Names in English (user asked).
@@ -99,7 +100,7 @@ windows_cmd() { cat windows/header.cmd windows/common.ps1 "$1" | awk '{ sub(/\r$
 windows_cmd windows/install.ps1 "$WIN/Install InstaTray.cmd"
 windows_cmd windows/uninstall.ps1 "$WIN/files/Uninstall InstaTray.cmd"
 # the back and the window for Windows, cross-built (mingw-w64 from Homebrew links them); names as install.ps1 expects
-(cd back && "$CARGO" build -q --release -p instatray -p instatray-window --target x86_64-pc-windows-gnu)
+(cd back && cargo build -q --release -p instatray -p instatray-window --target x86_64-pc-windows-gnu)
 WREL=back/target/x86_64-pc-windows-gnu/release
 cp "$WREL/instatray-back.exe" "$WIN/files/InstaTray.exe"
 cp "$WREL/instatray-window.exe" "$WIN/files/InstaTrayWindow.exe" # frontlink.rs WINDOW_EXE_WINDOWS

@@ -1,41 +1,37 @@
-// "Acciones" of one download: watch it, whether the file is still where it was saved, its sound, its quality against
+// "Acciones" of one download: watch it, copy its link, whether the file is still where it was saved, its sound, its quality against
 // Ajustes and what the site offers today, and "Borrar y volver a bajar". Same layout as Ajustes. Everything it shows
 // is set by actions.rs; every click is a callback there.
 
-import { Theme, Fonts } from "theme.slint";
+import { Theme } from "theme.slint";
 import { GlyphKind } from "glyph.slint";
 import { PillButton } from "widgets.slint";
-import { Header, Card, Option, Value, FormPage } from "form.slint";
-import { WindowFrame, Question } from "confirm.slint";
+import {
+    Header,
+    Card,
+    Option,
+    OptionButton,
+    Value,
+    FormPage,
+    FormWindow,
+} from "form.slint";
+import { WindowFrame } from "confirm.slint";
 
-export component ActionsWindow inherits Window {
+export component ActionsWindow inherits FormWindow {
     title: @tr("Acciones");
-    icon: app-icon;
-    background: Theme.c.window;
-    default-font-size: Fonts.base;
     min-width: 520px;
     min-height: 240px;
-    // the width it is made for, and what its page needs
-    out property <length> fit-width: 614px;
-    out property <length> fit-height: content.fit-height;
-    in property <image> app-icon;
-    // as tall as its content (fit-height), capped at the screen: placement.rs sets the cap, and the window is fitted
-    // again (refit) whenever the content's height changes
-    in property <length> height-cap: 100000px;
-    preferred-width: fit-width;
-    preferred-height: min(fit-height, height-cap);
-    in property <bool> confirm-open;
-    in property <Question> confirm-question;
-    in property <bool> confirm-yes-default;
-    callback confirm-answered(bool);
-    callback close-window();
-    callback refit();
-    changed fit-height => { root.refit(); }
-    public function focus-keys() { frame.focus-keys(); }
+    fit-width: 614px;
+    fit-height: content.fit-height;
 
     in property <string> video-title;
     in property <string> site-text;
+    // the page the video came from, and its button ("Copiar enlace", then "Copiado")
+    in property <string> link-url;
+    in property <string> copy-text;
+    // the buttons say what the rows' buttons and menu say (view.rs's Action)
+    in property <string> watch-text;
     in property <string> reveal-text;
+    in property <string> delete-text;
     // the file is where it was saved: it can be watched and shown in its folder
     in property <bool> file-there;
     in property <string> file-state;
@@ -54,19 +50,15 @@ export component ActionsWindow inherits Window {
     in property <bool> can-redownload;
 
     callback watch();
+    callback copy-link();
     callback reveal();
     callback delete-file();
     callback extract();
     callback redownload();
+    public function focus-keys() { frame.focus-keys(); }
 
     frame := WindowFrame {
         escape-closes: true;
-        sheet-open: root.confirm-open;
-        question: root.confirm-question;
-        yes-default: root.confirm-yes-default;
-        icon: root.app-icon;
-        answered(yes) => { root.confirm-answered(yes); }
-        close => { root.close-window(); }
 
         content := FormPage {
 
@@ -95,13 +87,24 @@ export component ActionsWindow inherits Window {
                         PillButton {
                             description: video-title;
                             width: self.preferred-width + 10px;
-                            text: @tr("Ver");
+                            text: watch-text;
                             glyph: GlyphKind.play;
                             primary: true;
                             enabled: file-there;
                             clicked => { root.watch(); }
                         }
                     }
+                }
+
+                OptionButton {
+                    first: false;
+                    title: @tr("Enlace");
+                    help: link-url;
+                    single-line: true;
+                    help-tip: link-url;
+                    text: copy-text;
+                    control-w: 120px;
+                    clicked => { root.copy-link(); }
                 }
             }
 
@@ -110,20 +113,16 @@ export component ActionsWindow inherits Window {
             }
 
             Card {
-                Option {
+                OptionButton {
                     title: file-state;
                     title-color: file-gone ? Theme.c.bad : Theme.c.text;
                     help: file-path;
                     single-line: true;
                     help-tip: file-tip;
-
-                    PillButton {
-                        description: file-state;
-                        text: @tr("Borrar archivo");
-                        glyph: GlyphKind.trash;
-                        enabled: can-delete;
-                        clicked => { root.delete-file(); }
-                    }
+                    text: delete-text;
+                    glyph: GlyphKind.trash;
+                    enabled: can-delete;
+                    clicked => { root.delete-file(); }
                 }
             }
 
@@ -132,18 +131,14 @@ export component ActionsWindow inherits Window {
             }
 
             Card {
-                Option {
+                OptionButton {
                     title: @tr("Extraer sonido");
                     help: sound-help;
                     help-tip: sound-tip;
-
-                    PillButton {
-                        description: @tr("Extraer sonido");
-                        width: max(self.preferred-width, 70px);
-                        text: @tr("Extraer");
-                        enabled: can-extract;
-                        clicked => { root.extract(); }
-                    }
+                    control-w: 70px;
+                    text: @tr("Extraer");
+                    enabled: can-extract;
+                    clicked => { root.extract(); }
                 }
             }
 
@@ -187,18 +182,14 @@ export component ActionsWindow inherits Window {
             }
 
             Card {
-                Option {
+                OptionButton {
                     title: @tr("Borrar y volver a bajar");
                     help: redownload-help;
-
-                    PillButton {
-                        description: @tr("Borrar y volver a bajar");
-                        text: @tr("Volver a bajar");
-                        glyph: GlyphKind.retry;
-                        primary: true;
-                        enabled: can-redownload;
-                        clicked => { root.redownload(); }
-                    }
+                    text: @tr("Volver a bajar");
+                    glyph: GlyphKind.retry;
+                    primary: true;
+                    enabled: can-redownload;
+                    clicked => { root.redownload(); }
                 }
             }
         }

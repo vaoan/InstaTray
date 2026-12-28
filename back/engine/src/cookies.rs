@@ -20,7 +20,7 @@ pub fn find(cookies_dir: &Path, site: Site) -> Option<PathBuf> {
     if let Some(p) = files.iter().find(|p| site.matches_cookie_file(&lower_name(p))) {
         return Some(p.clone());
     }
-    general_export(&files, Site::values(), site.domains())
+    general_export(&files, Site::named(), site.domains())
 }
 
 /// Cookies for a domain (catch-all sites): the newest *cookie*.txt whose name mentions the domain (nicovideo for

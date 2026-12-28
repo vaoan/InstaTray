@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 /// Hidden folder of hard links for "Ver" (see `playable_path`); emptied on every use.
 pub fn play_dir() -> PathBuf {
-    platform::home().join("Movies").join(".InstaTray-play")
+    platform::play_dir_in(platform::home())
 }
 
 /// Removes the "Ver" link of a video about to be deleted (a link alone keeps the data on disk).
@@ -50,9 +50,7 @@ pub fn open_path(p: &Path) {
 pub fn playable_path(file: &Path) -> PathBuf {
     static LOCK: Mutex<()> = Mutex::new(());
     let _guard = LOCK.lock().unwrap();
-    let home = platform::home();
-    let inside = |d: &str| file.starts_with(home.join(d));
-    if platform::WINDOWS || !(inside("Documents") || inside("Desktop") || inside("Downloads")) {
+    if !platform::needs_play_link(platform::WINDOWS, platform::home(), file) {
         return file.to_path_buf();
     }
     let dir = play_dir();

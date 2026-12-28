@@ -20,8 +20,17 @@ serde_json = { version = "1", features = ["preserve_order"] }
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 # each crate adds the Win32 features it calls
 windows-sys = "0.60"
+# ours
+instatray-engine = { path = "engine" }
+instatray-shared = { path = "shared" }
+instatray-icon = { path = "icon" }
+instatray = { path = "app" }
+
 
 [workspace.package]
+# the app's version (back, window, shared; build.sh puts it in Info.plist, Ajustes → Acerca de shows it); the engine
+# and the icon crate have their own
+version = "2.0.0"
 edition = "2021"
 license = "0BSD"
 # none of these go to crates.io (cargo-deny then accepts the path dependencies between them)

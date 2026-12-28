@@ -6,6 +6,7 @@ use crate::job::{JobRef, Notice};
 use crate::message::Message;
 use crate::replies::AutostartStatus;
 use crate::replies::{AudioResult, CookieRow, Freed, Inspection, Residue};
+use std::path::PathBuf;
 
 /// A callback the back calls once, from any thread.
 pub type Once<T> = Box<dyn FnOnce(T) + Send>;
@@ -22,9 +23,12 @@ pub trait QueueHost: Send + Sync {
     fn queue_snapshot(&self) -> Vec<JobRef>;
     fn finished_snapshot(&self) -> Vec<JobRef>;
     fn tools_busy(&self) -> bool;
-    /// delta: -1 up, 1 down, `i32::MIN` = first.
-    fn move_job(&self, job: &JobRef, delta: i32);
+    /// Moves a waiting row to the top of the queue (next to start).
+    fn to_top(&self, job: &JobRef);
+    /// Stops a running download (the tool is killed, its partial files deleted) or takes a waiting one out of the
+    /// queue; either ends as cancelled.
     fn cancel(&self, job: &JobRef);
+    /// "Cancelar todas": cancels the running download and removes the waiting rows from the list.
     fn cancel_all(&self);
     fn retry(&self, job: &JobRef);
     fn remove(&self, job: &JobRef);
@@ -63,6 +67,8 @@ pub trait QueueHost: Send + Sync {
 pub trait IntakeHost: Send + Sync {
     /// Downloads every link in text (like the clipboard, re-downloads allowed); false when it had none.
     fn submit(&self, text: &str) -> bool;
+    /// The same with what is on the clipboard (text, and the page when it was a rich copy); false: no link there.
+    fn submit_copied(&self) -> bool;
     /// Links the clipboard watcher did not download.
     fn notice(&self) -> Option<Notice>;
     fn accept_notice(&self);
@@ -71,16 +77,20 @@ pub trait IntakeHost: Send + Sync {
     fn copy_to_clipboard_silently(&self, text: &str);
 }
 
+/// Questions about one row's file: Acciones', and the downloads window's thumbnails.
 pub trait ActionsHost: Send + Sync {
-    /// Calls back twice: first with `planned_height` -1 (the file is known), then with the site's answer.
+    /// Calls back twice: first `asking` (the file is known), then with the site's answer.
     fn inspect(&self, job: &JobRef, answer: Many<Inspection>);
     fn extract_audio(&self, job: &JobRef, answer: Once<AudioResult>);
+    /// The picture of the row's video (PNG, `replies::THUMB_W` × `THUMB_H`), or None.
+    fn thumbnail(&self, job: &JobRef, answer: Once<Option<Vec<u8>>>);
 }
 
 pub trait SetupHost: Send + Sync {
     fn cookie_rows(&self, answer: Once<Vec<CookieRow>>);
     fn find_residue(&self, answer: Once<Residue>);
-    fn delete_residue(&self, residue: Residue, answer: Once<Freed>);
+    /// Deletes the files `find_residue` listed that are still residue now.
+    fn delete_residue(&self, files: Vec<PathBuf>, answer: Once<Freed>);
     fn autostart(&self, answer: Once<AutostartStatus>);
     fn set_autostart(&self, on: bool, answer: Once<AutostartStatus>);
     fn missing_tools(&self) -> Vec<String>;

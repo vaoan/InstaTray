@@ -3,8 +3,8 @@
 //! its arguments. An argument is plain text (a file name, a number, a tool's own words: never translated), a path
 //! (shown as `names::path` shows it: "Documentos/…"), or another message (translated too: a failure's reason).
 //!
-//! The back builds them with `Message::new` and a Spanish literal (test/LangTest.java and the window's
-//! `lang_check.rs` find it as they find a `lang::f` one), the channel carries them (`wire::message`), jobs.tsv keeps them (jobline.rs), and
+//! The back builds them with `Message::new` and a Spanish literal (`lang_check.rs` finds it as it finds a
+//! `lang::f` one), the channel carries them (`wire::message`), jobs.tsv keeps them (jobline.rs), and
 //! `text()` words them where they are shown: the window's rows and Ajustes, the back's own notifications and log.
 
 use crate::lang;

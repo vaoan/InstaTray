@@ -8,8 +8,9 @@
 //! - downloads.rs: the window's behaviour; ui/*.slint: its look (theme.slint = Liquid Glass, widgets.slint).
 //! - settings.rs / `settings_view.rs`: Ajustes (behaviour / what it says, tested); actions.rs / `actions_view.rs`: the
 //!   Acciones of a row; form.slint: their cards and rows; placement.rs: where they open, how tall.
-//! - front.rs: the process (connect, show/hide, quit); look.rs: the language; theme.rs: the palettes; frame.rs: what
-//!   every window shares (its look, the choices followed after each state, the yes/no sheet).
+//! - front.rs: the process (connect, show/hide, quit); look.rs: the language; motion.rs: the system's "reduce
+//!   motion"; theme.rs: the palettes; frame.rs: what every window shares (its look, the choices followed after each
+//!   state, the yes/no sheet, Ajustes' and Acciones' height).
 //! - preview.rs: `--preview DIR`, pictures drawn headless.
 
 // the code Slint generates from ui/*.slint (its paths are fully qualified on purpose)
@@ -21,7 +22,16 @@ pub use generated::*;
 
 /// Wires one of a window's callbacks (`on_x`) to its owner, held weakly so the window never keeps it alive:
 /// `on!(self, on_picked, |s, i| s.pick(i))`. The owner has the window in its `ui` field.
+/// `on!(self, state on_x, …)` wires a callback of the window's `WindowState` global (frame.rs).
 macro_rules! on {
+    ($owner:expr, state $set:ident, |$o:ident $(, $a:ident)*| $body:expr) => {{
+        let w = std::rc::Rc::downgrade($owner);
+        crate::frame::Frame::state(&$owner.ui).$set(move |$($a),*| {
+            if let Some($o) = w.upgrade() {
+                $body
+            }
+        });
+    }};
     ($owner:expr, $set:ident, |$o:ident $(, $a:ident)*| $body:expr) => {{
         let w = std::rc::Rc::downgrade($owner);
         $owner.ui.$set(move |$($a),*| {
@@ -79,7 +89,7 @@ macro_rules! window_slot {
 /// runs the owner's `on_close`; the system's request is answered with `response`.
 macro_rules! close_with {
     ($owner:expr, $response:expr) => {{
-        on!($owner, on_close_window, |o| (o.on_close)());
+        on!($owner, state on_close_window, |o| (o.on_close)());
         let w = std::rc::Rc::downgrade($owner);
         $owner.ui.window().on_close_requested(move || {
             if let Some(o) = w.upgrade() {
@@ -98,6 +108,7 @@ pub mod front;
 pub mod glass;
 pub mod look;
 pub mod mirror;
+pub mod motion;
 pub mod pickers;
 pub mod placement;
 pub mod preview;
@@ -111,8 +122,6 @@ pub mod tiles;
 pub mod view;
 pub mod words;
 
-#[cfg(test)]
-mod lang_check;
 #[cfg(test)]
 mod ui_tests;
 

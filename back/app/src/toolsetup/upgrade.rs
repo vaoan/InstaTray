@@ -2,10 +2,11 @@
 //! Ajustes button, without stopping the queue for the slow part.
 
 use super::locate::find_brew;
-use super::{brew_command, find_bin, installing, owned, run_logged, ToolSetup, GALLERY_DL, SITE_TOOLS, YT_DLP};
+use super::{brew_command, find_bin, installing, run_logged, ToolSetup, GALLERY_DL, SITE_TOOLS, YT_DLP};
 use crate::message::Message;
 use crate::platform;
 use crate::prefs;
+use crate::proc;
 use crate::time::now_ms;
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,7 +29,7 @@ impl ToolSetup {
 
     /// Sites change often and old yt-dlp / gallery-dl versions stop working: upgrades both silently once a week
     /// (installing gallery-dl first if it went missing).
-    pub fn upgrade_tools_if_stale(&self) {
+    fn upgrade_tools_if_stale(&self) {
         let since = now_ms() - prefs::upgraded_at();
         if since < i64::try_from(UPGRADE_EVERY.as_millis()).unwrap_or(i64::MAX) {
             return;
@@ -38,7 +39,7 @@ impl ToolSetup {
             if !platform::venv_python(&venv).is_file() {
                 return;
             }
-            if self.pip(&venv, &owned(&SITE_TOOLS), true, &|_| {}) {
+            if self.pip(&venv, &proc::strings(&SITE_TOOLS), true, &|_| {}) {
                 upgraded_now();
             }
             return;
@@ -50,7 +51,7 @@ impl ToolSetup {
         if find_bin(GALLERY_DL).is_none() {
             self.ensure_tools();
         }
-        if self.upgrade_tools(&brew, &owned(&SITE_TOOLS), &|_| {}) {
+        if self.upgrade_tools(&brew, &proc::strings(&SITE_TOOLS), &|_| {}) {
             upgraded_now();
         }
     }
@@ -59,18 +60,18 @@ impl ToolSetup {
     pub(super) fn upgrade_tools(&self, brew: &str, tools: &[String], say: &dyn Fn(Message)) -> bool {
         let names = tools.join(", ");
         say(Message::new("Buscando actualizaciones… (la cola sigue)"));
-        let base = brew_command(brew, &[]);
-        upgrade_steps(&base, tools, &mut |step: Step, cmd: &[String], out: &mut dyn FnMut(&str)| {
-            let at = cmd.iter().position(|c| c == brew).map_or(0, |i| i + 1);
-            let what = cmd[at..].join(" ");
+        upgrade_steps(tools, &mut |step: Step, args: &[String], out: &mut dyn FnMut(&str)| {
+            let mut cmd = brew_command(brew, &[step.verb()]);
+            cmd.extend(args.iter().cloned());
+            let what = step.with(args);
             if step == Step::Fetch {
                 say(Message::new("Bajando actualizaciones de %s… (la cola sigue)").arg(&names));
             }
             if step.holds() {
                 say(installing(true, &names));
-                return self.run_install(cmd, &what);
+                return self.run_install(&cmd, &what);
             }
-            run_logged(cmd, &what, out)
+            run_logged(&cmd, &what, out)
         })
     }
 }
@@ -100,30 +101,27 @@ impl Step {
         }
     }
 
+    /// "verb args…": the command after "brew", for the log.
+    fn with(self, args: &[String]) -> String {
+        std::iter::once(self.verb()).chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" ")
+    }
+
     /// Only "brew upgrade" (which just swaps the files) holds the queue.
     pub(super) fn holds(self) -> bool {
         self == Step::Upgrade
     }
 }
 
-/// How `upgrade_steps` runs each brew command; out receives its output lines.
+/// How `upgrade_steps` runs each brew command (`brew <step's verb> <args>`); out receives its output lines.
 pub(super) type BrewRunner<'a> = dyn FnMut(Step, &[String], &mut dyn FnMut(&str)) -> bool + 'a;
 
 /// Upgrades without stopping the queue for the slow part (a bottle can take many minutes): the index refresh and
 /// the downloads run with the queue going, and it only waits for "brew upgrade", which then just swaps the files.
 /// Nothing outdated: it never waits. Failing to download leaves the tools as they are.
-pub(super) fn upgrade_steps(brew: &[String], tools: &[String], run: &mut BrewRunner) -> bool {
-    let with = |step: Step, args: &[&str], more: &[String]| {
-        let mut c = brew.to_vec();
-        c.push(step.verb().to_string());
-        c.extend(args.iter().map(ToString::to_string));
-        c.extend(more.iter().cloned());
-        c
-    };
-    run(Step::Update, &with(Step::Update, &[], &[]), &mut |_| {}); // a failed refresh can still work from the last index
+pub(super) fn upgrade_steps(tools: &[String], run: &mut BrewRunner) -> bool {
+    run(Step::Update, &[], &mut |_| {}); // a failed refresh can still work from the last index
     let mut outdated = Vec::new();
-    let listed = with(Step::Outdated, &["--quiet", "--formula"], &[]);
-    if !run(Step::Outdated, &listed, &mut |l| outdated.push(l.trim().to_string())) {
+    if !run(Step::Outdated, &proc::strings(&["--quiet", "--formula"]), &mut |l| outdated.push(l.trim().to_string())) {
         return false;
     }
     let stale: Vec<String> = tools.iter().filter(|t| outdated.contains(t)).cloned().collect();
@@ -132,14 +130,13 @@ pub(super) fn upgrade_steps(brew: &[String], tools: &[String], run: &mut BrewRun
     }
     // not "fetch --deps": it also brings build dependencies (llvm, rust… hundreds of MB that upgrade never uses)
     let mut fetch = stale.clone();
-    run(Step::Deps, &with(Step::Deps, &[], &stale), &mut |l| {
+    run(Step::Deps, &stale, &mut |l| {
         let l = l.trim().to_string();
         if outdated.contains(&l) {
             fetch.push(l); // upgrade replaces these too
         }
     });
-    run(Step::Fetch, &with(Step::Fetch, &[], &fetch), &mut |_| {})
-        && run(Step::Upgrade, &with(Step::Upgrade, &[], &stale), &mut |_| {})
+    run(Step::Fetch, &fetch, &mut |_| {}) && run(Step::Upgrade, &stale, &mut |_| {})
 }
 
 #[cfg(test)]
@@ -149,17 +146,16 @@ mod tests {
     /// Ported from `ToolSetupTest`: nothing outdated never holds the queue; fetch brings outdated deps, never --deps.
     #[test]
     fn upgrade_steps_hold_only_for_upgrade() {
-        let brew = vec!["brew".to_string()];
-        let tools: Vec<String> = ["yt-dlp", "ffmpeg"].map(String::from).to_vec();
+        let tools = proc::strings(&["yt-dlp", "ffmpeg"]);
         let mut ran: Vec<(String, bool)> = Vec::new();
-        let ok = upgrade_steps(&brew, &tools, &mut |step: Step, cmd: &[String], out: &mut dyn FnMut(&str)| {
+        let ok = upgrade_steps(&tools, &mut |step: Step, args: &[String], out: &mut dyn FnMut(&str)| {
             let hold = step.holds();
-            let line = cmd.join(" ");
-            if line.contains("outdated") {
+            let line = step.with(args);
+            if step == Step::Outdated {
                 out("yt-dlp");
                 out("python@3.13");
             }
-            if line.contains("deps") {
+            if step == Step::Deps {
                 out("python@3.13");
                 out("deno");
             }
@@ -170,19 +166,13 @@ mod tests {
         let lines: Vec<&str> = ran.iter().map(|(l, _)| l.as_str()).collect();
         assert_eq!(
             lines,
-            [
-                "brew update",
-                "brew outdated --quiet --formula",
-                "brew deps yt-dlp",
-                "brew fetch yt-dlp python@3.13",
-                "brew upgrade yt-dlp"
-            ]
+            ["update", "outdated --quiet --formula", "deps yt-dlp", "fetch yt-dlp python@3.13", "upgrade yt-dlp"]
         );
         assert_eq!(ran.iter().filter(|(_, h)| *h).count(), 1);
         assert!(ran.last().unwrap().1);
 
         let mut held = false;
-        assert!(upgrade_steps(&brew, &tools, &mut |step: Step, _: &[String], _: &mut dyn FnMut(&str)| {
+        assert!(upgrade_steps(&tools, &mut |step: Step, _: &[String], _: &mut dyn FnMut(&str)| {
             held |= step.holds();
             true
         }));

@@ -62,7 +62,7 @@ pattern!(SOURCE_ENTRY, re, r"\{([^{}]*)\}");
 pattern!(ENTRY_URL, re_i, r#"["']?(?:file|src|url)["']?\s*:\s*["']([^"']+)["']"#);
 pattern!(ENTRY_QUALITY, re_i, r#"["']?(?:label|quality|res|height|size)["']?\s*:\s*["']?(\d{3,4})"#);
 // Quality in a <source> attribute (Plyr size="720", res="1080", label="480p").
-pattern!(ATTR_QUALITY, re, r"(\d{3,4})");
+pattern!(ATTR_QUALITY, re, r"\d{3,4}");
 // Files a page lists that are never video (JSON-LD contentUrl also names images, og:video can be a thumbnail).
 pattern!(
     NOT_VIDEO,
@@ -232,13 +232,10 @@ impl PageScan {
         let Some(src) = src(a) else { return };
         let quality = ["size", "res", "label", "data-quality", "data-res", "height"]
             .iter()
-            .filter_map(|k| a.get(*k))
-            .find(|v| ATTR_QUALITY.is_match(v));
+            .find_map(|k| ATTR_QUALITY.find(a.get(*k)?))
+            .map(|m| m.as_str().parse().unwrap_or(0)); // 3 or 4 ASCII digits: always a number
         match (tag, quality, self.video_sources) {
-            ("source", Some(q), Some(list)) => {
-                let n = ATTR_QUALITY.captures(q).and_then(|c| c[1].parse().ok()).unwrap_or(0);
-                self.quality_lists[list].push(Source { raw: src, quality: n });
-            }
+            ("source", Some(quality), Some(list)) => self.quality_lists[list].push(Source { raw: src, quality }),
             _ => self.media(src),
         }
     }

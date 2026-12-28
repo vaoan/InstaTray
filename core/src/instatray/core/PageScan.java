@@ -54,7 +54,7 @@ final class PageScan {
     private static final Pattern ENTRY_QUALITY = Pattern.compile(
             "[\"']?(?:label|quality|res|height|size)[\"']?\\s*:\\s*[\"']?(\\d{3,4})", Pattern.CASE_INSENSITIVE);
     /** Quality in a <source> attribute (Plyr size="720", res="1080", label="480p"). */
-    private static final Pattern ATTR_QUALITY = Pattern.compile("(\\d{3,4})");
+    private static final Pattern ATTR_QUALITY = Pattern.compile("\\d{3,4}");
     /** Files a page lists that are never video (JSON-LD contentUrl also names images, og:video can be a thumbnail). */
     private static final Pattern NOT_VIDEO = Pattern.compile(
             "\\.(?:jpe?g|png|gif|webp|avif|svg|ico|bmp|mp3|m4a|aac|ogg|wav|flac|css|js|json|pdf|vtt|srt)(?:[?#].*)?$",
@@ -156,12 +156,11 @@ final class PageScan {
         if (type.startsWith("audio/") || type.startsWith("image/")) return;
         String src = a.getOrDefault("src", a.get("data-src"));
         if (src == null) return;
-        String quality = Stream.of("size", "res", "label", "data-quality", "data-res", "height")
-                .map(a::get).filter(v -> v != null && ATTR_QUALITY.matcher(v).find()).findFirst().orElse(null);
+        Integer quality = Stream.of("size", "res", "label", "data-quality", "data-res", "height")
+                .map(a::get).filter(v -> v != null).map(ATTR_QUALITY::matcher).filter(Matcher::find)
+                .map(m -> Integer.valueOf(m.group())).findFirst().orElse(null);
         if (tag.equals("source") && quality != null && videoSources != null) {
-            Matcher qm = ATTR_QUALITY.matcher(quality);
-            qm.find();
-            videoSources.add(new Source(src, Integer.parseInt(qm.group(1))));
+            videoSources.add(new Source(src, quality));
         } else {
             media(src);
         }

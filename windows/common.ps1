@@ -16,8 +16,12 @@ $english = Lang-English
 # Msg 'Spanish text' 'English text'
 function Msg($es, $en) { if ($english) { $en } else { $es } }
 
-# Where the app lives, and its two shortcuts (Start menu, and Startup when it opens with Windows)
+# Where the app lives, its files (build.sh names them so in the zip's "files" folder: the back, the window it starts
+# next to itself, the icon), and its two shortcuts (Start menu, and Startup when it opens with Windows)
 $app = Join-Path $env:LOCALAPPDATA 'InstaTray'
+$backExe = 'InstaTray.exe'
+$windowExe = 'InstaTrayWindow.exe'
+$iconFile = 'InstaTray.ico'
 $menuShortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'InstaTray.lnk'
 $startupShortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'InstaTray.lnk'
 
@@ -27,10 +31,11 @@ function Say($text) { Write-Host "InstaTray: $text" }
 # Keeps the console open until Enter (a double-clicked .cmd closes its window when it ends)
 function Wait-Enter { Read-Host (Msg 'Pulsa Enter para cerrar' 'Press Enter to close') | Out-Null }
 
-# Closes the running copy: the back (InstaTray.exe) and its window (InstaTrayWindow.exe), then waits a moment (a
-# stopped program's file can stay locked for a moment).
+# Closes the running copy: the back and its window, then waits a moment (a stopped program's file can stay locked
+# for a moment).
 function Stop-InstaTray {
-    Get-Process -Name 'InstaTray', 'InstaTrayWindow' -ErrorAction SilentlyContinue | Stop-Process -Force
+    $names = @($backExe, $windowExe) | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }
+    Get-Process -Name $names -ErrorAction SilentlyContinue | Stop-Process -Force
     # One-time cleanup from 2026-12-26 (the window was Java until then): an older version's javaw running the jar
     Get-CimInstance Win32_Process -Filter "Name = 'javaw.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -like '*InstaTray.jar*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }

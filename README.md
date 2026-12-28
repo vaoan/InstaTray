@@ -15,8 +15,8 @@ arranca sin ventana, no avisa cuando algo sale bien y reintenta sola lo que fall
 3. Los videos quedan en **`Documentos/Videos`**, o en la carpeta que elijas.
 
 - **Ventana:** una sola, con todas las descargas (ver "La ventana"). Se abre desde el menú de la esfera (*Mostrar ventana*), o con doble clic en la app cuando ya está abierta (no abre otra copia). Nunca se abre sola.
-- **Campo "Pega un enlace…":** pega uno o varios enlaces y pulsa Enter o *Descargar*. Es como copiarlos, pero también vuelve a bajar lo ya descargado y prueba el extractor genérico (video embebido) aunque esa opción esté apagada. Si no encuentra un video compatible, lo dice debajo del campo y el texto se queda ahí para corregirlo.
-- **Enlaces que no se bajan solos:** copiar algo que ya bajaste no lo descarga de nuevo, y lo que ya estaba copiado al abrir InstaTray tampoco se baja. Sin notificaciones: al abrir la ventana, un aviso arriba de los filtros lo dice («Ya lo habías descargado», con el icono de la red y el título del video que ya tienes) y ofrece *Bajar de nuevo* o *Descargar*; la ✕ lo descarta. Si los archivos siguen en la carpeta no se reemplazan y la fila dice "Ya estaba en la carpeta". Bajar un enlace otra vez reemplaza su fila anterior.
+- **Botón *Descargar*:** baja lo que tengas copiado. Si no hay un enlace copiado, abre un cuadro para pegar uno (también con **⌘L**) y aceptar. Es como copiarlo, pero también vuelve a bajar lo ya descargado y prueba el extractor genérico (video embebido) aunque esa opción esté apagada. Si no encuentra un video compatible, el cuadro lo dice y el texto se queda ahí para corregirlo.
+- **Enlaces que no se bajan solos:** copiar algo que ya bajaste no lo descarga de nuevo, y lo que ya estaba copiado al abrir InstaTray tampoco se baja. Sin notificaciones: al abrir la ventana, un aviso debajo de los filtros lo dice («Ya lo habías descargado», con el icono de la red y el título del video que ya tienes) y ofrece *Bajar de nuevo* o *Descargar*; la ✕ lo descarta. Si los archivos siguen en la carpeta no se reemplazan y la fila dice "Ya estaba en la carpeta". Bajar un enlace otra vez reemplaza su fila anterior.
 - **Menú de la esfera:** una línea de estado (qué se está bajando, qué falló o «Listo — copia un enlace de video»); *Vigilar portapapeles*, *Avisar si una descarga falla*, *Descargar enlace
   copiado ahora*, *Mostrar ventana*, *Cerrar interfaz*; *Abrir carpeta de videos*, *Ver registro*; *Salir del todo*. Lo demás (subcarpetas,
   video embebido, pausa) está en Ajustes o en la ventana.
@@ -82,8 +82,7 @@ comandos y los scripts tienen pruebas automáticas, pero si algo falla, mira `%A
 
 Sin descargas, en la barra de menús se ve solo una **flecha de descarga**, como en las demás apps: macOS la pinta blanca sobre una barra oscura y negra sobre una clara. Los demás íconos son baldosas de vidrio estilo **Liquid Glass** (macOS 26): esquinas continuas, luz suave y un
 borde brillante, dibujadas por código en
-`back/icon` (en Rust; antes `AeroIcon.java`, mismos píxeles), sin imágenes externas. Vista previa de los estados:
-`icon-states.png`.
+`back/icon` (en Rust), sin imágenes externas. Vista previa de los estados: `icon-states.png`.
 
 En la barra de menús el ícono lo dibuja un ayudante nativo pequeño (`InstaTrayBar`, en Swift), que ocupa solo lo
 que mide el ícono (22 pt + el espacio que macOS deja entre íconos = 38 pt). El fondo lo maneja y, si se cierra, lo
@@ -92,7 +91,7 @@ vuelve a abrir. En Windows el fondo pone el ícono directamente en el área de n
 
 | Estado | Ícono |
 |---|---|
-| Sin descargas (barra de menús) | Solo la flecha de descarga, sin baldosa. Si falta el ayudante nativo, y en Windows, se ve la baldosa aqua: ahí el sistema no puede adaptar el color |
+| Sin descargas (barra de menús) | Solo la flecha de descarga, sin baldosa. En Windows se ve la baldosa aqua: ahí el sistema no adapta el color de la flecha. En macOS, sin el ayudante nativo (`InstaTrayBar`) no hay ícono en la barra |
 | Proyecto, `.app` y ventanas | **Aqua** con flecha de descarga blanca |
 | Bajando de Instagram | **Multicolor**: amarillo-naranja abajo, morado-azul arriba |
 | Bajando de YouTube | **Roja** pareja, de un solo tono, para no confundirla con Instagram |
@@ -165,7 +164,7 @@ Descargas con un nombre que mencione el sitio (como las exporta la extensión: `
 - Que yt-dlp tenga un extractor no garantiza que funcione: algunos están rotos hasta que yt-dlp los arregla (se actualiza solo cada semana).
 
 **Páginas con video embebido ("Video embebido", opcional, apagado por defecto):**
-- Se activa con **Buscar video embebido en otras páginas** (Ajustes). Para una página suelta no hace falta activarlo: basta pegarla en el campo de la ventana o usar *Descargar enlace copiado ahora* del menú de la esfera. Sirve para estudiar cómo se bajan de forma genérica los videos puestos dentro de una página cualquiera (blogs, noticias, documentación).
+- Se activa con **Buscar video embebido en otras páginas** (Ajustes). Para una página suelta no hace falta activarlo: basta copiarla y pulsar *Descargar* en la ventana, o usar *Descargar enlace copiado ahora* del menú de la esfera. Sirve para estudiar cómo se bajan de forma genérica los videos puestos dentro de una página cualquiera (blogs, noticias, documentación).
 - Si ningún extractor conoce la página, la recibe el **extractor genérico de yt-dlp**, que busca en el HTML: etiquetas `<video>`/`<source>`, manifiestos **HLS** (`.m3u8`) y **DASH** (`.mpd`), metadatos `og:video` y reproductores embebidos conocidos (Vimeo, YouTube, JW Player, Brightcove…). Un enlace directo a `.mp4` o `.m3u8` también sirve.
 - En **Detalles** se ve lo que encontró y cómo lo bajó, por ejemplo: `Encontrado por HTML5MediaEmbed: formato 1, archivo directo por HTTP, …` o `… HLS (fragmentos .ts/.m4s), 1920x1080, 700 MB`, seguido del origen y, en HLS, del número de fragmentos (`Total fragments`). Con videos grandes así se ve si vienen como un solo archivo o en cientos de partes.
 - Como con este modo cualquier página copiada se revisa, **si no tiene video no avisa**: queda en el historial como "No se encontró ningún video en la página".
@@ -173,7 +172,7 @@ Descargas con un nombre que mencione el sitio (como las exporta la extensión: `
 - No hay ajustes especiales para ningún sitio: si el extractor genérico no encuentra el video (reproductores ofuscados, sitios que re-suben obras ajenas), no se baja.
 
 **Código de una página copiado (HTML):**
-- Si copias el **código fuente** de una página (Ver código fuente → Cmd+A → Cmd+C), o una parte de la página con el video dentro, InstaTray lee el HTML y baja el video. Funciona igual al copiar, pegando en el campo de la ventana o con *Descargar enlace copiado ahora*.
+- Si copias el **código fuente** de una página (Ver código fuente → Cmd+A → Cmd+C), o una parte de la página con el video dentro, InstaTray lee el HTML y baja el video. Funciona igual al copiar, con *Descargar* en la ventana o con *Descargar enlace copiado ahora*.
 - Busca, en este orden: lo que la página reproduce (`<video>`/`<source>`, `og:video`, `contentUrl` de JSON-LD, enlaces `.mp4`/`.m3u8`/`.mpd` aunque estén dentro de scripts o sean rutas relativas, atributos como `data-video`/`data-hls-src`, configuraciones de reproductores como JW Player, Video.js o Clappr: `file:`, `hls:`, `videoUrl:`, `sources: […]`) y después los reproductores embebidos (`<iframe>`, también `data-src`). Los reproductores Plyr que envuelven YouTube o Vimeo (`data-plyr-provider` + `data-plyr-embed-id`) se bajan del sitio original. Las rutas relativas se completan con `<base>` o la URL canónica de la página.
 - **Varias calidades del mismo video** (lista `sources` de un reproductor, varios `<source size="720">` dentro de un `<video>`, o archivos como `clip_720p.mp4` y `clip_1080p.mp4`): se baja solo la mejor, y un manifiesto `.m3u8`/`.mpd` es preferido porque trae todas las calidades.
 - Lo que la página reproduce se baja aunque *Buscar video embebido* esté apagado (copiar una página con video ya es pedirlo). Los `<iframe>` solo si los reconoce un extractor real (YouTube, Vimeo…), para no bajar anuncios. Si no encuentra nada, prueba la URL canónica de la página.
@@ -227,6 +226,7 @@ Todas se guardan en `~/Library/Application Support/InstaTray/settings.properties
 | Opción | Por defecto | Qué hace |
 |---|---|---|
 | Tema (*Apariencia*) | Sistema | *Claro*, *Oscuro* o *Sistema* (sigue el modo de macOS o Windows) |
+| Miniaturas (*Apariencia*) | Miniatura | La imagen de cada video descargado en la lista, la misma que muestra Finder (Quick Look; en Windows, un cuadro del video sacado con ffmpeg). *Miniatura*: la imagen con una baldosa pequeña del sitio en la esquina; *Sitio y miniatura*: la baldosa y luego la imagen; *Solo el sitio*: solo la baldosa, como antes. Se piden solo con la ventana abierta y solo las de las filas que se ven; se guardan en la carpeta de estado (`thumbs/`, unas 400 como mucho), así que con la ventana cerrada InstaTray no gasta nada más |
 | Idioma (*Apariencia*) | Sistema | *Español*, *English* o *Sistema* (el primer idioma preferido del sistema: español si es español, si no inglés). Cambia la ventana (también lo que dice cada descarga), Ajustes, el menú y los avisos al momento |
 | Vigilar portapapeles | sí | Pausa o reanuda la detección automática de enlaces |
 | Avisar si una descarga falla | sí | Notificación **solo** cuando algo falla definitivamente. Lo que sale bien nunca notifica |
@@ -266,13 +266,17 @@ eso falla abre el instalador clásico en Terminal.
 
 ## La ventana
 
-Una sola ventana con todo: arriba el campo para pegar enlaces y el botón **Ajustes**; en el medio, una fila por
+Una sola ventana con todo: arriba, en una barra, los filtros con **Descargar** y **Ajustes** (⚙) a su derecha; en el medio, una fila por
 descarga; abajo, una línea con el estado y las acciones. Tiene estilo **Liquid Glass** de macOS 26: barras
 esmeriladas, botones y filtros en forma de píldora con un borde de luz, el azul de acento del sistema y filas con
 selección redondeada. Sigue el **modo claro u oscuro** de macOS y cambia sola si cambias de modo con la ventana
 abierta; en Ajustes → *Tema* puedes dejarla siempre clara o siempre oscura. Las barras de progreso son finas, en degradado celeste→azul, con un destello suave que las recorre, y mientras
 todavía no se sabe el avance («preparando…») un bloque de brillo va y viene. La animación solo corre con la ventana
 abierta y una descarga en curso.
+
+**Miniaturas:** cada descarga terminada muestra la imagen de su video, con la baldosa de su red social en una esquina
+(Ajustes → *Miniaturas* también deja la baldosa y luego la imagen, o solo la baldosa). Las filas sin archivo (en
+cola, fallidas, borradas) muestran la baldosa.
 
 **Filtros:** *Todas*, *Descargando*, *En cola*, *Listas* y *Fallidas*, cada uno con su número (con la búsqueda
 aplicada). Las canceladas cuentan como fallidas.
@@ -306,7 +310,9 @@ por horse dentist».
 
 **Cada fila:** la esfera del color del sitio, el **título del video** (o el enlace si todavía no se conoce), una
 línea gris con el estado y, mientras baja, una barra de progreso. A la derecha, siempre en la misma columna, sus
-botones (el azul es el principal):
+botones (el azul es el principal). Para que la ventana no se llene de azul, el botón principal de cada fila es azul
+claro (texto azul sobre un fondo suave); solo el de la fila seleccionada se pone azul fuerte, porque es el que pulsa
+**Enter**. El único azul fuerte siempre visible es **Descargar**:
 
 | Estado | Botones | Línea gris |
 |---|---|---|
@@ -318,15 +324,17 @@ botones (el azul es el principal):
 | Fallida o cancelada | *Abrir página* · *Reintentar* · 🗑 | ✕ motivo del fallo |
 
 Todas las filas llenan las mismas cuatro columnas (⋯, ícono, azul y normal), así que los botones forman una cuadrícula
-pareja que termina justo en el borde de la ventana, igual que *Descargar* y *Ajustes* arriba; la que está bajando no
+pareja que termina justo en el borde de la ventana; la que está bajando no
 tiene botón azul. Las dos primeras columnas son solo un ícono (al pasar el mouse dicen qué hacen): **⋯** abre
-*Acciones*; ✕ saca de la cola. La 🗑 de una descarga terminada va en dos pasos, y cada uno pregunta antes:
+*Acciones*; ✕ saca de la cola.
+Con la lista vacía (filtro *Todas*, sin búsqueda) la ventana dice qué hacer y ofrece **Pegar enlace**, que abre el
+cuadro para pegarlo; con el portapapeles en pausa no dice «cópialo», porque copiar no haría nada. La 🗑 de una descarga terminada va en dos pasos, y cada uno pregunta antes:
 1. Si el video sigue en la carpeta, **borra el archivo** para siempre (no va a la Papelera; Enter = No). La fila
    se queda, como «El video ya no está en la carpeta».
 2. Otro clic en la 🗑 (o en una fallida o cancelada) **la quita de la lista** (Enter = Sí; no borra nada).
 
 **Acciones** (⋯ en cada fila, o clic derecho → *Acciones…*): una ventana con el estilo de Ajustes que muestra
-- **Video:** *Ver* lo abre y *Mostrar en Finder* lo señala.
+- **Video:** *Ver* lo abre y *Mostrar en Finder* lo señala. Debajo, el **enlace** de donde se bajó y *Copiar enlace* (no dispara otra descarga).
 - **Archivo:** si sigue en la ruta donde se bajó (o si ya no está) y la ruta. **Borrar archivo** lo borra para
   siempre (no va a la Papelera) pero deja la descarga en la lista, que pasa a mostrarse como «El video ya no está
   en la carpeta» con *Reintentar*. Es lo mismo que el primer clic en la 🗑 de la fila. Pide
@@ -374,7 +382,7 @@ en pausa», igual que en el menú de la esfera y en Ajustes) y la carpeta de vid
 - Filtros: son una sola parada de Tab, **← →** cambian de filtro; **⌘1…⌘5** van directo a cada uno.
 - Lista: **↑ ↓** (con **⇧** amplían la selección), **Inicio** / **Fin**, **⌘A** todas, **Enter** = botón azul,
   **⌫** / **Supr** = quitar (pregunta antes); **tecla de menú**, **⇧F10** o **⌘Enter** abren el menú de la fila.
-- **⌘F** va al buscador, **⌘L** al campo del enlace, **⌘,** abre Ajustes, **⌘W** cierra.
+- **⌘F** va al buscador, **⌘L** abre el cuadro para pegar un enlace, **⌘,** abre Ajustes, **⌘W** cierra.
 - Preguntas: **Enter** = el botón azul, **Esc** = No, **Tab** pasa entre No y Sí (sin salir de la pregunta).
 - Ajustes: **⌘1…⌘3** o **Ctrl+Tab** cambian de pestaña (o **← →** sobre las pestañas); la página se desplaza sola
   hasta el control que recibe el foco. Ajustes y Acciones se cierran con **Esc** o **⌘W**.
@@ -397,14 +405,13 @@ En `~/Library/Application Support/InstaTray/`:
 | `downloaded.txt` | Claves ya descargadas: un enlace repetido no se vuelve a bajar solo |
 | `instatray.log` | Registro detallado (menú de la esfera → *Ver registro*) |
 | `front.log` | Errores de la interfaz (la ventana), si los hay |
-| `setup.log` | Lo que el lanzador instaló con Homebrew al abrir la app |
 
 **Cookies:**
 - Por cada sitio se usa el `*cookie*.txt` más reciente de Descargas cuyo nombre menciona el sitio. Si no hay, se usa un export general que tenga cookies de ese sitio.
 - yt-dlp siempre recibe una **copia filtrada** con solo las cookies de ese sitio (un archivo temporal que se borra al terminar la descarga), y el original no se modifica.
 - *Ajustes → Cookies* tiene una fila por red social: muestra qué archivo se usa y, con **Elegir…**, deja indicar otro que esté en cualquier carpeta (**Quitar** vuelve al de Descargas). El archivo elegido gana sobre el de Descargas.
 - Cada fila tiene además un interruptor para **apagar esa red social**, tenga o no cookies: sus enlaces copiados se
-  ignoran (en silencio, solo queda en el registro). Pegar el enlace en el campo de la ventana lo baja igual, porque
+  ignoran (en silencio, solo queda en el registro). Copiarlo y pulsar *Descargar* en la ventana lo baja igual, porque
   ahí lo pides explícitamente. Encendidas por defecto; se guarda como `site.<RED>=off` en `settings.properties`.
 - En Windows, Descargas es la carpeta que Windows tenga configurada (aunque se haya movido a otra unidad), no siempre `C:\Users\<tú>\Downloads`.
 - Cuando un sitio pida sesión, exporta de nuevo **solo las cookies de ese sitio**. No conviene dejar en Descargas un export de todo el navegador.
@@ -413,14 +420,11 @@ En `~/Library/Application Support/InstaTray/`:
 
 InstaTray necesita **Homebrew**, **yt-dlp**, **gallery-dl**, **ffmpeg** y **deno** (Java ya no: la ventana es nativa). No hace falta instalarlos a mano:
 
-- **Al abrir la app**, el lanzador (`Contents/MacOS/InstaTray`) revisa todo **antes** de arrancar el fondo:
-  - Si falta algún paquete, avisa con una notificación ("Instalando lo que falta…"), ejecuta `brew install` y luego abre la app.
-  - Si falla, avisa y muestra `setup.log` en el Finder.
-- **Si falta Homebrew**, pregunta antes de instalar y abre la **Terminal** con el instalador oficial de Homebrew (`setup.command`), porque Homebrew pide tu contraseña de administrador. Al terminar instala los paquetes y vuelve a abrir InstaTray.
-- **Con la app abierta**, si yt-dlp, gallery-dl, ffmpeg o deno desaparecen, los reinstala con Homebrew. Mientras tanto la cola espera.
+- **Al abrir la app**, el lanzador (`Contents/MacOS/InstaTray`) solo revisa que haya Homebrew y arranca el fondo.
+- **Si falta Homebrew**, pregunta antes de instalar y abre la **Terminal** con el instalador oficial de Homebrew (`setup.command`), porque Homebrew pide tu contraseña de administrador. Al terminar vuelve a abrir InstaTray.
+- **El fondo instala lo que falte** al arrancar (`brew install`; la línea de estado del menú dice "Instalando…"), y también si yt-dlp, gallery-dl, ffmpeg o deno desaparecen con la app abierta. Mientras tanto la cola espera. Si falla, avisa con una notificación.
 - **Una vez por semana** actualiza yt-dlp y gallery-dl en silencio, porque los sitios cambian y las versiones viejas dejan de funcionar. Busca y baja la actualización con la cola en marcha; las descargas solo esperan el momento de reemplazar los archivos (la fila dice "actualizando herramientas…"). Si ya están al día, nunca esperan.
-- El registro de instalaciones está en `~/Library/Application Support/InstaTray/setup.log`. Las actualizaciones quedan en `instatray.log`.
-  - Si ves *Cannot install under Rosetta 2 in ARM default prefix*, el lanzador ya fuerza `brew` nativo en Apple Silicon; vuelve a abrir la app tras `./build.sh`.
+- Las instalaciones y actualizaciones quedan en `~/Library/Application Support/InstaTray/instatray.log`.
 
 Para qué sirve cada uno:
 - **`yt-dlp`:** descarga los sitios de video.
@@ -440,9 +444,9 @@ cd ~/Documents/GitHub/InstaTray
 1. Compila en Rust (`back/`, con `cargo build --release`; hace falta [rustup](https://rustup.rs)) el fondo
    (`instatray-back`), la ventana (`instatray-window`) y el dibujante de íconos (`instatray-icon`) para macOS.
 2. Dibuja el ícono con `instatray-icon iconset` y lo empaqueta con `iconutil` en `.icns`.
-3. Arma `InstaTray.app`: en `Contents/MacOS` el lanzador `src/launcher.sh` (revisa e instala requisitos),
-   `instatray-back` e `instatray-window`; en `Resources` el ayudante `InstaTrayBar` (compilado con `swiftc`),
-   `setup.command` (instalador de Homebrew) y el ícono; `Info.plist` con `LSUIElement` (sin ícono en el Dock) e id
+3. Arma `InstaTray.app`: en `Contents/MacOS` el lanzador `src/launcher.sh` (revisa que haya Homebrew y arranca el
+   fondo), `instatray-back` e `instatray-window`; en `Resources` el ayudante `InstaTrayBar` (compilado con `swiftc`),
+   `setup.command` (instalador de Homebrew), `common.sh` (lo que comparten el lanzador y `setup.command`) y el ícono; `Info.plist` con `LSUIElement` (sin ícono en el Dock) e id
    `local.instatray`.
 4. Firma la app con el certificado local «InstaTray Local Signing» si está en el llavero (así macOS recuerda los
    permisos de Descargas y Documentos entre compilaciones); si no, ad-hoc (`codesign -s -`).
@@ -457,12 +461,13 @@ cd ~/Documents/GitHub/InstaTray
 **Pruebas:** `./test.sh` revisa todo de una vez y termina con «ALL OK» o dice qué falló (`FAIL …`):
 - Rust: el formato (`cargo fmt`, y `slint-lsp format` para los `.slint`), clippy estricto (modo *pedantic*, los avisos
   cuentan como error) para macOS y Windows, y las pruebas (`cargo test --workspace`: motor, parte compartida, fondo,
-  íconos y ventana) medidas con `cargo llvm-cov`, que exige un mínimo de líneas cubiertas;
+  íconos y ventana; entre ellas, que cada texto en español tenga su línea en inglés, una sola vez, y que no sobre
+  ninguna: `back/shared/src/lang_check.rs`) medidas con `cargo llvm-cov`, que exige un mínimo de líneas cubiertas;
 - compila el fondo falso del canal (`fake_back`);
 - dependencias: ninguna declarada sin usar (`cargo machete`) y licencias, avisos de seguridad y orígenes
   (`cargo deny`, `back/deny.toml`);
 - con Java 21 (solo para desarrollar): las pruebas del motor en Java (`core/test/`), que la tabla de paridad del motor
-  en Rust coincida con lo que responde el de Java, y `LangTest` (que cada texto tenga su traducción, una sola vez).
+  en Rust coincida con lo que responde el de Java.
 
 Lo que falte (una herramienta, el JDK, el destino de Windows) se salta con `SKIP` y el resto corre igual. Imágenes de la ventana sin abrirla:
 `back/target/debug/instatray-window --preview <carpeta>`. Para probar la ventana sin el fondo real:
@@ -475,7 +480,7 @@ Si el programa está abierto, ciérralo antes de recompilar (*Salir del todo*, o
 ```
 InstaTray/
 ├── build.sh               # compila y arma la .app + acceso directo, y dist/InstaTray-Windows.zip
-├── test.sh                # formato, clippy, pruebas y cobertura de back/, dependencias, core/test/ y LangTest
+├── test.sh                # formato, clippy, pruebas y cobertura de back/, dependencias y core/test/
 ├── PROTOCOL.md            # el canal entre el fondo y la interfaz
 ├── back/                  # todo el programa, en Rust (cargo workspace)
 │   ├── cargo-env.sh       # encuentra cargo (lo usan build.sh y test.sh)
@@ -494,13 +499,12 @@ InstaTray/
 ├── pom.xml + jitpack.yml  # publican solo el motor en JitPack
 ├── src/
 │   ├── InstaTrayBar.swift # ayudante nativo: el ícono y su menú en la barra (build.sh lo compila con swiftc)
-│   ├── launcher.sh        # lanzador del .app: instala lo que falte y arranca el fondo
-│   ├── common.sh          # lo que comparten el lanzador y setup.command (idioma, Homebrew, la lista de requisitos)
-│   └── setup.command      # instalador de Homebrew + requisitos (se abre en Terminal)
-├── icon-states.png        # vista previa de estados (generada con el antiguo AeroIcon.java)
+│   ├── launcher.sh        # lanzador del .app: ofrece instalar Homebrew si falta y arranca el fondo
+│   ├── common.sh          # lo que comparten el lanzador y setup.command (idioma, Homebrew)
+│   └── setup.command      # instalador de Homebrew (se abre en Terminal)
+├── icon-states.png        # vista previa de estados (generada con `instatray-icon sheet DIR`)
 ├── icon-palettes.png      # color de cada sitio (ídem)
-├── lang/en/               # los textos en inglés (español<TAB>inglés), para el fondo y la ventana
-├── test/LangTest.java     # revisa que cada texto en español tenga su línea en inglés
+├── lang/en/               # los textos en inglés (español<TAB>inglés), una tabla por pantalla o parte del fondo
 ├── windows/               # instalador y desinstalador de Windows: build.sh mete cada .ps1 dentro de un .cmd
 ├── build/                 # generado
 ├── dist/                  # generado: InstaTray-Windows.zip
@@ -518,7 +522,7 @@ Lo que reconoce enlaces, elige cookies y baja **un** video con yt-dlp o gallery-
 <dependency>
   <groupId>com.github.vaoan</groupId>
   <artifactId>InstaTray</artifactId>
-  <version>core-1.0.6</version>
+  <version>core-1.0.7</version>
 </dependency>
 ```
 
@@ -563,7 +567,6 @@ puede ver. Al cancelar desde la cola, InstaTray lo borra.
   - **Vimeo y Reddit** exigen sesión incluso para videos públicos: hay que exportar sus cookies (`vimeo.com_cookies.txt`, `www.reddit.com_cookies.txt`).
   - **Tumblr** respondió 403 a los 18 enlaces de prueba de yt-dlp: hoy bloquea a yt-dlp.
 - **Requisitos:**
-  - El lanzador instaló un paquete "faltante" (`deno`, simulado) y arrancó la app.
   - La actualización semanal de yt-dlp corrió sola al abrir.
   - **Sin probar:** el caso sin Homebrew (mostraría un diálogo y abriría la Terminal).
 - **Descargas reales:**

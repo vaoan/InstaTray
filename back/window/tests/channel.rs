@@ -14,6 +14,7 @@ use instatray::prefs::Prefs;
 use instatray::query::Request;
 use instatray::queue::DownloadQueue;
 use instatray::setup::Setup;
+use instatray::thumbs::Thumbs;
 use instatray::toolsetup::ToolSetup;
 use instatray::tray::Ui;
 use instatray_engine::{Link, Quality, Site};
@@ -106,7 +107,7 @@ fn world_with(name: &str, earlier: &[&instatray::job::JobRef]) -> World {
     let back = Back {
         queue: queue.clone(),
         intake,
-        actions: Arc::new(JobFiles::new(prefs.clone(), cookies.clone())),
+        actions: Arc::new(JobFiles::new(prefs.clone(), cookies.clone(), Thumbs::new(dir.join("thumbs")))),
         setup: Arc::new(Setup::new(prefs.clone(), cookies, tools, queue.clone())),
         prefs: prefs.clone(),
     };
@@ -187,18 +188,18 @@ fn the_window_drives_the_back() {
     // a pasted link: the back's intake finds it and queues it (no worker: it waits)
     let nothing = Arc::new(AtomicBool::new(false));
     let n = nothing.clone();
-    r.submit("mira https://www.youtube.com/watch?v=dQw4w9WgXcQ", move || n.store(true, Ordering::SeqCst));
+    r.submit("mira https://www.youtube.com/watch?v=dQw4w9WgXcQ", move |f| n.store(f == Some(false), Ordering::SeqCst));
     shows(&r, "the new row", |r| key_status(r, "yt:dQw4w9WgXcQ") == Some(Status::QUEUED));
     assert!(w.queue.is_queued("yt:dQw4w9WgXcQ"));
     let n = nothing.clone();
-    r.submit("nada que bajar aquí", move || n.store(true, Ordering::SeqCst));
+    r.submit("nada que bajar aquí", move |f| n.store(f == Some(false), Ordering::SeqCst));
     wait_until("nothing found", || nothing.load(Ordering::SeqCst));
 
     // the row's buttons, each a request the queue carries out
-    r.submit("https://www.youtube.com/watch?v=aaaaaaaaaaa", || {});
+    r.submit("https://www.youtube.com/watch?v=aaaaaaaaaaa", |_| {});
     shows(&r, "a second row", |r| r.with_mirror(|m| m.queue.len() == 2));
     let second = id_of(&r, "yt:aaaaaaaaaaa");
-    r.move_to_top(second);
+    r.to_top(second);
     shows(&r, "moved first", |r| r.with_mirror(|m| m.queue.first() == Some(&second)));
     let first = id_of(&r, "yt:dQw4w9WgXcQ");
     r.cancel(first);
@@ -230,10 +231,13 @@ fn the_window_drives_the_back() {
     let g = got.clone();
     r.cookie_rows(move |rows| g.lock().unwrap().push(format!("rows {}", rows.len())));
     let g = got.clone();
-    r.output(first, move |t| g.lock().unwrap().push(format!("output {}", t.len())));
-    wait_until("answers", || got.lock().unwrap().len() == 2);
+    r.output(first, move |t| g.lock().unwrap().push(format!("output {}", t.unwrap_or_default().len())));
+    let g = got.clone();
+    r.thumbnail(first, move |png| g.lock().unwrap().push(format!("thumbnail {}", png.is_some())));
+    wait_until("answers", || got.lock().unwrap().len() == 3);
     let got = got.lock().unwrap().clone();
     assert!(got.contains(&format!("rows {}", Site::named().len())), "{got:?}");
+    assert!(got.contains(&"thumbnail false".to_string()), "a waiting row has no picture: {got:?}");
 
     // Borrar archivo: the file goes, the row stays (as gone)
     let done = id_of(&r, "tt:3");

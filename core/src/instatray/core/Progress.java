@@ -38,7 +38,11 @@ public final class Progress {
      * Returns -1 while the size is unknown ("NA").
      */
     public double update(String data) {
-        String[] f = data.trim().split("\\s+");
+        return fraction(fields(data));
+    }
+
+    /** {@link #update} for a line already split into its fields. */
+    private double fraction(String[] f) {
         if (f.length < 2) return -1;
         try {
             double done = Double.parseDouble(f[0]);
@@ -67,11 +71,10 @@ public final class Progress {
     /** A yt-dlp {@link #PREFIX} line (with the prefix), or null if it isn't one. */
     public Update ytDlp(String line) {
         if (!line.startsWith(PREFIX)) return null;
-        String data = line.substring(PREFIX.length());
-        String[] pf = data.trim().split("\\s+");
+        String[] pf = fields(line.substring(PREFIX.length()));
         String speed = pf.length > 2 && !pf[2].equals("NA") ? formatSpeed(parseOr(pf[2], 0)) : "";
         String eta = pf.length > 3 && !pf[3].equals("NA") ? formatEta((long) parseOr(pf[3], 0)) : "";
-        return new Update(update(data), speed, eta);
+        return new Update(fraction(pf), speed, eta);
     }
 
     /** A gallery-dl progress line, or null if it isn't one. The percentage stays below 100 until the file is saved. */
@@ -97,6 +100,11 @@ public final class Progress {
     public static String formatEta(long seconds) {
         long h = seconds / 3600, m = seconds % 3600 / 60, sec = seconds % 60;
         return h > 0 ? String.format(Locale.ROOT, "%d:%02d:%02d", h, m, sec) : String.format(Locale.ROOT, "%d:%02d", m, sec);
+    }
+
+    /** "downloaded total speed eta" split into its fields. */
+    private static String[] fields(String data) {
+        return data.trim().split("\\s+");
     }
 
     private static double parseOr(String s, double fallback) {

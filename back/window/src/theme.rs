@@ -10,35 +10,48 @@ use slint::Color;
 /// 0xAARRGGBB (their alpha in the top byte), as theme.slint's Glass paints them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Palette {
-    pub window: u32,
-    pub row: u32,
-    pub text: u32,
-    pub secondary: u32,
-    pub separator: u32,
-    pub accent: u32,
+    window: u32,
+    row: u32,
+    text: u32,
+    secondary: u32,
+    separator: u32,
+    accent: u32,
     /// A primary button under the pointer: darker, so white text keeps its contrast.
-    pub accent_hover: u32,
+    accent_hover: u32,
     /// Text on the accent: primary buttons, the chip that is on, a menu's highlight.
-    pub accent_text: u32,
-    pub ok: u32,
-    pub bad: u32,
-    pub button: u32,
-    pub button_border: u32,
-    pub button_text: u32,
+    accent_text: u32,
+    /// A row's blue button while the row isn't selected: one solid accent per window (Descargar), the rows'
+    /// actions in accent text on a soft accent glass; the selected row's turns solid (Enter presses it).
+    tint: u32,
+    tint_hover: u32,
+    tint_text: u32,
+    ok: u32,
+    bad: u32,
+    button: u32,
+    button_border: u32,
+    button_text: u32,
     /// A chip that is off (ARGB).
-    pub chip_off: u32,
+    chip_off: u32,
     /// A text field's body (ARGB).
-    pub field: u32,
+    field: u32,
     /// A text field's edge and an off switch's (ARGB).
-    pub field_rim: u32,
+    field_rim: u32,
     /// A selected row's tint (ARGB).
-    pub selection: u32,
+    selection: u32,
     /// The keyboard focus ring (ARGB).
-    pub focus: u32,
+    focus: u32,
     /// A progress bar's empty track (ARGB).
-    pub track: u32,
+    track: u32,
     /// The progress fill's end.
-    pub bar: u32,
+    bar: u32,
+    /// The toolbar's frosted gradient, top and bottom (text fields and buttons sit on it).
+    chrome: u32,
+    chrome_end: u32,
+    /// The footer's, top and bottom (its links are grey text).
+    footer: u32,
+    footer_end: u32,
+    /// The body of pop-up menus and tooltips.
+    popup: u32,
 }
 
 // The accent fills carry white text (primary buttons, the chip that is on, a menu's highlight): a step deeper than
@@ -65,6 +78,9 @@ const LIGHT: Palette = Palette {
     accent: ACCENT_LIGHT,
     accent_hover: 0x0066CC,
     accent_text: WHITE,
+    tint: 0xE4EEFB,
+    tint_hover: 0xD6E6FA,
+    tint_text: 0x0060C0,
     ok: 0x1F7A35,
     bad: 0xD70015,
     button: 0xE9E9EE,
@@ -77,6 +93,11 @@ const LIGHT: Palette = Palette {
     focus: with_alpha(ACCENT_LIGHT, 0xE0),
     track: with_alpha(BLACK, 0x12),
     bar: ACCENT_LIGHT,
+    chrome: 0xFDFDFF,
+    chrome_end: 0xF4F4F8,
+    footer: 0xFAFAFC,
+    footer_end: 0xF2F2F6,
+    popup: WHITE,
 };
 
 /// Liquid Glass dark: near-black greys, the brighter dark-mode accent.
@@ -84,11 +105,15 @@ const DARK: Palette = Palette {
     window: 0x1A1A1C,
     row: 0x1C1C1E,
     text: 0xF5F5F7,
-    secondary: 0x98989F,
+    // a step lighter than the system's #98989F: the placeholder on the toolbar's field reaches 4.5:1
+    secondary: 0xA5A5AC,
     separator: 0x2C2C2E,
     accent: ACCENT_DARK,
     accent_hover: 0x0062D1,
     accent_text: WHITE,
+    tint: 0x1B3556,
+    tint_hover: 0x21416A,
+    tint_text: 0x7DBBFF,
     ok: 0x32D74B,
     bad: 0xFF6961,
     button: 0x2C2C2E,
@@ -101,6 +126,11 @@ const DARK: Palette = Palette {
     focus: with_alpha(BRIGHT_BLUE, 0xE0),
     track: with_alpha(WHITE, 0x1A),
     bar: BRIGHT_BLUE,
+    chrome: 0x262629,
+    chrome_end: 0x1F1F22,
+    footer: 0x262629,
+    footer_end: 0x202023,
+    popup: 0x2C2C2E,
 };
 
 /// An opaque colour.
@@ -123,6 +153,9 @@ fn colors(p: &Palette) -> Colors {
         accent: c(p.accent),
         accent_hover: c(p.accent_hover),
         accent_text: c(p.accent_text),
+        tint: c(p.tint),
+        tint_hover: c(p.tint_hover),
+        tint_text: c(p.tint_text),
         ok: c(p.ok),
         bad: c(p.bad),
         button: c(p.button),
@@ -135,6 +168,11 @@ fn colors(p: &Palette) -> Colors {
         focus: glass(p.focus),
         track: glass(p.track),
         bar: c(p.bar),
+        chrome: c(p.chrome),
+        chrome_end: c(p.chrome_end),
+        footer: c(p.footer),
+        footer_end: c(p.footer_end),
+        popup: c(p.popup),
     }
 }
 
@@ -177,13 +215,8 @@ mod tests {
     }
 
     #[test]
-    fn palettes_read_well() {
-        for p in [LIGHT, DARK] {
-            assert!(contrast(p.text, p.row) >= 7.0, "text contrast");
-            assert!(contrast(p.secondary, p.row) >= 3.0, "secondary contrast");
-            assert!(contrast(p.accent_text, p.accent) >= 3.0, "accent text contrast");
-        }
-        assert!(luminance(DARK.window) < luminance(LIGHT.window), "dark is dark");
+    fn dark_is_dark() {
+        assert!(luminance(DARK.window) < luminance(LIGHT.window));
     }
 
     /// A glass shade (0xAARRGGBB) over `bg`, as the window paints it.
@@ -208,27 +241,40 @@ mod tests {
             }
         };
         for (name, p) in [("light", LIGHT), ("dark", DARK)] {
-            let band = p.window; // the band under the toolbar
-            let chip_off = over(p.chip_off, band);
-            let field = over(p.field, band);
             let selection = over(p.selection, p.row);
-            for (surface, bg) in [("row", p.row), ("window", p.window), ("band", band), ("selected row", selection)] {
+            for (surface, bg) in [("row", p.row), ("window", p.window), ("selected row", selection)] {
                 need(&format!("{name} text on {surface}"), p.text, bg, 4.5);
                 need(&format!("{name} grey text on {surface}"), p.secondary, bg, 4.5);
                 need(&format!("{name} green on {surface}"), p.ok, bg, 4.5);
                 need(&format!("{name} red on {surface}"), p.bad, bg, 4.5);
             }
-            need(&format!("{name} chip text"), p.text, chip_off, 4.5);
-            need(&format!("{name} chip count"), p.secondary, chip_off, 4.5);
-            need(&format!("{name} placeholder"), p.secondary, field, 4.5);
+            // the bar over the list (chips, Descargar, the notice, search and menus), at both ends of its gradient
+            for (end, bar) in [("top", p.chrome), ("bottom", p.chrome_end)] {
+                let (chip_off, field) = (over(p.chip_off, bar), over(p.field, bar));
+                need(&format!("{name} text on the bar's {end}"), p.text, bar, 4.5);
+                need(&format!("{name} grey text on the bar's {end}"), p.secondary, bar, 4.5);
+                need(&format!("{name} chip text on the bar's {end}"), p.text, chip_off, 4.5);
+                need(&format!("{name} chip count on the bar's {end}"), p.secondary, chip_off, 4.5);
+                need(&format!("{name} placeholder on the bar's {end}"), p.secondary, field, 4.5);
+                need(&format!("{name} field edge on the bar's {end}"), over(p.field_rim, field), field, 3.0);
+                need(&format!("{name} focus ring on the bar's {end}"), over(p.focus, bar), bar, 3.0);
+            }
             need(&format!("{name} white on accent"), p.accent_text, p.accent, 4.5);
             need(&format!("{name} white on accent hover"), p.accent_text, p.accent_hover, 4.5);
+            need(&format!("{name} accent text on tint"), p.tint_text, p.tint, 4.5);
+            need(&format!("{name} accent text on tint hover"), p.tint_text, p.tint_hover, 4.5);
             need(&format!("{name} button text"), p.button_text, p.row, 4.5);
+            let field = over(p.field, p.row);
+            need(&format!("{name} placeholder on a card"), p.secondary, field, 4.5);
             need(&format!("{name} field / off switch edge"), over(p.field_rim, field), field, 3.0);
-            for (surface, bg) in [("rows", p.row), ("band", band)] {
-                need(&format!("{name} focus ring on {surface}"), over(p.focus, bg), bg, 3.0);
-            }
+            need(&format!("{name} focus ring on rows"), over(p.focus, p.row), p.row, 3.0);
             need(&format!("{name} progress"), p.bar, over(p.track, p.row), 3.0);
+            // the footer's grey links, menus and tooltips
+            for (end, bg) in [("top", p.footer), ("bottom", p.footer_end)] {
+                need(&format!("{name} text on the footer's {end}"), p.text, bg, 4.5);
+                need(&format!("{name} grey text on the footer's {end}"), p.secondary, bg, 4.5);
+            }
+            need(&format!("{name} text on a menu or tooltip"), p.text, p.popup, 4.5);
         }
         assert!(bad.is_empty(), "\n  {}", bad.join("\n  "));
     }

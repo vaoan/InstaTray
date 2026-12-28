@@ -113,6 +113,15 @@ pub(crate) fn trim(s: &str) -> &str {
     s.trim_matches(|c: char| c <= ' ')
 }
 
+/// `Files.deleteIfExists`: true when it deleted the file, false when there was none.
+pub(crate) fn delete_if_exists(path: impl AsRef<std::path::Path>) -> io::Result<bool> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// `String.isBlank()`.
 pub(crate) fn is_blank(s: &str) -> bool {
     s.chars().all(is_java_whitespace)

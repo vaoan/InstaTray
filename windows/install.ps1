@@ -1,6 +1,6 @@
 # InstaTray for Windows: installs what the app needs and creates the Start menu shortcut.
-# build.sh puts this script inside "Install InstaTray.cmd" (double-click), after common.ps1 (Msg, Say, $app,
-# Stop-InstaTray…), which runs it: it is never opened as a .ps1. It can be opened again: it updates what is already there.
+# build.sh puts this script inside "Install InstaTray.cmd" (double-click), after common.ps1 (Msg, Say, $app, the
+# file names, Stop-InstaTray…): it is never opened as a .ps1. It can be opened again: it updates what is already there.
 #   Python 3, ffmpeg and deno with winget; yt-dlp and gallery-dl in the app's own Python
 #   environment (%LOCALAPPDATA%\InstaTray\tools), which is where the app looks for them.
 $ErrorActionPreference = 'Stop'
@@ -10,15 +10,28 @@ $venv = Join-Path $app 'tools'
 
 function Quit($code) { Wait-Enter; exit $code }
 
+# Check-Native 'Spanish' 'English': after a program (not a cmdlet: those stop the script by themselves), says what
+# failed and quits when it ended with an error
+function Check-Native($es, $en) {
+    if ($LASTEXITCODE -ne 0) {
+        Say ((Msg $es $en) + " ($LASTEXITCODE)")
+        Quit 1
+    }
+}
+
+# winget's "already installed" and "no newer version" (0x8A150061, 0x8A15002B) are not failures
+$wingetAlreadyThere = @(-1978335135, -1978335189)
 function Winget-Install($id) {
     winget install --id $id -e --silent --disable-interactivity --accept-source-agreements --accept-package-agreements | Out-Host
+    if ($wingetAlreadyThere -contains $LASTEXITCODE) { $global:LASTEXITCODE = 0 }
+    Check-Native "No se pudo instalar $id con winget." "Could not install $id with winget."
 }
 
 function Refresh-Path {
     $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 }
 
-if (-not (Test-Path (Join-Path $here 'InstaTray.exe'))) {
+if (-not (Test-Path (Join-Path $here $backExe))) {
     # opened from inside the zip: Windows only extracts the file that was double-clicked
     Say (Msg 'Primero descomprime el zip: clic derecho sobre el .zip, "Extraer todo", y abre el instalador desde la carpeta extraída.' `
         'Unzip first: right-click the .zip, "Extract All", then open the installer from the extracted folder.')
@@ -62,9 +75,11 @@ if (-not (Test-Path $venvPython)) {
     }
     Say (Msg 'Preparando yt-dlp y gallery-dl…' 'Setting up yt-dlp and gallery-dl…')
     & $python -m venv $venv
+    Check-Native 'No se pudo crear el entorno de Python.' 'Could not create the Python environment.'
 }
 Say (Msg 'Instalando o actualizando yt-dlp y gallery-dl…' 'Installing or updating yt-dlp and gallery-dl…')
 & $venvPython -m pip install --disable-pip-version-check --quiet --upgrade 'yt-dlp[default]' gallery-dl
+Check-Native 'No se pudieron instalar yt-dlp y gallery-dl.' 'Could not install yt-dlp and gallery-dl.'
 
 # ---- ffmpeg and deno
 $links = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'
@@ -78,8 +93,8 @@ foreach ($tool in @(@{ name = 'ffmpeg'; id = 'Gyan.FFmpeg' }, @{ name = 'deno'; 
 # ---- the app and its shortcut
 Say (Msg 'Copiando InstaTray…' 'Copying InstaTray…')
 Stop-InstaTray
-# the back starts the window next to itself (InstaTrayWindow.exe)
-foreach ($file in @('InstaTray.exe', 'InstaTrayWindow.exe', 'InstaTray.ico')) {
+# the back starts the window next to itself
+foreach ($file in @($backExe, $windowExe, $iconFile)) {
     Copy-Item (Join-Path $here $file) $app -Force
 }
 # One-time cleanup from 2026-12-26: what older versions left, the Java window and the Java the back started it with
@@ -87,14 +102,14 @@ foreach ($old in @('InstaTray.jar', 'java.txt')) {
     $p = Join-Path $app $old
     if (Test-Path $p) { Remove-Item $p -Force }
 }
-$exe = Join-Path $app 'InstaTray.exe'
+$exe = Join-Path $app $backExe
 
 $shell = New-Object -ComObject WScript.Shell
 function Make-Shortcut($path) {
     $s = $shell.CreateShortcut($path)
     $s.TargetPath = $exe
     $s.WorkingDirectory = $app
-    $s.IconLocation = Join-Path $app 'InstaTray.ico'
+    $s.IconLocation = Join-Path $app $iconFile
     $s.Description = Msg 'InstaTray: descarga los videos que copias' 'InstaTray: downloads the videos you copy'
     $s.Save()
 }

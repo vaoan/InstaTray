@@ -3,6 +3,11 @@
 
 use std::path::Path;
 
+/// yt-dlp's command name (also the key of its Python in `Probe`).
+pub const YT_DLP: &str = "yt-dlp";
+/// gallery-dl's command name (also the key of its Python in `Probe`).
+pub const GALLERY_DL: &str = "gallery-dl";
+
 pub trait Tools {
     fn yt_dlp(&self) -> Option<String>;
 

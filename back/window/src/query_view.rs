@@ -31,7 +31,7 @@ fn summary(p: &Parsed, shown: usize, total: usize) -> String {
         Some(Since::Week) => parts.push(t("últimos 7 días")),
         Some(Since::Month) => parts.push(t("últimos 30 días")),
         Some(Since::Year) => parts.push(t("último año")),
-        Some(Since::All) | None => {}
+        None => {}
     }
     if p.missing {
         parts.push(t("video borrado"));

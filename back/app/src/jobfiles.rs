@@ -1,17 +1,18 @@
-//! The Acciones window's questions about one download's file (`ActionsHost`), each on a thread of its own.
+//! The questions about one download's file (`ActionsHost`: Acciones', the downloads window's thumbnails), each on
+//! a thread of its own.
 //! (Port of JobFiles.java.)
 
 use crate::audio;
 use crate::cookiefiles::CookieFiles;
 use crate::hosts::{answer, ActionsHost, Many, Once};
-use crate::job::JobRef;
+use crate::job::{self, JobRef};
 use crate::names;
 use crate::prefs::{BackPrefs, Prefs};
 use crate::replies::{AudioResult, Inspection};
+use crate::thumbs::Thumbs;
 use crate::toolsetup;
 use instatray_engine::fetch;
 use instatray_engine::Cancel;
-use instatray_engine::Engine;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,11 +22,12 @@ const PLANNED_TIMEOUT: Duration = Duration::from_secs(60);
 pub struct JobFiles {
     prefs: Arc<Prefs>,
     cookies: Arc<CookieFiles>,
+    thumbs: Arc<Thumbs>,
 }
 
 impl JobFiles {
-    pub fn new(prefs: Arc<Prefs>, cookies: Arc<CookieFiles>) -> JobFiles {
-        JobFiles { prefs, cookies }
+    pub fn new(prefs: Arc<Prefs>, cookies: Arc<CookieFiles>, thumbs: Thumbs) -> JobFiles {
+        JobFiles { prefs, cookies, thumbs: Arc::new(thumbs) }
     }
 }
 
@@ -39,7 +41,7 @@ impl ActionsHost for JobFiles {
                 let file = job.first_file();
                 let exists = file.as_ref().is_some_and(|f| f.is_file());
                 let paths = toolsetup::locate();
-                let original = site.engine() == Engine::GALLERY_DL;
+                let original = job::keeps_originals(site);
                 let setting = prefs.quality_for(site);
                 let own_setting = prefs.site_quality(site).is_some();
                 let file_height = match (&file, exists) {
@@ -54,7 +56,7 @@ impl ActionsHost for JobFiles {
                     file_height,
                     setting,
                     own_setting,
-                    planned_height: if original { 0 } else { -1 },
+                    planned_height: if original { 0 } else { Inspection::ASKING },
                     original,
                 };
                 answer(first.clone());
@@ -93,6 +95,17 @@ impl ActionsHost for JobFiles {
                     result.tried
                 ));
                 result
+            },
+            to,
+        );
+    }
+
+    fn thumbnail(&self, job: &JobRef, to: Once<Option<Vec<u8>>>) {
+        let (job, thumbs) = (job.clone(), self.thumbs.clone());
+        answer(
+            move || {
+                let file = job.first_file()?;
+                thumbs.of(&file, toolsetup::locate().ffmpeg.as_deref(), &toolsetup::tool_environment())
             },
             to,
         );

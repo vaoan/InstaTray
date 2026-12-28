@@ -1,5 +1,5 @@
-//! Base64 (standard alphabet, padded): PowerShell's -`EncodedCommand`, the icon PNGs sent to the macOS helper and
-//! the clipboard it sends back.
+//! Base64 (standard alphabet, padded): the thumbnails on the channel (`wire::thumbnail`); in the back, PowerShell's
+//! -`EncodedCommand`, the icon PNGs sent to the macOS helper and the clipboard it sends back.
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 

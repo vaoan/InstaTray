@@ -1,5 +1,6 @@
-# Sourced by build.sh and test.sh: CARGO = the cargo to run ("" when there is none), its folder first on PATH
-# (rustup's cargo finds rustc next to it), then ~/.cargo/bin (slint-lsp, cargo-llvm-cov, cargo-deny, cargo-machete).
+# Sourced by build.sh and test.sh: CARGO = the cargo found ("" when there is none); its folder goes first on PATH
+# (rustup's cargo finds rustc next to it; both scripts then just say `cargo`), then ~/.cargo/bin (slint-lsp,
+# cargo-llvm-cov, cargo-deny, cargo-machete).
 # An app or a shell started outside a login shell may not have rustup's folder on PATH: Homebrew's rustup is tried.
 CARGO="$(command -v cargo || true)"
 if [ -z "$CARGO" ] && [ -x /opt/homebrew/opt/rustup/bin/cargo ]; then

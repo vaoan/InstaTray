@@ -83,7 +83,11 @@ impl Progress {
     /// back to back (`on_line` counts them); the video gets 90% of the bar since it is by far the larger one.
     /// Returns -1 while the size is unknown ("NA").
     pub fn update(&mut self, data: &str) -> f64 {
-        let f = fields(data);
+        self.fraction(&fields(data))
+    }
+
+    /// `update` for a line already split into its fields.
+    fn fraction(&mut self, f: &[&str]) -> f64 {
         if f.len() < 2 {
             return -1.0;
         }
@@ -133,7 +137,7 @@ impl Progress {
             Some(s) if *s != "NA" => format_eta(parse_or(s, 0.0) as i64),
             _ => String::new(),
         };
-        Some(Update::new(self.update(data), speed, eta))
+        Some(Update::new(self.fraction(&pf), speed, eta))
     }
 }
 

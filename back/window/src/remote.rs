@@ -69,12 +69,9 @@ fn sent_prefs(remote: Weak<Remote>) -> Prefs {
     prefs
 }
 
-/// The back's choices from a state's "prefs": every value at once, not sent back. "watching" is never in the back's
-/// file (every start watches), but every state says it.
+/// The back's choices from a state's "prefs": every value at once, not sent back.
 fn reload(prefs: &Prefs, p: &Props) {
-    let mut v = prefs::read(p);
-    v.watching = prefs::value::flag(p.get(key::WATCHING).map(String::as_str)).unwrap_or(true);
-    prefs.replace(v);
+    prefs.replace(prefs::read(p));
 }
 
 impl Remote {
@@ -255,12 +252,28 @@ impl Remote {
         }
     }
 
-    /// One reply, read with `read`, to `answer` on the UI thread.
-    fn ask_once<T: 'static>(&self, op: Op, fields: Obj, read: fn(&Obj) -> T, answer: impl FnOnce(T) + Send + 'static) {
+    /// One reply, read with `read`, to `answer` on the UI thread; None when the back answered an error (logged by
+    /// `ask`), never a value read from the error.
+    fn ask_once<T: 'static>(
+        &self,
+        op: Op,
+        fields: Obj,
+        read: fn(&Obj) -> T,
+        answer: impl FnOnce(Option<T>) + Send + 'static,
+    ) {
         let mut a = Some(answer);
         self.ask(op, fields, false, move |m| {
             if let Some(a) = a.take() {
-                a(read(&m));
+                a(wire::read_error(&m).is_none().then(|| read(&m)));
+            }
+        });
+    }
+
+    /// `ask_once` for an answer only worth showing when there is one: nothing happens after an error.
+    fn ask_value<T: 'static>(&self, op: Op, fields: Obj, read: fn(&Obj) -> T, answer: impl FnOnce(T) + Send + 'static) {
+        self.ask_once(op, fields, read, |v| {
+            if let Some(v) = v {
+                answer(v);
             }
         });
     }
@@ -372,8 +385,8 @@ impl Remote {
     // ---------------------------------------------------------------- the list (QueueHost)
 
     /// First in the queue.
-    pub fn move_to_top(self: &Arc<Self>, job: u64) {
-        self.act(Op::Move, wire::move_to_top(job));
+    pub fn to_top(self: &Arc<Self>, job: u64) {
+        self.act(Op::Top, wire::job_ref(job));
     }
 
     pub fn cancel(self: &Arc<Self>, job: u64) {
@@ -432,16 +445,28 @@ impl Remote {
         self.send(Op::OpenFolder, Obj::new());
     }
 
-    /// The tool output of a row, for Detalles (asked only while Detalles shows it).
-    pub fn output(&self, job: u64, answer: impl FnOnce(String) + Send + 'static) {
+    /// The tool output of a row, for Detalles (asked only while Detalles shows it); None after an error.
+    pub fn output(&self, job: u64, answer: impl FnOnce(Option<String>) + Send + 'static) {
         self.ask_once(Op::Output, wire::job_ref(job), wire::read_text, answer);
+    }
+
+    /// The picture of a row's video (PNG); None: it has none (or the back answered an error).
+    pub fn thumbnail(&self, job: u64, answer: impl FnOnce(Option<Vec<u8>>) + Send + 'static) {
+        self.ask_once(Op::Thumbnail, wire::job_ref(job), wire::read_thumbnail, |png| answer(png.flatten()));
     }
 
     // ---------------------------------------------------------------- links coming in (IntakeHost)
 
-    /// Downloads every link in text (re-downloads allowed); `on_nothing_found` when the back found no link in it.
-    pub fn submit(self: &Arc<Self>, text: &str, on_nothing_found: impl FnOnce() + Send + 'static) {
-        self.ask_once(Op::Submit, wire::text(text), wire::read_found, |found| {
+    /// Downloads every link in text (re-downloads allowed); `answer`: whether the back found a link in it (None:
+    /// it answered an error).
+    pub fn submit(self: &Arc<Self>, text: &str, answer: impl FnOnce(Option<bool>) + Send + 'static) {
+        self.ask_once(Op::Submit, wire::text(text), wire::read_found, answer);
+        self.refresh();
+    }
+
+    /// The same with what is on the clipboard (the back reads it); `on_nothing_found` when nothing there was a link.
+    pub fn submit_copied(self: &Arc<Self>, on_nothing_found: impl FnOnce() + Send + 'static) {
+        self.ask_value(Op::SubmitCopied, Obj::new(), wire::read_found, |found| {
             if !found {
                 on_nothing_found();
             }
@@ -469,7 +494,7 @@ impl Remote {
 
     // ---------------------------------------------------------------- Acciones (ActionsHost)
 
-    /// Twice: first with `planned_height` -1 (the file is known), then with the site's answer.
+    /// Twice: first `asking` (the file is known), then with the site's answer.
     pub fn inspect(&self, job: u64, mut answer: impl FnMut(Inspection) + Send + 'static) {
         self.ask(Op::Inspect, wire::job_ref(job), true, move |m| {
             if m.contains_key("exists") {
@@ -478,35 +503,38 @@ impl Remote {
         });
     }
 
-    pub fn extract_audio(&self, job: u64, answer: impl FnOnce(AudioResult) + Send + 'static) {
+    /// None after an error.
+    pub fn extract_audio(&self, job: u64, answer: impl FnOnce(Option<AudioResult>) + Send + 'static) {
         self.ask_once(Op::ExtractAudio, wire::job_ref(job), wire::read_audio, answer);
     }
 
     // ---------------------------------------------------------------- Ajustes (SetupHost)
 
     pub fn cookie_rows(&self, answer: impl FnOnce(Vec<CookieRow>) + Send + 'static) {
-        self.ask_once(Op::CookieRows, Obj::new(), wire::read_cookie_rows, answer);
+        self.ask_value(Op::CookieRows, Obj::new(), wire::read_cookie_rows, answer);
     }
 
-    pub fn find_residue(&self, answer: impl FnOnce(Residue) + Send + 'static) {
+    /// None after an error.
+    pub fn find_residue(&self, answer: impl FnOnce(Option<Residue>) + Send + 'static) {
         self.ask_once(Op::FindResidue, Obj::new(), wire::read_residue, answer);
     }
 
-    /// Deletes the residue found; the answer is what was freed (the back re-checks every path).
-    pub fn delete_residue(&self, residue: &Residue, answer: impl FnOnce(Freed) + Send + 'static) {
+    /// Deletes the residue found; the answer is what was freed (the back re-checks every path), None after an error.
+    pub fn delete_residue(&self, residue: &Residue, answer: impl FnOnce(Option<Freed>) + Send + 'static) {
         self.ask_once(Op::DeleteResidue, wire::files(&residue.files), wire::read_freed, answer);
     }
 
     pub fn autostart(&self, answer: impl FnOnce(AutostartStatus) + Send + 'static) {
-        self.ask_once(Op::Autostart, Obj::new(), wire::read_autostart, answer);
+        self.ask_value(Op::Autostart, Obj::new(), wire::read_autostart, answer);
     }
 
-    pub fn set_autostart(&self, on: bool, answer: impl FnOnce(AutostartStatus) + Send + 'static) {
+    /// None after an error.
+    pub fn set_autostart(&self, on: bool, answer: impl FnOnce(Option<AutostartStatus>) + Send + 'static) {
         self.ask_once(Op::SetAutostart, wire::on(on), wire::read_autostart, answer);
     }
 
     pub fn missing_tools(&self, answer: impl FnOnce(Vec<String>) + Send + 'static) {
-        self.ask_once(Op::MissingTools, Obj::new(), wire::read_tools, answer);
+        self.ask_value(Op::MissingTools, Obj::new(), wire::read_tools, answer);
     }
 
     /// Installs or upgrades the tools: progress lines (worded where they are shown), then done.
@@ -578,8 +606,8 @@ pub mod tests {
                         say(json!({"hello": "back", "v": 1, "pid": 1}));
                         continue;
                     }
-                    let id = wire::num(&m, "id", 0);
-                    let op = wire::str_or(&m, "op", "").to_string();
+                    let (id, op) = wire::read_request(&m);
+                    let op = op.to_string();
                     match op.as_str() {
                         "state" => {
                             let mut body = state.clone();
@@ -611,7 +639,7 @@ pub mod tests {
         }
 
         pub fn ops(&self) -> Vec<String> {
-            self.requests.lock().unwrap().iter().map(|m| wire::str_or(m, "op", "").to_string()).collect()
+            self.requests.lock().unwrap().iter().map(|m| wire::read_request(m).1.to_string()).collect()
         }
     }
 
@@ -665,13 +693,13 @@ pub mod tests {
         wait_for(&ui);
         assert!(refreshed.load(Ordering::SeqCst));
         let last_state =
-            back.requests.lock().unwrap().iter().rev().find(|m| wire::str_or(m, "op", "") == "state").cloned().unwrap();
-        let f = wire::read_filter(&wire::object(last_state.get("filter")));
+            back.requests.lock().unwrap().iter().rev().find(|m| wire::read_request(m).1 == "state").cloned().unwrap();
+        let f = wire::read_with_filter(&last_state).unwrap();
         assert_eq!((f.status, f.text.as_str()), (Filter::FAILED, "insta"));
 
         // actions, each with its fields
         let first = r.mirror.lock().unwrap().queue[0];
-        r.move_to_top(first);
+        r.to_top(first);
         r.remove_finished(&[4, 5]);
         r.prefs().set_watching(false);
         r.set_paused(true);
@@ -679,18 +707,15 @@ pub mod tests {
         r.reveal("/v/a.mp4");
         wait_until("requests", || back.ops().contains(&"reveal".to_string()));
         let reqs = back.requests.lock().unwrap().clone();
-        let find = |op: &str| reqs.iter().find(|m| wire::str_or(m, "op", "") == op).cloned().unwrap();
-        assert_eq!(find("move").get("delta"), Some(&json!("top")));
-        assert_eq!(find("removeFinished").get("jobs"), Some(&json!([4, 5])));
-        let sets: Vec<(String, String)> = reqs
-            .iter()
-            .filter(|m| wire::str_or(m, "op", "") == "set")
-            .map(|m| (wire::str_or(m, "key", "").into(), wire::str_or(m, "value", "").into()))
-            .collect();
-        assert_eq!(sets, [("watching".to_string(), "false".to_string()), ("paused".into(), "true".into())]);
-        assert_eq!(find("reveal").get("path"), Some(&json!("/v/a.mp4")));
-        // a state answered after the pause was asked for doesn't undo it... but the fixture says false: the newest
-        // state (asked after the set) is the back's word
+        let find = |op: &str| reqs.iter().find(|m| wire::read_request(m).1 == op).cloned().unwrap();
+        assert_eq!(wire::read_job_ref(&find("top")), Some(first));
+        assert_eq!(wire::read_job_ids(&find("removeFinished")), [4, 5]);
+        let sets: Vec<(String, Option<String>)> =
+            reqs.iter().filter(|m| wire::read_request(m).1 == "set").map(wire::read_setting).collect();
+        assert_eq!(sets, [("watching".to_string(), Some("false".to_string())), ("paused".into(), Some("true".into()))]);
+        assert_eq!(wire::read_path(&find("reveal")), Path::new("/v/a.mp4"));
+        // the states asked after the pause are the back's word: the fake back says it isn't paused
+        wait_until("the back's word on the pause", || !r.paused());
         while let Ok(t) = ui.recv_timeout(Duration::from_millis(300)) {
             t();
         }
@@ -698,9 +723,9 @@ pub mod tests {
         // async replies by id, on the UI thread
         let got = Arc::new(Mutex::new(Vec::<String>::new()));
         let g = got.clone();
-        r.output(first, move |text| g.lock().unwrap().push(text));
+        r.output(first, move |text| g.lock().unwrap().push(text.unwrap_or_default()));
         let g = got.clone();
-        r.submit("nothing here", move || g.lock().unwrap().push("nothing found".into()));
+        r.submit("nothing here", move |found| g.lock().unwrap().push(format!("found {found:?}")));
         let g = got.clone();
         r.inspect(first, move |i| g.lock().unwrap().push(format!("planned {}", i.planned_height)));
         let (g, g2) = (got.clone(), got.clone());
@@ -712,7 +737,7 @@ pub mod tests {
             got.lock().unwrap().len() >= 6
         });
         let got = got.lock().unwrap().clone();
-        for want in ["line 1\nline 2", "nothing found", "planned -1", "planned 720", "brew upgrade", "done"] {
+        for want in ["line 1\nline 2", "found Some(false)", "planned -1", "planned 720", "brew upgrade", "done"] {
             assert!(got.contains(&want.to_string()), "{want} in {got:?}");
         }
 
@@ -736,20 +761,37 @@ pub mod tests {
             Request::default(),
             Box::new(|op, m| match op {
                 Op::Submit => Some(wire::found(wire::read_text(m) == "https://youtu.be/a")),
-                Op::InstallTools | Op::Inspect => Some(wire::error("unknown op")),
+                Op::InstallTools | Op::Inspect | Op::MissingTools | Op::FindResidue | Op::Output => {
+                    Some(wire::error("unknown op"))
+                }
                 _ => None,
             }),
         );
         let said = Arc::new(Mutex::new(Vec::<String>::new()));
         let s = said.clone();
-        r.submit("https://youtu.be/a", move || s.lock().unwrap().push("nothing in a link".into()));
+        r.submit("https://youtu.be/a", move |f| {
+            if f == Some(false) {
+                s.lock().unwrap().push("nothing in a link".into());
+            }
+        });
         let s = said.clone();
-        r.submit("hola", move || s.lock().unwrap().push("nothing found".into()));
+        r.submit("hola", move |f| {
+            if f == Some(false) {
+                s.lock().unwrap().push("nothing found".into());
+            }
+        });
         let (s, s2) = (said.clone(), said.clone());
         r.install_tools(move |p| s.lock().unwrap().push(p.text()), move || s2.lock().unwrap().push("done".into()));
         let s = said.clone();
         r.inspect(1, move |_| s.lock().unwrap().push("inspected".into()));
-        assert_eq!(*said.lock().unwrap(), ["nothing found", "done"]);
+        // an error is never read as an answer: no "nothing missing", no "no leftovers", no empty output
+        let s = said.clone();
+        r.missing_tools(move |m| s.lock().unwrap().push(format!("missing {m:?}")));
+        let s = said.clone();
+        r.find_residue(move |found| s.lock().unwrap().push(format!("residue {:?}", found.map(|f| f.files))));
+        let s = said.clone();
+        r.output(1, move |out| s.lock().unwrap().push(format!("output {out:?}")));
+        assert_eq!(*said.lock().unwrap(), ["nothing found", "done", "residue None", "output None"]);
         assert!(r.waiting.lock().unwrap().is_empty(), "nothing left waiting");
     }
 
@@ -773,8 +815,8 @@ pub mod tests {
             Request::default(),
             Box::new(move |op, m| {
                 if op == Op::Set {
-                    let v = m.get("value").and_then(Value::as_str).unwrap_or("null");
-                    s.lock().unwrap().push(format!("{}={v}", wire::str_or(m, "key", "")));
+                    let (k, v) = wire::read_setting(m);
+                    s.lock().unwrap().push(format!("{k}={}", v.as_deref().unwrap_or("null")));
                 }
                 None
             }),

@@ -16,7 +16,7 @@ pub fn home() -> &'static Path {
 }
 
 /// macOS: ~/Documents/Videos. Windows: the user's Videos folder, in its own InstaTray subfolder.
-pub fn default_videos_dir_for(windows: bool, home: &Path) -> PathBuf {
+fn default_videos_dir_for(windows: bool, home: &Path) -> PathBuf {
     if windows {
         home.join("Videos").join("InstaTray")
     } else {

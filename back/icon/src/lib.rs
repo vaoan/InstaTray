@@ -6,9 +6,9 @@
 //! Busy: the tile takes the color of the site being downloaded, fills bottom→top with its saturated color over a
 //! washed-out version, and shows the percent ("45%", small superscript "%") or the pending count ("3", "9+").
 //!
-//! Every function returns PNG bytes (RGBA, not premultiplied). The badge font is read from the system on each call
-//! (never kept in memory): Helvetica Neue Bold on macOS, Segoe UI Bold / Arial Bold on Windows. Without a font the
-//! badge is left out.
+//! `render*` return PNG bytes, `render_rgba` the pixels themselves (straight RGBA, what Slint and Windows icons take).
+//! The badge font is read from the system on each badge drawn (never kept in memory): Helvetica Neue Bold on macOS,
+//! Segoe UI Bold / Arial Bold on Windows. Without a font the badge is left out.
 
 pub mod sheet;
 
@@ -104,17 +104,33 @@ impl Palette {
     }
 }
 
-/// The project icon (idle state).
-pub fn render_idle(size: u32) -> Vec<u8> {
-    render(size, Palette::IDLE, None, -1.0)
+/// What the tile shows in its middle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark<'a> {
+    /// The white download arrow.
+    Arrow,
+    /// Text: "45%" = a download's percent (the "%" a small superscript), else a count ("3", "9+").
+    Badge(&'a str),
+    /// Nothing: the bare tile (the window's site tiles).
+    Bare,
 }
 
-/// One tile of `size` pixels in `palette`'s colors.
-/// `badge`: text drawn in the center ("45%" = percent with a superscript "%", else a count), None = the arrow.
+/// The project icon (idle state).
+pub fn render_idle(size: u32) -> Vec<u8> {
+    render(size, Palette::IDLE, Mark::Arrow, None)
+}
+
+/// One tile of `size` pixels in `palette`'s colors, as PNG bytes.
 /// `progress`: 0..1 fills the tile with saturated color from the bottom up over a washed-out version of the same
-/// palette; negative = no progress (fully saturated).
-pub fn render(size: u32, palette: Palette, badge: Option<&str>, progress: f32) -> Vec<u8> {
-    encode(&draw(size.max(1), palette, badge, progress))
+/// palette; None = no progress (fully saturated).
+pub fn render(size: u32, palette: Palette, mark: Mark, progress: Option<f32>) -> Vec<u8> {
+    encode(&draw(size.max(1), palette, mark, progress))
+}
+
+/// The tile of `render` as (width, height, straight RGBA): no PNG on the way.
+pub fn render_rgba(size: u32, palette: Palette, mark: Mark, progress: Option<f32>) -> (u32, u32, Vec<u8>) {
+    let pm = draw(size.max(1), palette, mark, progress);
+    (pm.width(), pm.height(), straight_rgba(&pm))
 }
 
 /// The idle menu-bar icon: only the arrow, flat on nothing, for macOS to tint as a template image (only the alpha
@@ -128,22 +144,40 @@ fn tray_arrow(size: u32, (r, g, b): (u8, u8, u8)) -> Pixmap {
     let mut pm = Pixmap::new(size, size).expect("size > 0");
     let s = size as f32;
     let d = s * 1.15; // the glyph spans 0.22–0.85 of d: about 16 of the 22pt, like other menu-bar glyphs
-    let top = (s - d * 0.63) / 2.0 - d * 0.22;
-    if let Some(glyph) = arrow_glyph((s - d) / 2.0, top, d, true) {
+    let f = Frame { x: (s - d) / 2.0, y: (s - d * 0.63) / 2.0 - d * 0.22, d, small: true };
+    if let Some(glyph) = arrow_glyph(&f) {
         pm.fill_path(&glyph, &solid(r, g, b, 255), FillRule::Winding, Transform::identity(), None);
     }
     pm
 }
 
-/// A PNG back to (width, height, straight RGBA): what Windows needs to build an icon from these images.
+/// A PNG back to (width, height, straight RGBA): what Windows needs to build an icon from the PNG the tray was given.
 pub fn decode_rgba(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let pm = Pixmap::decode_png(png).ok()?;
+    Some((pm.width(), pm.height(), straight_rgba(&pm)))
+}
+
+/// A picture (PNG) scaled to cover `width` × `height` and cut to it around its centre, as PNG: a video's thumbnail made
+/// the size the window's rows show. None when `png` is not a picture.
+pub fn cover_png(png: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let src = Pixmap::decode_png(png).ok()?;
+    let mut out = Pixmap::new(width.max(1), height.max(1))?;
+    let scale = (out.width() as f32 / src.width() as f32).max(out.height() as f32 / src.height() as f32);
+    let x = (out.width() as f32 - src.width() as f32 * scale) / 2.0;
+    let y = (out.height() as f32 - src.height() as f32 * scale) / 2.0;
+    let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
+    out.draw_pixmap(0, 0, src.as_ref(), &paint, Transform::from_row(scale, 0.0, 0.0, scale, x, y), None);
+    out.encode_png().ok()
+}
+
+/// The pixels, not premultiplied.
+fn straight_rgba(pm: &Pixmap) -> Vec<u8> {
     let mut rgba = Vec::with_capacity(pm.data().len());
     for p in pm.pixels() {
         let c = p.demultiply();
         rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
     }
-    Some((pm.width(), pm.height(), rgba))
+    rgba
 }
 
 fn encode(pm: &Pixmap) -> Vec<u8> {
@@ -167,43 +201,46 @@ impl Frame {
     }
 }
 
-fn draw(size: u32, palette: Palette, badge: Option<&str>, progress: f32) -> Pixmap {
+/// How far a glyph's shadow drops below it, as a part of the tile's side.
+const SHADOW_DROP: f32 = 0.025;
+
+fn draw(size: u32, palette: Palette, mark: Mark, progress: Option<f32>) -> Pixmap {
     let mut pm = Pixmap::new(size, size).expect("size > 0");
     let f = Frame::new(size);
     let tile = squircle(f.x, f.y, f.d);
-    // the light is clipped without antialiasing, as the first (Java) version clipped it
+    // the light is clipped without antialiasing: its edge stays inside the rim
     let mut hard_clip = Mask::new(size, size).expect("size > 0");
     hard_clip.fill_path(&tile, FillRule::Winding, false, Transform::identity());
 
     if !f.small {
-        drop_shadow(&mut pm, size as f32, f.y, f.d);
+        drop_shadow(&mut pm, &f);
     }
     draw_body(&mut pm, &f, &tile, &hard_clip, palette, progress);
     draw_light(&mut pm, &f, &tile, &hard_clip);
-    if badge.is_none() {
-        draw_arrow(&mut pm, f.x, f.y, f.d, f.small);
+    if mark == Mark::Arrow {
+        draw_arrow(&mut pm, &f);
     }
     draw_rim(&mut pm, &f);
     // Count goes on top so it stays readable in the menu bar
-    if let Some(text) = badge {
-        draw_badge(&mut pm, text, f.x, f.y, f.d);
+    if let Mark::Badge(text) = mark {
+        draw_badge(&mut pm, text, &f);
     }
     pm
 }
 
 /// The palette as a diagonal gradient (bottom-left -> top-right); with progress, washed out above the fill level,
 /// with a bright meniscus line at the level.
-fn draw_body(pm: &mut Pixmap, f: &Frame, tile: &Path, hard_clip: &Mask, palette: Palette, progress: f32) {
+fn draw_body(pm: &mut Pixmap, f: &Frame, tile: &Path, hard_clip: &Mask, palette: Palette, progress: Option<f32>) {
     let id = Transform::identity();
     let (x, y, d) = (f.x, f.y, f.d);
     let cs: Vec<Color> = palette.colors().iter().map(|&c| rgb(c)).collect();
     let from = Point::from_xy(x, y + d);
     let to = Point::from_xy(x + d, y);
-    if progress < 0.0 {
+    let Some(progress) = progress else {
         pm.fill_path(tile, &paint(linear(from, to, &cs)), FillRule::Winding, id, None);
         return;
-    }
-    let p = progress.min(1.0);
+    };
+    let p = progress.clamp(0.0, 1.0);
     let washed: Vec<Color> = palette.colors().iter().map(|&c| wash_out(c)).collect();
     pm.fill_path(tile, &paint(linear(from, to, &washed)), FillRule::Winding, id, None);
 
@@ -232,6 +269,7 @@ fn draw_light(pm: &mut Pixmap, f: &Frame, tile: &Path, hard_clip: &Mask) {
     let (x, y, d) = (f.x, f.y, f.d);
     if let Some(sh) = RadialGradient::new(
         Point::from_xy(x + d * 0.25, y),
+        0.0,
         Point::from_xy(x + d * 0.25, y),
         d * 0.95,
         vec![
@@ -297,11 +335,13 @@ fn signum(v: f64) -> f64 {
     }
 }
 
-fn drop_shadow(pm: &mut Pixmap, s: f32, y: f32, d: f32) {
-    let (sw, sh) = (d * 0.80, d * 0.14);
-    let (cx, cy) = (s / 2.0, y + d + sh * 0.15);
+/// A soft oval shadow under the tile (large sizes only).
+fn drop_shadow(pm: &mut Pixmap, f: &Frame) {
+    let (sw, sh) = (f.d * 0.80, f.d * 0.14);
+    let (cx, cy) = (pm.width() as f32 / 2.0, f.y + f.d + sh * 0.15);
     let Some(shader) = RadialGradient::new(
         Point::from_xy(cx, cy),
+        0.0,
         Point::from_xy(cx, cy),
         sw / 2.0,
         vec![
@@ -320,9 +360,10 @@ fn drop_shadow(pm: &mut Pixmap, s: f32, y: f32, d: f32) {
 }
 
 /// White download arrow dropping into a tray line, with a soft glassy shadow.
-fn draw_arrow(pm: &mut Pixmap, x: f32, y: f32, d: f32, small: bool) {
-    let Some(glyph) = arrow_glyph(x, y, d, small) else { return };
-    pm.fill_path(&glyph, &solid(0, 20, 60, 110), FillRule::Winding, Transform::from_translate(0.0, d * 0.025), None);
+fn draw_arrow(pm: &mut Pixmap, f: &Frame) {
+    let Some(glyph) = arrow_glyph(f) else { return };
+    let (y, d) = (f.y, f.d);
+    pm.fill_path(&glyph, &solid(0, 20, 60, 110), FillRule::Winding, shadow_drop(d), None);
     if let Some(sh) = LinearGradient::new(
         Point::from_xy(0.0, y + d * 0.22),
         Point::from_xy(0.0, y + d * 0.85),
@@ -337,7 +378,8 @@ fn draw_arrow(pm: &mut Pixmap, x: f32, y: f32, d: f32, small: bool) {
     }
 }
 
-fn arrow_glyph(x: f32, y: f32, d: f32, small: bool) -> Option<Path> {
+fn arrow_glyph(f: &Frame) -> Option<Path> {
+    let (x, y, d, small) = (f.x, f.y, f.d, f.small);
     let cx = x + d / 2.0;
     let shaft = d * 0.13;
     let head_w = d * 0.42;
@@ -375,21 +417,24 @@ fn push_stadium(pb: &mut PathBuilder, x: f32, y: f32, w: f32, h: f32) {
 /// Bold white number with a soft shadow and thin outline, centered in the tile. A trailing "%" (download progress)
 /// is a small superscript next to the number, so the digits keep their full size and the queue count ("3") never
 /// looks like a percentage ("45%").
-fn draw_badge(pm: &mut Pixmap, text: &str, x: f32, y: f32, d: f32) {
-    let Some((data, index)) = font::load() else { return };
-    let Some(face) = font::face(&data, index) else { return };
+fn draw_badge(pm: &mut Pixmap, text: &str, f: &Frame) {
+    font::with_face(|face| draw_badge_in(pm, face, text, f));
+}
+
+fn draw_badge_in(pm: &mut Pixmap, face: &skrifa::FontRef, text: &str, f: &Frame) {
+    let (x, y, d) = (f.x, f.y, f.d);
     let percent = text.ends_with('%');
     let digits = if percent { &text[..text.len() - 1] } else { text };
     let font_size = d * if digits.chars().count() >= 2 { 0.56 } else { 0.68 };
 
-    let Some(num) = font::outline(&face, digits, font_size.round()) else { return };
+    let Some(num) = font::outline(face, digits, font_size.round()) else { return };
     let Some(b) = num.compute_tight_bounds() else { return };
     let (cx, cy) = (x + d / 2.0, y + d / 2.0);
     let (bcx, bcy) = (b.left() + b.width() / 2.0, b.top() + b.height() / 2.0);
 
     let mut shape = PathBuilder::new();
     if percent {
-        let Some(pc) = font::outline(&face, "%", font_size * 0.46) else { return };
+        let Some(pc) = font::outline(face, "%", font_size * 0.46) else { return };
         let Some(pb) = pc.compute_tight_bounds() else { return };
         let gap = d * 0.025;
         let group_w = b.width() + gap + pb.width();
@@ -408,7 +453,7 @@ fn draw_badge(pm: &mut Pixmap, text: &str, x: f32, y: f32, d: f32) {
 
     // soft drop shadow plus a thin outline: enough contrast on the washed-out part at 22pt
     let id = Transform::identity();
-    pm.fill_path(&shape, &solid(0, 0, 30, 90), FillRule::Winding, Transform::from_translate(0.0, d * 0.025), None);
+    pm.fill_path(&shape, &solid(0, 0, 30, 90), FillRule::Winding, shadow_drop(d), None);
     let stroke = Stroke {
         width: (d * 0.04).max(1.0),
         line_cap: LineCap::Round,
@@ -417,6 +462,11 @@ fn draw_badge(pm: &mut Pixmap, text: &str, x: f32, y: f32, d: f32) {
     };
     pm.stroke_path(&shape, &solid(0, 0, 30, 110), &stroke, id, None);
     pm.fill_path(&shape, &solid(255, 255, 255, 255), FillRule::Winding, id, None);
+}
+
+/// The shadow under a glyph of a tile of side `d`.
+fn shadow_drop(d: f32) -> Transform {
+    Transform::from_translate(0.0, d * SHADOW_DROP)
 }
 
 fn push_moved(pb: &mut PathBuilder, path: &Path, dx: f32, dy: f32) {
@@ -451,18 +501,20 @@ mod font {
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
     ];
 
-    /// The first font file that holds a usable face (read now, dropped after the render), with the index of that
-    /// face in it, so it is looked for only once.
-    pub(super) fn load() -> Option<(Vec<u8>, usize)> {
+    /// Runs `draw` with the bold face of the first font file that holds one (read now, dropped afterwards); None
+    /// when there is no such font.
+    pub(super) fn with_face<R>(draw: impl FnOnce(&FontRef) -> R) -> Option<R> {
+        let (data, index) = load()?;
+        let face = FileRef::new(&data).ok()?.fonts().nth(index)?.ok()?;
+        Some(draw(&face))
+    }
+
+    /// The first font file that holds a usable face, with the index of that face in it.
+    fn load() -> Option<(Vec<u8>, usize)> {
         CANDIDATES.iter().filter_map(|p| std::fs::read(p).ok()).find_map(|data| {
             let index = bold_index(&data)?;
             Some((data, index))
         })
-    }
-
-    /// The face `load` chose.
-    pub(super) fn face(data: &[u8], index: usize) -> Option<FontRef<'_>> {
-        FileRef::new(data).ok()?.fonts().nth(index)?.ok()
     }
 
     /// The plain bold face of a collection (Helvetica Neue's index 1: weight 700, upright, normal width), else the
@@ -537,8 +589,14 @@ mod font {
     }
 }
 
+/// 0xRRGGBB → (r, g, b).
+fn channels(c: u32) -> (u8, u8, u8) {
+    ((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
 fn rgb(c: u32) -> Color {
-    Color::from_rgba8((c >> 16) as u8, (c >> 8) as u8, c as u8, 255)
+    let (r, g, b) = channels(c);
+    Color::from_rgba8(r, g, b, 255)
 }
 
 fn solid(r: u8, g: u8, b: u8, a: u8) -> Paint<'static> {
@@ -562,7 +620,8 @@ fn linear(from: Point, to: Point, cs: &[Color]) -> Shader<'static> {
 /// Desaturated, lighter version of a color for the "empty" part of the tile (in HSB, with `java.awt.Color`'s
 /// conversions exactly, so the colors stayed what they were).
 fn wash_out(c: u32) -> Color {
-    let (h, s, b) = rgb_to_hsb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    let (r, g, b) = channels(c);
+    let (h, s, b) = rgb_to_hsb(r, g, b);
     let (r, g, bl) = hsb_to_rgb(h, s * 0.22, (b * 0.55 + 0.30).min(1.0));
     Color::from_rgba8(r, g, bl, 255)
 }
@@ -631,6 +690,33 @@ mod tests {
     }
 
     #[test]
+    fn cover_fills_the_frame_from_the_middle() {
+        // a tall picture: left half red, right half blue, top quarter green
+        let mut tall = Pixmap::new(90, 160).unwrap();
+        tall.fill(Color::from_rgba8(255, 0, 0, 255));
+        tall.fill_rect(
+            Rect::from_xywh(45.0, 0.0, 45.0, 160.0).unwrap(),
+            &solid(0, 0, 255, 255),
+            Transform::identity(),
+            None,
+        );
+        tall.fill_rect(
+            Rect::from_xywh(0.0, 0.0, 90.0, 40.0).unwrap(),
+            &solid(0, 255, 0, 255),
+            Transform::identity(),
+            None,
+        );
+        let (w, h, rgba) = decode_rgba(&cover_png(&tall.encode_png().unwrap(), 128, 72).unwrap()).unwrap();
+        assert_eq!((w, h), (128, 72));
+        let px = |x: u32, y: u32| &rgba[((y * w + x) * 4) as usize..][..4];
+        // the middle band only: no green (cut off above), red then blue, fully opaque
+        assert_eq!(px(10, 36), [255, 0, 0, 255]);
+        assert_eq!(px(117, 36), [0, 0, 255, 255]);
+        assert!(rgba.chunks(4).all(|p| p[1] < 40 && p[3] == 255));
+        assert!(cover_png(b"not a picture", 128, 72).is_none());
+    }
+
+    #[test]
     fn tray_arrow_is_a_bare_centered_glyph() {
         // macOS tints it as a template, so only its shape may be there
         let s = TRAY_PX;
@@ -659,21 +745,24 @@ mod tests {
 
     #[test]
     fn every_case_renders_at_its_size() {
-        let cases: Vec<(Palette, Option<&str>, f32)> = vec![
-            (Palette::IDLE, None, -1.0),
-            (Palette::INSTAGRAM, Some("45%"), 0.0),
-            (Palette::INSTAGRAM, Some("45%"), 0.45),
-            (Palette::INSTAGRAM, Some("45%"), 1.0),
-            (Palette::YOUTUBE, Some("45%"), 0.45),
-            (Palette::YOUTUBE, Some("3"), 0.45),
-            (Palette::TWITCH, Some("9+"), 0.6),
-            (Palette::TIKTOK, None, -1.0),
+        let cases: Vec<(Palette, Mark, Option<f32>)> = vec![
+            (Palette::IDLE, Mark::Arrow, None),
+            (Palette::INSTAGRAM, Mark::Badge("45%"), Some(0.0)),
+            (Palette::INSTAGRAM, Mark::Badge("45%"), Some(0.45)),
+            (Palette::INSTAGRAM, Mark::Badge("45%"), Some(1.0)),
+            (Palette::YOUTUBE, Mark::Badge("45%"), Some(0.45)),
+            (Palette::YOUTUBE, Mark::Badge("3"), Some(0.45)),
+            (Palette::TWITCH, Mark::Badge("9+"), Some(0.6)),
+            (Palette::TIKTOK, Mark::Arrow, None),
+            (Palette::TIKTOK, Mark::Bare, None),
         ];
         for size in [TRAY_PX, TRAY_PX * 4, 16] {
-            for &(p, badge, progress) in &cases {
-                let pm = decode(&render(size, p, badge, progress));
-                assert_eq!((pm.width(), pm.height()), (size, size), "{p:?} {badge:?}");
-                assert!(opaque_pixels(&pm) > (size * size / 2) as usize, "{p:?} {badge:?} at {size}");
+            for &(p, mark, progress) in &cases {
+                let png = render(size, p, mark, progress);
+                let pm = decode(&png);
+                assert_eq!((pm.width(), pm.height()), (size, size), "{p:?} {mark:?}");
+                assert!(opaque_pixels(&pm) > (size * size / 2) as usize, "{p:?} {mark:?} at {size}");
+                assert_eq!(render_rgba(size, p, mark, progress), decode_rgba(&png).unwrap(), "{p:?} {mark:?}");
             }
         }
         let idle = decode(&render_idle(TRAY_PX));
@@ -688,9 +777,9 @@ mod tests {
 
     #[test]
     fn palettes_look_different() {
-        let idle = render(TRAY_PX, Palette::IDLE, None, -1.0);
-        let ig = render(TRAY_PX, Palette::INSTAGRAM, None, -1.0);
-        let yt = render(TRAY_PX, Palette::YOUTUBE, None, -1.0);
+        let idle = render(TRAY_PX, Palette::IDLE, Mark::Arrow, None);
+        let ig = render(TRAY_PX, Palette::INSTAGRAM, Mark::Arrow, None);
+        let yt = render(TRAY_PX, Palette::YOUTUBE, Mark::Arrow, None);
         assert_ne!(idle, ig);
         assert_ne!(idle, yt);
         assert_ne!(ig, yt);
@@ -699,14 +788,17 @@ mod tests {
 
     #[test]
     fn badge_and_progress_change_the_icon() {
-        let a = render(TRAY_PX, Palette::YOUTUBE, Some("3"), 0.45);
-        let b = render(TRAY_PX, Palette::YOUTUBE, Some("45%"), 0.45);
-        let c = render(TRAY_PX, Palette::YOUTUBE, Some("45%"), 0.9);
-        let none = render(TRAY_PX, Palette::YOUTUBE, None, 0.45);
+        let a = render(TRAY_PX, Palette::YOUTUBE, Mark::Badge("3"), Some(0.45));
+        let b = render(TRAY_PX, Palette::YOUTUBE, Mark::Badge("45%"), Some(0.45));
+        let c = render(TRAY_PX, Palette::YOUTUBE, Mark::Badge("45%"), Some(0.9));
+        let arrow = render(TRAY_PX, Palette::YOUTUBE, Mark::Arrow, Some(0.45));
+        let bare = render(TRAY_PX, Palette::YOUTUBE, Mark::Bare, Some(0.45));
         assert_ne!(a, b);
         assert_ne!(b, c);
-        if font::load().is_some() {
-            assert_ne!(a, none);
+        assert_ne!(arrow, bare);
+        if font::with_face(|_| ()).is_some() {
+            assert_ne!(a, arrow);
+            assert_ne!(a, bare);
         }
     }
 

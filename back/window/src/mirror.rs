@@ -29,7 +29,7 @@ impl Mirror {
     pub fn apply(&mut self, id: i64, m: &Obj) -> Option<Props> {
         let s = wire::read_state(m);
         for o in &s.jobs {
-            let jid = wire::read_id(o) as u64;
+            let Some(jid) = wire::read_job_id(o) else { continue };
             match self.jobs.get_mut(&jid) {
                 Some(j) => wire::update_job(j, o),
                 None => {

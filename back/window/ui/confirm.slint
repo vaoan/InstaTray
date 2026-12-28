@@ -5,7 +5,7 @@
 // Questions that delete files default to No (yes-default false). The card is never wider than the window allows.
 
 import { Theme, Glass, Fonts } from "theme.slint";
-import { PillButton, WindowKeys, Shortcut } from "widgets.slint";
+import { PillButton, Field, WindowKeys, Shortcut } from "widgets.slint";
 
 // What a sheet says: the question, its subject (may be empty) and the line under them (may be empty).
 export struct Question {
@@ -14,31 +14,53 @@ export struct Question {
     detail: string,
 }
 
-export component ConfirmSheet inherits Rectangle {
-    in property <Question> question;
-    in property <bool> yes-default: true;
+// What every sheet is: the window dimmed behind it (its clicks swallowed), the keyboard kept (Enter = the default
+// button, Esc = the other, ⌘W = the other and the window closes, Tab goes round the sheet's controls; nothing reaches
+// the window behind), and the card: the app's icon, the bold headline, the children under it, and the two buttons
+// (cancel, ok) on the right.
+component Sheet inherits Rectangle {
     in property <image> icon;
+    in property <string> headline;
+    in property <string> description;
+    in property <string> cancel-text;
+    in property <string> ok-text;
+    // the blue button, the one Enter presses
+    in property <bool> ok-default: true;
+    // the children hold a text field, first in the Tab order (focus-field focuses it; field-focused: it has the keyboard)
+    in property <bool> with-field;
+    in property <bool> field-focused;
+    callback focus-field();
     callback answered(bool);
-    // ⌘W / Ctrl-W while it shows: answered No, then the window closes
     callback close-window();
-    // takes the keyboard as soon as it shows
-    init => { keys.focus(); }
+    public function focus-keys() { keys.focus(); }
+    // Tab / Shift-Tab: round the controls, in order (the field,) cancel, ok
+    property <int> controls: with-field ? 3 : 2;
+    function tab(step: int) {
+        let at = field-focused ? 0 : cancel-button.focused ? controls - 2 : ok-button.focused ? controls - 1 : -1;
+        let next = Math.mod(at + step + controls, controls);
+        if with-field && next == 0 {
+            root.focus-field();
+        } else if next == controls - 2 {
+            cancel-button.focus-key();
+        } else {
+            ok-button.focus-key();
+        }
+    }
 
     background: Glass.scrim;
     // swallows clicks on the window behind
     TouchArea { }
-    // the sheet keeps the keyboard: Enter = the default button, Esc = No, ⌘W = No and the window closes, Tab goes
-    // between No and Sí (never to the window behind); Space / Enter on a button Tab reached press that one
+
     keys := FocusScope {
         // focused as the sheet shows, never a Tab stop of its own
         focus-on-tab-navigation: false;
         focus-on-click: false;
         accessible-role: groupbox;
-        accessible-label: question.headline;
-        accessible-description: question.subject == "" ? question.detail : question.subject + ". " + question.detail;
+        accessible-label: root.headline;
+        accessible-description: root.description;
         key-pressed(e) => {
             if e.text == Key.Return {
-                root.answered(root.yes-default);
+                root.answered(root.ok-default);
                 return accept;
             }
             if e.text == Key.Escape {
@@ -51,7 +73,7 @@ export component ConfirmSheet inherits Rectangle {
                 return accept;
             }
             if e.text == Key.Tab || e.text == Key.Backtab {
-                if no-button.focused { yes-button.focus-key(); } else { no-button.focus-key(); }
+                root.tab(e.text == Key.Tab ? 1 : -1);
                 return accept;
             }
             accept
@@ -96,7 +118,7 @@ export component ConfirmSheet inherits Rectangle {
                         padding-top: 2px;
 
                         Text {
-                            text: question.headline;
+                            text: root.headline;
                             // elide only matters for its minimum width: the column, not its longest word
                             wrap: word-wrap;
                             overflow: elide;
@@ -105,19 +127,7 @@ export component ConfirmSheet inherits Rectangle {
                             color: Theme.c.text;
                         }
 
-                        if question.subject != "": Text {
-                            text: question.subject;
-                            wrap: char-wrap;
-                            font-size: Fonts.small;
-                            color: Theme.c.text;
-                        }
-                        if question.detail != "": Text {
-                            text: question.detail;
-                            wrap: word-wrap;
-                            overflow: elide;
-                            font-size: Fonts.small;
-                            color: Theme.c.secondary;
-                        }
+                        @children
                     }
                 }
 
@@ -125,17 +135,17 @@ export component ConfirmSheet inherits Rectangle {
                     alignment: end;
                     spacing: 8px;
 
-                    no-button := PillButton {
+                    cancel-button := PillButton {
                         width: max(84px, self.preferred-width);
-                        text: @tr("No");
-                        primary: !yes-default;
+                        text: root.cancel-text;
+                        primary: !root.ok-default;
                         clicked => { root.answered(false); }
                     }
 
-                    yes-button := PillButton {
+                    ok-button := PillButton {
                         width: max(84px, self.preferred-width);
-                        text: @tr("Sí");
-                        primary: yes-default;
+                        text: root.ok-text;
+                        primary: root.ok-default;
                         clicked => { root.answered(true); }
                     }
                 }
@@ -144,33 +154,104 @@ export component ConfirmSheet inherits Rectangle {
     }
 }
 
+// A yes/no question: what it is about on its own line (a file name or a title: it may break anywhere, so a long name
+// without spaces wraps inside the column instead of running off it), a smaller grey line saying what follows.
+export component ConfirmSheet inherits Sheet {
+    in property <Question> question;
+    in property <bool> yes-default: true;
+    headline: question.headline;
+    description: question.subject == "" ? question.detail : question.subject + ". " + question.detail;
+    cancel-text: @tr("No");
+    ok-text: @tr("Sí");
+    ok-default: yes-default;
+    // takes the keyboard as soon as it shows
+    init => { self.focus-keys(); }
+
+    if question.subject != "": Text {
+        text: question.subject;
+        wrap: char-wrap;
+        font-size: Fonts.small;
+        color: Theme.c.text;
+    }
+    if question.detail != "": Text {
+        text: question.detail;
+        wrap: word-wrap;
+        overflow: elide;
+        font-size: Fonts.small;
+        color: Theme.c.secondary;
+    }
+}
+
+// The downloads window's Descargar with nothing to download on the clipboard (or ⌘L): a field to paste a link into,
+// Cancelar / Descargar. Enter in the field = Descargar; `message`: the back is looking at the link sent (searching,
+// grey), or it had nothing (red).
+export component LinkSheet inherits Sheet {
+    in-out property <string> text;
+    in property <string> message;
+    in property <bool> searching;
+    headline: @tr("Pega el enlace del video");
+    description: message;
+    cancel-text: @tr("Cancelar");
+    ok-text: @tr("Descargar");
+    with-field: true;
+    field-focused: field.focused;
+    focus-field => { field.focus-input(); }
+    // the cursor in the field at once (it blinks only while the sheet shows)
+    init => { field.focus-input(); }
+
+    field := Field {
+        text <=> root.text;
+        placeholder: @tr("Pega un enlace…");
+        accepted => { root.answered(true); }
+    }
+
+    if message != "": Text {
+        text: message;
+        wrap: word-wrap;
+        font-size: Fonts.small;
+        color: searching ? Theme.c.secondary : Theme.c.bad;
+    }
+}
+
+// What every window shares with the Rust side (frame.rs; a global is per window): the app's icon, the yes/no sheet
+// (shown, its question, which answer is the default, the answer), closing the window; and for Ajustes and Acciones
+// (form.slint's FormWindow) the size their content needs, the screen's cap on their height, and that the content's
+// height changed.
+export global WindowState {
+    in property <image> app-icon;
+    in property <bool> sheet-open;
+    in property <Question> question;
+    in property <bool> yes-default: true;
+    callback answered(bool);
+    // ⌘W, Esc where it closes the window, or the sheet's ⌘W
+    callback close-window();
+    in-out property <length> fit-width;
+    in-out property <length> fit-height;
+    in property <length> height-cap: 100000px;
+    callback refit();
+}
+
 // What fills each window: its own keys (⌘W closes it, Esc too with escape-closes, then the window's `more-keys`,
 // rejected by default), its content (the children) inside them, and the yes/no sheet over everything.
 export component WindowFrame inherits Rectangle {
     in property <bool> escape-closes;
-    in property <bool> sheet-open;
-    in property <Question> question;
-    in property <bool> yes-default: true;
-    in property <image> icon;
-    callback answered(bool);
-    callback close();
     callback more-keys(KeyEvent) -> EventResult;
     // the window's shortcuts work at once; no text cursor anywhere (its blink would repaint twice a second)
     public function focus-keys() { keys.focus(); }
 
     keys := WindowKeys {
         escape-closes: root.escape-closes;
-        close => { root.close(); }
+        close => { WindowState.close-window(); }
         more-keys(e) => { root.more-keys(e) }
 
         @children
     }
 
-    if sheet-open: ConfirmSheet {
-        question: root.question;
-        yes-default: root.yes-default;
-        icon: root.icon;
-        answered(yes) => { root.answered(yes); }
-        close-window => { root.close(); }
+    if WindowState.sheet-open: ConfirmSheet {
+        question: WindowState.question;
+        yes-default: WindowState.yes-default;
+        icon: WindowState.app-icon;
+        answered(yes) => { WindowState.answered(yes); }
+        close-window => { WindowState.close-window(); }
     }
 }

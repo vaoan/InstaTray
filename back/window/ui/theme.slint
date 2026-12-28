@@ -1,6 +1,6 @@
 // The Liquid Glass look (macOS 26 style). The two palettes come from Rust (theme.rs, where their contrast is
-// tested, glass shades included); the decorative shades that carry no text or control state are here, keyed by
-// Theme.dark.
+// tested): every colour with text or a control on it, glass shades included. Here: what is made of them, and the
+// decorative shades that carry no text or control state, keyed by Theme.dark.
 
 import { Palette as Std } from "std-widgets.slint";
 
@@ -13,6 +13,10 @@ export struct Colors {
     accent: color,
     accent-hover: color,
     accent-text: color,
+    // a row's blue button while its row isn't selected: accent text on a soft accent glass
+    tint: color,
+    tint-hover: color,
+    tint-text: color,
     ok: color,
     bad: color,
     button: color,
@@ -26,7 +30,17 @@ export struct Colors {
     focus: color,
     track: color,
     bar: color,
+    // the bar over the list and the footer: frosted gradients (top, bottom); the body of menus and tooltips
+    chrome: color,
+    chrome-end: color,
+    footer: color,
+    footer-end: color,
+    popup: color,
 }
+
+// Ajustes → Apariencia → Miniaturas (the "thumbnails" pref, prefs::Thumbnails): what a row shows at its left, the
+// site's tile only, the video's picture with a small tile on it, or the tile and then the picture.
+export enum Pictures { off, on, both }
 
 // Ajustes → Apariencia → Tema (theme.rs sets it from the "appearance" pref).
 export enum ThemeMode { system, light, dark }
@@ -65,11 +79,11 @@ export struct SheenLevels {
 
 // The glass surfaces and controls, light and dark.
 export global Glass {
-    // toolbar ("chrome"): frosted, a highlight on its top edge and a hairline under it
-    out property <brush> chrome: Theme.dark ? @linear-gradient(180deg, #2C2C30 0%, #232326 100%) : @linear-gradient(180deg, #FDFDFF 0%, #F4F4F8 100%);
+    // the bar over the list ("chrome"): frosted, a highlight on its top edge and a hairline under it
+    out property <brush> chrome: @linear-gradient(180deg, Theme.c.chrome 0%, Theme.c.chrome-end 100%);
     out property <color> chrome-top: Theme.dark ? #ffffff16 : #ffffff;
     out property <color> hairline: Theme.dark ? #00000096 : #00000018;
-    out property <brush> footer: Theme.dark ? @linear-gradient(180deg, #262629 0%, #202023 100%) : @linear-gradient(180deg, #FAFAFC 0%, #F2F2F6 100%);
+    out property <brush> footer: @linear-gradient(180deg, Theme.c.footer 0%, Theme.c.footer-end 100%);
     out property <color> footer-light: Theme.dark ? #ffffff0e : #ffffffc8;
     // a selected row: rounded accent tint (the tint is the palette's), a stronger rim
     out property <color> selection-rim: Theme.c.accent.with-alpha(Theme.dark ? 110 / 255 : 70 / 255);
@@ -94,8 +108,7 @@ export global Glass {
     out property <color> knob-shadow: #00000032;
     // the hairline edge of a settings card
     out property <color> card-rim: Theme.dark ? #ffffff14 : #00000016;
-    // the body of pop-up menus and tooltips, their edges and the menus' shadow
-    out property <color> popup: Theme.dark ? #2C2C2E : #FFFFFF;
+    // the edges of pop-up menus and tooltips (their body is Theme.c.popup) and the menus' shadow
     out property <color> tip-rim: Theme.dark ? #ffffff30 : #00000026;
     out property <color> menu-rim: Theme.dark ? #ffffff24 : #0000001f;
     out property <color> menu-shadow: #00000040;
@@ -115,11 +128,11 @@ export global Glass {
 export global Grid {
     // the window's side margin (the toolbar, the band, the footer, the rows' tiles)
     out property <length> inset: 14px;
-    out property <length> right-inset: inset;
     out property <length> button-w: 150px;
+    // a pill with an icon alone (Ajustes next to the chips)
+    out property <length> icon-pill-w: 40px;
     // WCAG's smallest target: the rows' buttons, icon buttons, menu rows
     out property <length> target: 24px;
-    out property <length> button-h: target;
     out property <length> gap: 6px;
     out property <length> trash-w: 26px;
     out property <length> row-h: 54px;
@@ -127,8 +140,26 @@ export global Grid {
     out property <length> control-h: 28px;
     // the chips, the search box and its menus
     out property <length> small-h: 26px;
-    // a site's tile in the rows and the notice card
+    // a site's tile in the rows and the notice card, and the room between it and the text after it
     out property <length> tile: 28px;
+    out property <length> tile-gap: 12px;
+    // where the rows' text starts (with the site's tile alone: the notice card's text lines up with it)
+    out property <length> text-x: inset + tile + tile-gap;
+    // a video's picture in the rows (replies::THUMB_W × THUMB_H at 2x), the room between the tile and it, and its
+    // site's small tile on it
+    out property <length> picture-w: 64px;
+    out property <length> picture-h: 36px;
+    out property <length> picture-gap: 8px;
+    out property <length> badge: 16px;
+    // where a picture starts in a row, and where the row's text starts
+    public pure function picture-x(p: Pictures) -> length {
+        p == Pictures.both ? inset + tile + picture-gap : inset
+    }
+    public pure function row-text-x(p: Pictures) -> length {
+        p == Pictures.off ? text-x : picture-x(p) + picture-w + tile-gap
+    }
+    // a scrolling list's thin scroll bar (widgets.slint's ScrollThumb)
+    out property <length> thumb-w: 10px;
     // the search box's three menus
     out property <length> site-menu-w: 150px;
     out property <length> author-menu-w: 160px;
@@ -143,7 +174,7 @@ export global Anim {
 }
 
 // Where the keyboard focus went (a control reached with Tab), so a page that scrolls brings it into view
-// (FormScroll): Slint's Flickable doesn't. Per window, like every global.
+// (GlassScroll with follow-focus): Slint's Flickable doesn't. Per window, like every global.
 export global FocusTrack {
     in-out property <length> y;
     in-out property <length> h;

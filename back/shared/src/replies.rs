@@ -4,6 +4,10 @@
 use instatray_engine::{Quality, Site};
 use std::path::PathBuf;
 
+/// The size of a row's thumbnail ("thumbnail"), in pixels: the 64 × 36 pt the window's rows show it at, at 2x.
+pub const THUMB_W: u32 = 128;
+pub const THUMB_H: u32 = 72;
+
 /// What the Acciones window shows of a download.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Inspection {
@@ -12,48 +16,38 @@ pub struct Inspection {
     pub file_height: i32,
     pub setting: Quality,
     pub own_setting: bool,
-    /// -1 while still asking the site, 0 unknown.
+    /// What a download today would get: `ASKING` while the site is still being asked, 0 unknown.
     pub planned_height: i32,
     /// gallery-dl site: always the original file, no quality.
     pub original: bool,
 }
 
-/// Acciones → Sonido → Extraer (audio.rs).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(non_camel_case_types, reason = "SCREAMING names: what the channel and the files carry")]
-pub enum AudioOutcome {
-    SAVED,
-    ALREADY_THERE,
-    NO_AUDIO,
-    NO_FFMPEG,
-    NO_FILE,
-    FAILED,
-}
+impl Inspection {
+    /// `planned_height` of the first answer: the file is known, the site not asked yet.
+    pub const ASKING: i32 = -1;
 
-impl AudioOutcome {
-    pub const VALUES: [AudioOutcome; 6] = [
-        AudioOutcome::SAVED,
-        AudioOutcome::ALREADY_THERE,
-        AudioOutcome::NO_AUDIO,
-        AudioOutcome::NO_FFMPEG,
-        AudioOutcome::NO_FILE,
-        AudioOutcome::FAILED,
-    ];
-
-    /// The outcome a name stands for (what crosses the channel).
-    pub fn parse(name: &str) -> Option<AudioOutcome> {
-        AudioOutcome::VALUES.into_iter().find(|o| o.name() == name)
+    /// The site is still being asked (the first of two answers).
+    pub fn asking(&self) -> bool {
+        self.planned_height == Inspection::ASKING
     }
 
-    pub fn name(self) -> &'static str {
-        match self {
-            AudioOutcome::SAVED => "SAVED",
-            AudioOutcome::ALREADY_THERE => "ALREADY_THERE",
-            AudioOutcome::NO_AUDIO => "NO_AUDIO",
-            AudioOutcome::NO_FFMPEG => "NO_FFMPEG",
-            AudioOutcome::NO_FILE => "NO_FILE",
-            AudioOutcome::FAILED => "FAILED",
-        }
+    /// The height a download today would get, when the site said one.
+    pub fn planned(&self) -> Option<i32> {
+        (self.planned_height > 0).then_some(self.planned_height)
+    }
+}
+
+channel_enum! {
+    /// Acciones → Sonido → Extraer (audio.rs).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[expect(non_camel_case_types, reason = "SCREAMING names: what the channel and the files carry")]
+    pub enum AudioOutcome {
+        SAVED,
+        ALREADY_THERE,
+        NO_AUDIO,
+        NO_FFMPEG,
+        NO_FILE,
+        FAILED,
     }
 }
 
@@ -98,32 +92,15 @@ pub struct Freed {
     pub bytes: u64,
 }
 
-/// Ajustes → Inicio → "Abrir al iniciar sesión" (the app's autostart.rs finds and changes it).
-/// OTHER: the system opens InstaTray, but another copy (or also another copy).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AutostartState {
-    OFF,
-    ON,
-    OTHER,
-    UNAVAILABLE,
-}
-
-impl AutostartState {
-    pub const VALUES: [AutostartState; 4] =
-        [AutostartState::OFF, AutostartState::ON, AutostartState::OTHER, AutostartState::UNAVAILABLE];
-
-    /// The state a name stands for (what crosses the channel).
-    pub fn parse(name: &str) -> Option<AutostartState> {
-        AutostartState::VALUES.into_iter().find(|s| s.name() == name)
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            AutostartState::OFF => "OFF",
-            AutostartState::ON => "ON",
-            AutostartState::OTHER => "OTHER",
-            AutostartState::UNAVAILABLE => "UNAVAILABLE",
-        }
+channel_enum! {
+    /// Ajustes → Inicio → "Abrir al iniciar sesión" (the app's autostart.rs finds and changes it).
+    /// OTHER: the system opens InstaTray, but another copy (or also another copy).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum AutostartState {
+        OFF,
+        ON,
+        OTHER,
+        UNAVAILABLE,
     }
 }
 

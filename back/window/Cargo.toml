@@ -1,36 +1,33 @@
 [package]
 name = "instatray-window"
-version = "2.0.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "InstaTray's interface (the front): the downloads window, Ajustes and Acciones, in Slint"
 
-[lib]
-name = "instatray_window"
-path = "src/lib.rs"
-
-[[bin]]
-name = "instatray-window"
-path = "src/main.rs"
-
 [dependencies]
-instatray-shared = { path = "../shared" }
-instatray-engine = { path = "../engine" }
-instatray-icon = { path = "../icon" }
+instatray-shared.workspace = true
+instatray-engine.workspace = true
+instatray-icon.workspace = true
 serde_json.workspace = true
 slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "unstable-winit-030", "accessibility"] }
 # (unstable-winit-030: the winit Slint runs on, for the macOS activation policy (no Dock icon) and raising the window;
 # accessibility: AccessKit, so VoiceOver / Narrator read the window. Its tree is built only once a screen reader asks)
-png = "0.17"
+# the --preview PNGs: the version Slint already builds
+png = "0.18"
 rfd = { version = "0.15", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# "reduce motion" (motion.rs), asked of AppKit: the version Slint's winit and rfd already build
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # the real back, only for tests/channel.rs (the window against the back's own channel code)
-instatray = { path = "../app" }
+instatray.workspace = true
 regex.workspace = true
 # Slint's headless testing platform (same release as slint): the UI tests drive the real windows with no screen
 i-slint-backend-testing = "=1.19.1"

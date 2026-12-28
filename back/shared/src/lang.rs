@@ -1,7 +1,7 @@
 //! The interface language: Spanish or English, for the back (tray, notifications) and the window alike.
 //! Code writes the Spanish text, which is also the key of its English line in lang/en/*.tsv (concatenated into
-//! the binary by build.rs), so a missing translation shows Spanish instead of a blank. test/LangTest.java and the
-//! window's `lang_check.rs` check every literal passed to t/f/key has its line, with the same placeholders.
+//! the binary by build.rs), so a missing translation shows Spanish instead of a blank. `lang_check.rs` (a test) checks
+//! every literal of the back, shared and the window has its line, every line is used, with the same placeholders.
 //!
 //! Ajustes "Idioma" (setting "language"): Sistema follows the system's first preferred language (Spanish only if
 //! it is Spanish), or a fixed Español/English. Until `set()` is called the language is Spanish.
@@ -65,7 +65,7 @@ pub fn english_for(c: Choice, system_language: &str) -> bool {
 }
 
 /// The system's first preferred language, "es", "en"… (macOS: AppleLanguages; Windows: the UI language).
-pub fn system_language() -> String {
+fn system_language() -> String {
     sys_locale::get_locale().map(|l| l.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase()).unwrap_or_default()
 }
 
@@ -86,7 +86,7 @@ pub fn force(english: bool) {
     ENGLISH.store(english, Ordering::Relaxed);
 }
 
-/// Marks a Spanish key translated later, where it is shown (`LangTest` finds it).
+/// Marks a Spanish key translated later, where it is shown (`lang_check.rs` finds it).
 pub const fn key(es: &'static str) -> &'static str {
     es
 }
@@ -135,18 +135,11 @@ pub fn format(template: &str, args: &[&dyn std::fmt::Display]) -> String {
     out
 }
 
+include!("../lang_lines.rs");
+
 /// Spanish → English, one "spanish<TAB>english" line each; \n and \t escaped; # comments.
 pub fn parse(text: &str) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    for line in text.lines() {
-        if line.trim().is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some((es, en)) = line.split_once('\t') {
-            map.insert(unescape(es), unescape(en));
-        }
-    }
-    map
+    lang_lines(text).map(|(es, en)| (unescape(es), unescape(en))).collect()
 }
 
 fn unescape(s: &str) -> String {
@@ -156,6 +149,10 @@ fn unescape(s: &str) -> String {
 pub fn table() -> &'static HashMap<String, String> {
     &tables().en
 }
+
+#[cfg(test)]
+#[path = "lang_check.rs"]
+mod check;
 
 #[cfg(test)]
 mod tests {

@@ -13,11 +13,12 @@ use instatray::cookiefiles::CookieFiles;
 use instatray::frontlink::FrontLink;
 use instatray::hosts::{IntakeHost, QueueHost};
 use instatray::intake::LinkIntake;
+use instatray::job::JobRef;
 use instatray::prefs::{self, Prefs};
 use instatray::queue::DownloadQueue;
 use instatray::toolsetup::ToolSetup;
 use instatray::tray::{Actions, TrayUi, Ui};
-use instatray::{channel, jobfiles, log, opener, platform, settings, setup};
+use instatray::{channel, jobfiles, log, opener, platform, settings, setup, thumbs};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -61,7 +62,11 @@ fn main() {
     let back = Back {
         queue: queue.clone(),
         intake: intake.clone(),
-        actions: Arc::new(jobfiles::JobFiles::new(prefs.clone(), cookies.clone())),
+        actions: Arc::new(jobfiles::JobFiles::new(
+            prefs.clone(),
+            cookies.clone(),
+            thumbs::Thumbs::new(state_dir.join("thumbs")),
+        )),
         setup: Arc::new(setup::Setup::new(prefs.clone(), cookies.clone(), tools.clone(), queue.clone())),
         prefs: prefs.clone(),
     };
@@ -94,31 +99,34 @@ fn main() {
 
 /// The menu's actions: they reach parts made after the menu (the front, the intake) through these cells.
 fn menu_actions(front_cell: &Arc<OnceLock<Arc<FrontLink>>>, intake_cell: &Arc<OnceLock<Arc<LinkIntake>>>) -> Actions {
-    let (f1, f2, f3, i1) = (front_cell.clone(), front_cell.clone(), front_cell.clone(), intake_cell.clone());
     Actions {
-        show_window: Arc::new(move || {
-            if let Some(f) = f1.get() {
-                f.show();
-            }
-        }),
-        download_copied: Arc::new(move || {
-            if let Some(i) = i1.get() {
-                i.download_copied_now();
-            }
-        }),
-        close_front: Arc::new(move || {
-            if let Some(f) = f2.get() {
-                f.close();
-            }
-        }),
-        quit: Arc::new(move || {
-            log::write("Quit");
-            if let Some(f) = f3.get() {
-                f.close_and_flush();
-            }
-            std::process::exit(0);
-        }),
+        show_window: via(front_cell, FrontLink::show),
+        download_copied: via(intake_cell, LinkIntake::download_copied_now),
+        close_front: via(front_cell, FrontLink::close),
+        quit: {
+            let front = front_cell.clone();
+            Arc::new(move || {
+                log::write("Quit");
+                if let Some(f) = front.get() {
+                    f.close_and_flush();
+                }
+                std::process::exit(0);
+            })
+        },
     }
+}
+
+/// A menu action on a part made after the menu: nothing until the part is there.
+fn via<T: Send + Sync + 'static>(
+    cell: &Arc<OnceLock<Arc<T>>>,
+    action: impl Fn(&T) + Send + Sync + 'static,
+) -> Arc<dyn Fn() + Send + Sync> {
+    let cell = cell.clone();
+    Arc::new(move || {
+        if let Some(part) = cell.get() {
+            action(part);
+        }
+    })
 }
 
 /// Once the menu-bar item is up (on its thread).
@@ -149,10 +157,14 @@ fn on_ready(app: &Arc<App>) {
 /// cancel KEY, remove KEY, menu, front (connected or none), closefront, playable FILE (what "Ver" opens).
 fn control(app: &App, cmd: &str) -> String {
     let (name, arg) = cmd.split_once(char::is_whitespace).map_or((cmd, ""), |(n, a)| (n, a.trim()));
-    let job = app.queue.find_key(arg);
-    // top and cancel: only what is downloading or waiting
-    let queued = job.clone().filter(|j| !j.is_finished());
-    let no_job = || "no such job".to_string();
+    // the row of the key in arg; top and cancel: only what is downloading or waiting
+    let on_row = |queued_only: bool, action: &dyn Fn(&JobRef)| match app.queue.find_key(arg) {
+        Some(j) if !(queued_only && j.is_finished()) => {
+            action(&j);
+            "ok".to_string()
+        }
+        _ => "no such job".to_string(),
+    };
     match name {
         "" => app.front.show(),
         "queue" => {
@@ -174,7 +186,7 @@ fn control(app: &App, cmd: &str) -> String {
         }
         "accept" => app.intake.accept_notice(),
         // like the window field
-        "get" => return if app.intake.handle(arg, true) { "ok".into() } else { "no supported link".into() },
+        "get" => return if app.intake.submit(arg) { "ok".into() } else { "no supported link".into() },
         "front" => return if app.front.connected() { "connected".into() } else { "none".into() },
         "closefront" => app.front.close(), // like the menu's "Cerrar interfaz"
         "playable" => return opener::playable_path(&PathBuf::from(arg)).to_string_lossy().into_owned(),
@@ -186,18 +198,9 @@ fn control(app: &App, cmd: &str) -> String {
         }
         "pause" => app.queue.set_paused(true),
         "resume" => app.queue.set_paused(false),
-        "top" => match queued {
-            Some(j) => app.queue.move_job(&j, i32::MIN),
-            None => return no_job(),
-        },
-        "cancel" => match queued {
-            Some(j) => app.queue.cancel(&j),
-            None => return no_job(),
-        },
-        "remove" => match job {
-            Some(j) => app.queue.remove(&j),
-            None => return no_job(),
-        },
+        "top" => return on_row(true, &|j| app.queue.to_top(j)),
+        "cancel" => return on_row(true, &|j| app.queue.cancel(j)),
+        "remove" => return on_row(false, &|j| app.queue.remove(j)),
         _ => return "unknown command".into(),
     }
     "ok".into()

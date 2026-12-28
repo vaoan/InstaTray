@@ -12,7 +12,7 @@ use crate::lang::{self, t};
 use crate::names;
 use crate::prefs::{key, Prefs};
 use instatray_engine::Site;
-use instatray_icon::{Palette, TRAY_PX};
+use instatray_icon::{Mark, Palette, TRAY_PX};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -464,14 +464,15 @@ impl Ui for TrayUi {
         };
         let step = if pct < 0 { -1 } else { pct / FILL_STEP * FILL_STEP };
         let key = format!("{}:{}:{}", palette.name(), badge.as_deref().unwrap_or("-"), step);
-        let level = if step < 0 { -1.0 } else { step as f32 / 100.0 };
+        let level = (step >= 0).then(|| step as f32 / 100.0);
         // the macOS item is tinted to suit the bar when idle; Windows shows the aqua tile (a fixed arrow would
         // vanish on a light taskbar)
         let template = idle && !crate::platform::WINDOWS;
         let png = if template {
             self.arrow()
         } else {
-            self.icon(&key, || instatray_icon::render(TRAY_PX, palette, badge.as_deref(), level))
+            let mark = badge.as_deref().map_or(Mark::Arrow, Mark::Badge);
+            self.icon(&key, || instatray_icon::render(TRAY_PX, palette, mark, level))
         };
         let tip = Self::tooltip(src.as_ref(), pending);
         let changed = {

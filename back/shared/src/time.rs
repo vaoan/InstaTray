@@ -1,6 +1,7 @@
 //! Clock helpers: epoch milliseconds (what jobs.tsv and the channel use), local dates and local formatting (the
 //! back's two stamps are the app's time.rs, built with `format_local`).
-//! Local = the system's time zone (`jiff`: the zone database of macOS, a bundled copy on Windows).
+//! Local = the system's time zone (`jiff`: the zone database of macOS, a bundled copy on Windows). jiff is used
+//! here and nowhere else.
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -14,13 +15,16 @@ pub fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
+/// A time zone (the search's days are local days: `query.rs`).
+pub type Zone = TimeZone;
+
 /// The system's time zone (cached by jiff, which notices a change of zone).
-pub fn local_zone() -> TimeZone {
+pub(crate) fn local_zone() -> TimeZone {
     TimeZone::system()
 }
 
 /// The date of an epoch-ms instant in `zone`.
-pub fn date_in(ms: i64, zone: &TimeZone) -> Date {
+fn date_in(ms: i64, zone: &TimeZone) -> Date {
     Timestamp::from_millisecond(ms).map_or(EPOCH_DAY, |t| t.to_zoned_datetime(zone.clone()).date())
 }
 
@@ -32,8 +36,32 @@ pub fn format_local(ms: i64, fmt: &str) -> String {
 }
 
 /// Epoch ms of the first instant of `day` in `zone`: its midnight, or the end of a summer-time gap that skips it.
-pub fn start_of_day(day: Date, zone: &TimeZone) -> Option<i64> {
+fn start_of_day(day: Date, zone: &TimeZone) -> Option<i64> {
     day.to_zoned_datetime(zone.clone()).ok().map(|z| z.timestamp().as_millisecond())
+}
+
+/// Epoch ms of the first instant of the local day of `now` in `zone`, and of the day before ("hoy", "ayer").
+pub(crate) fn day_starts(now: i64, zone: &Zone) -> (i64, i64) {
+    let today = date_in(now, zone);
+    let start = |d| start_of_day(d, zone).unwrap_or(now);
+    (start(today), start(today.yesterday().unwrap_or(today)))
+}
+
+/// A "20261220" date formatted with strftime's `fmt` ("%d/%m/%Y" → "20/12/2026"); None when it isn't one.
+pub fn format_day(yyyymmdd: &str, fmt: &str) -> Option<String> {
+    parse_yyyymmdd(yyyymmdd).map(|d| d.strftime(fmt).to_string())
+}
+
+/// A zone a fixed number of hours from UTC (tests: a zone with no summer time).
+#[cfg(test)]
+pub(crate) fn fixed_zone(hours: i8) -> Zone {
+    TimeZone::fixed(jiff::tz::offset(hours))
+}
+
+/// Epoch ms of a local time in `zone` (tests).
+#[cfg(test)]
+pub(crate) fn local_ms(zone: &Zone, (y, mo, d): (i16, i8, i8), (h, mi): (i8, i8)) -> i64 {
+    jiff::civil::date(y, mo, d).at(h, mi, 0, 0).to_zoned_datetime(zone.clone()).unwrap().timestamp().as_millisecond()
 }
 
 /// "20261220" (yt-dlp's `upload_date`) as a date; anything else is None.
@@ -80,6 +108,17 @@ mod tests {
             start_of_day(date(2026, 9, 5), &santiago),
             Some(ms(&TimeZone::fixed(tz::offset(-4)), date(2026, 9, 5), 0, 0))
         );
+    }
+
+    #[test]
+    fn day_starts_and_days() {
+        let at = ms(&bogota(), date(2026, 12, 26), 15, 0);
+        let midnight = ms(&bogota(), date(2026, 12, 26), 0, 0);
+        assert_eq!(day_starts(at, &bogota()), (midnight, midnight - 24 * 3_600_000));
+        assert_eq!(local_ms(&fixed_zone(-5), (2026, 12, 26), (15, 0)), at);
+        assert_eq!(format_day("20261220", "%d/%m/%Y").as_deref(), Some("20/12/2026"));
+        assert_eq!(format_day("20260305", "%b %-d, %Y").as_deref(), Some("Mar 5, 2026"));
+        assert_eq!((format_day("-", "%Y"), format_day("", "%Y")), (None, None));
     }
 
     #[test]

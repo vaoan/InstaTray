@@ -24,7 +24,7 @@ const RESTART_PAUSE: Duration = Duration::from_secs(2);
 /// The longest a clipboard read waits for the helper's answer.
 const READ_TIMEOUT: Duration = Duration::from_secs(3);
 
-pub struct Helper {
+struct Helper {
     /// Itself, for the clipboard it hands out.
     me: Weak<Helper>,
     events: Events,

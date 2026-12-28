@@ -13,7 +13,7 @@ pub fn ordinal(n: i64) -> String {
 }
 
 /// `ordinal()` in a given language.
-pub fn ordinal_in(n: i64, english: bool) -> String {
+fn ordinal_in(n: i64, english: bool) -> String {
     if !english {
         return format!("{n}.º");
     }
@@ -58,7 +58,7 @@ pub fn found(raw: &str) -> String {
     let size = if f[4] == "NA" { t("tamaño desconocido") } else { names::bytes(f[4].parse().unwrap_or(0.0)) };
     let how = if f[2].starts_with("m3u8") {
         t("HLS (fragmentos .ts/.m4s)")
-    } else if f[2].starts_with("http_dash") || f[2].contains("dash") {
+    } else if f[2].contains("dash") {
         t("DASH (fragmentos)")
     } else if f[2].starts_with("http") {
         t("archivo directo por HTTP")

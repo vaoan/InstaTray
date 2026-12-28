@@ -1,54 +1,71 @@
 // Vector icons for the buttons, drawn on a 12×12 grid as SVG path commands and scaled to the Glyph's size.
 
-export enum GlyphKind { none, cross, up, play, pause, magnifier, globe, retry, trash, gear, more, check, chevron }
+export enum GlyphKind {
+    none,
+    cross,
+    up,
+    down,
+    play,
+    pause,
+    magnifier,
+    globe,
+    retry,
+    trash,
+    gear,
+    more,
+    check,
+    chevron,
+    chevron-right }
 
 // One drawing on the 12×12 grid in the ink, filling the Glyph: filled, or stroked with round ends and corners,
 // 1.5 px unless the kind says otherwise (a filled one has no stroke: Slint fits a stroke's width inside the box,
 // which shrinks the shape).
 export component Glyph inherits Rectangle {
-    in property <GlyphKind> kind;
-    in property <color> ink;
-    width: 12px;
-    height: 12px;
+        in property <GlyphKind> kind;
+        in property <color> ink;
+        width: 12px;
+        height: 12px;
 
-    pure function commands-of(k: GlyphKind) -> string {
-        if k == GlyphKind.cross { return "M 2.5 2.5 L 9.5 9.5 M 9.5 2.5 L 2.5 9.5"; }
-        if k == GlyphKind.up { return "M 1.5 1.5 L 10.5 1.5 M 6 4 L 6 11 M 3 7 L 6 4 L 9 7"; }
-        if k == GlyphKind.play { return "M 3 1.5 L 10.5 6 L 3 10.5 Z"; }
-        if k == GlyphKind.pause { return "M 3.5 2.5 L 5 2.5 L 5 9.5 L 3.5 9.5 Z M 7 2.5 L 8.5 2.5 L 8.5 9.5 L 7 9.5 Z"; }
-        if k == GlyphKind.magnifier { return "M 8.5 5 A 3.5 3.5 0 1 0 1.5 5 A 3.5 3.5 0 1 0 8.5 5 M 7.5 7.5 L 10.5 10.5"; }
-        if k == GlyphKind.globe {
-            return "M 11 6 A 5 5 0 1 0 1 6 A 5 5 0 1 0 11 6 M 8.2 6 A 2.2 5 0 1 0 3.8 6 A 2.2 5 0 1 0 8.2 6 M 1 6 L 11 6";
-        }
-        if k == GlyphKind.retry { return "M 8.25 2.1 A 4.5 4.5 0 1 0 10.23 7.54 M 8.2 0.4 L 9.6 3.4 L 6.4 3.8"; }
-        if k == GlyphKind.trash { return "M 1.5 3 L 10.5 3 M 4.5 3 L 4.5 1.5 L 7.5 1.5 L 7.5 3 M 2.8 3 L 3.5 11 L 8.5 11 L 9.2 3"; }
-        if k == GlyphKind.gear {
+        pure function commands-of(k: GlyphKind) -> string {
+            if k == GlyphKind.cross { return "M 2.5 2.5 L 9.5 9.5 M 9.5 2.5 L 2.5 9.5"; }
+            if k == GlyphKind.up { return "M 1.5 1.5 L 10.5 1.5 M 6 4 L 6 11 M 3 7 L 6 4 L 9 7"; }
+            if k == GlyphKind.down { return "M 6 1 L 6 8 M 3 5 L 6 8 L 9 5 M 1.5 10.5 L 10.5 10.5"; }
+            if k == GlyphKind.play { return "M 3 1.5 L 10.5 6 L 3 10.5 Z"; }
+            if k == GlyphKind.pause { return "M 3.5 2.5 L 5 2.5 L 5 9.5 L 3.5 9.5 Z M 7 2.5 L 8.5 2.5 L 8.5 9.5 L 7 9.5 Z"; }
+            if k == GlyphKind.magnifier { return "M 8.5 5 A 3.5 3.5 0 1 0 1.5 5 A 3.5 3.5 0 1 0 8.5 5 M 7.5 7.5 L 10.5 10.5"; }
+            if k == GlyphKind.globe {
+                return "M 11 6 A 5 5 0 1 0 1 6 A 5 5 0 1 0 11 6 M 8.2 6 A 2.2 5 0 1 0 3.8 6 A 2.2 5 0 1 0 8.2 6 M 1 6 L 11 6";
+            }
+            if k == GlyphKind.retry { return "M 8.25 2.1 A 4.5 4.5 0 1 0 10.23 7.54 M 8.2 0.4 L 9.6 3.4 L 6.4 3.8"; }
+            if k == GlyphKind.trash { return "M 1.5 3 L 10.5 3 M 4.5 3 L 4.5 1.5 L 7.5 1.5 L 7.5 3 M 2.8 3 L 3.5 11 L 8.5 11 L 9.2 3"; }
+            if k == GlyphKind.gear {
             // 8 teeth (outer radius 6, inner 4.6) and the hole, even-odd
             return "M 11.88 4.83 L 11.88 7.17 L 10.51 6.90 L 9.82 8.56 L 10.99 9.33 L 9.33 10.99 L 8.56 9.82 L 6.90 10.51 L 7.17 11.88 L 4.83 11.88 L 5.10 10.51 L 3.44 9.82 L 2.67 10.99 L 1.01 9.33 L 2.18 8.56 L 1.49 6.90 L 0.12 7.17 L 0.12 4.83 L 1.49 5.10 L 2.18 3.44 L 1.01 2.67 L 2.67 1.01 L 3.44 2.18 L 5.10 1.49 L 4.83 0.12 L 7.17 0.12 L 6.90 1.49 L 8.56 2.18 L 9.33 1.01 L 10.99 2.67 L 9.82 3.44 L 10.51 5.10 Z M 8 6 A 2 2 0 1 0 4 6 A 2 2 0 1 0 8 6 Z";
+            }
+            if k == GlyphKind.more {
+                return "M 3.4 6 A 1.4 1.4 0 1 0 0.6 6 A 1.4 1.4 0 1 0 3.4 6 Z M 7.4 6 A 1.4 1.4 0 1 0 4.6 6 A 1.4 1.4 0 1 0 7.4 6 Z M 11.4 6 A 1.4 1.4 0 1 0 8.6 6 A 1.4 1.4 0 1 0 11.4 6 Z";
+            }
+            if k == GlyphKind.check { return "M 1.5 6.5 L 4.5 9.5 L 10.5 2.5"; }
+            if k == GlyphKind.chevron { return "M 2.5 4.5 L 6 8 L 9.5 4.5"; }
+            if k == GlyphKind.chevron-right { return "M 4.5 2.5 L 8 6 L 4.5 9.5"; }
+            ""
         }
-        if k == GlyphKind.more {
-            return "M 3.4 6 A 1.4 1.4 0 1 0 0.6 6 A 1.4 1.4 0 1 0 3.4 6 Z M 7.4 6 A 1.4 1.4 0 1 0 4.6 6 A 1.4 1.4 0 1 0 7.4 6 Z M 11.4 6 A 1.4 1.4 0 1 0 8.6 6 A 1.4 1.4 0 1 0 11.4 6 Z";
-        }
-        if k == GlyphKind.check { return "M 1.5 6.5 L 4.5 9.5 L 10.5 2.5"; }
-        if k == GlyphKind.chevron { return "M 2.5 4.5 L 6 8 L 9.5 4.5"; }
-        ""
-    }
 
-    property <bool> filled: kind == GlyphKind.play || kind == GlyphKind.pause || kind == GlyphKind.gear || kind == GlyphKind.more;
+        property <bool> filled: kind == GlyphKind.play || kind == GlyphKind.pause || kind == GlyphKind.gear || kind == GlyphKind.more;
     // the globe's lines are thinner and square-ended (its meridians would blur), the check's a bit heavier
     property <length> line: kind == GlyphKind.globe ? 1.2px : kind == GlyphKind.check ? 1.6px : 1.5px;
 
-    if kind != GlyphKind.none: Path {
-        width: root.width;
-        height: root.height;
-        viewbox-width: 12;
-        viewbox-height: 12;
-        commands: root.commands-of(root.kind);
-        fill: root.filled ? root.ink : transparent;
-        stroke: root.filled ? transparent : root.ink;
-        stroke-width: root.filled ? 0px : root.line;
-        stroke-line-cap: root.kind == GlyphKind.globe ? butt : round;
-        stroke-line-join: root.kind == GlyphKind.globe ? miter : round;
-        fill-rule: evenodd;
+        if kind != GlyphKind.none: Path {
+            width: root.width;
+            height: root.height;
+            viewbox-width: 12;
+            viewbox-height: 12;
+            commands: root.commands-of(root.kind);
+            fill: root.filled ? root.ink : transparent;
+            stroke: root.filled ? transparent : root.ink;
+            stroke-width: root.filled ? 0px : root.line;
+            stroke-line-cap: root.kind == GlyphKind.globe ? butt : round;
+            stroke-line-join: root.kind == GlyphKind.globe ? miter : round;
+            fill-rule: evenodd;
+        }
     }
-}

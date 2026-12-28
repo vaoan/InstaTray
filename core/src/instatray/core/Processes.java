@@ -16,7 +16,6 @@ final class Processes {
      * .part file for the next fragment, so cleaning up earlier leaves the file behind.
      */
     static void killAndWait(Process p) {
-        if (p == null) return;
         List<ProcessHandle> children = p.descendants().toList();
         children.forEach(ProcessHandle::destroy);
         p.destroy();

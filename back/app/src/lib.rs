@@ -3,14 +3,14 @@
 //! `instatray-shared` crate: re-exported below, or extended by the back's own module of the same name (`channel`,
 //! `job`, `lang`, `names`, `prefs`, `time`), so the back names them as its own modules.
 
-pub use instatray_shared::{message, ops, query, replies, wire};
+pub use instatray_shared::{b64, message, ops, query, replies, wire};
 
 pub mod audio;
 pub mod autostart;
-pub mod b64;
 pub mod backlink;
 pub mod channel;
 pub mod cookiefiles;
+pub mod files;
 pub mod frontlink;
 pub mod hosts;
 pub mod intake;
@@ -30,6 +30,7 @@ pub mod settings;
 pub mod setup;
 #[cfg(test)]
 pub(crate) mod testkit;
+pub mod thumbs;
 pub mod time;
 pub mod toolsetup;
 pub mod tray;

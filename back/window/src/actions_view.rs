@@ -1,7 +1,7 @@
 //! What Acciones says about a download (its pure half): the file line, the three qualities,
 //! why "Volver a bajar" is or isn't offered, and the sound's line. Tested; actions.rs only shows them.
 
-use crate::view::{height_text, keep_end, quality_text};
+use crate::view::{height_text, quality_text};
 use instatray_engine::Site;
 use instatray_shared::lang::{self, t};
 use instatray_shared::names;
@@ -12,8 +12,8 @@ pub fn differs(i: &Inspection) -> bool {
     if i.original || i.file_height <= 0 {
         return false;
     }
-    if i.planned_height > 0 {
-        return i.planned_height != i.file_height;
+    if let Some(planned) = i.planned() {
+        return planned != i.file_height;
     }
     i.setting.height() > 0 && i.file_height > i.setting.height() as i32
 }
@@ -47,7 +47,7 @@ pub fn file_view(i: Option<&Inspection>, finished: bool) -> FileView {
         Some(Inspection { file: Some(f), exists, .. }) => {
             v.state = if *exists { t("Está en la carpeta donde se bajó") } else { t("Ya no está en esa ruta") };
             v.tip = f.to_string_lossy().into_owned();
-            v.path = keep_end(&v.tip, PATH_CHARS);
+            v.path = names::keep_end(&v.tip, PATH_CHARS);
             v.gone = !exists;
         }
     }
@@ -85,7 +85,7 @@ pub fn quality_view(i: Option<&Inspection>, site: Site) -> QualityView {
         } else {
             t("La general (esta red no tiene una propia).")
         },
-        planned: if i.planned_height < 0 { t("Revisando…") } else { height_text(i.planned_height) },
+        planned: if i.asking() { t("Revisando…") } else { height_text(i.planned_height) },
     }
 }
 
@@ -105,10 +105,10 @@ pub fn redownload_reason(i: Option<&Inspection>, finished: bool) -> String {
         return t("No se pudo leer la calidad del archivo.");
     }
     if differs(i) {
-        let target = if i.planned_height > 0 { height_text(i.planned_height) } else { quality_text(i.setting) };
+        let target = i.planned().map_or_else(|| quality_text(i.setting), height_text);
         return lang::f("Borra el archivo (%s) y lo baja en %s.", &[&height_text(i.file_height), &target]);
     }
-    if i.planned_height < 0 {
+    if i.asking() {
         return t("Revisando qué ofrece el sitio…");
     }
     t("El archivo ya tiene la calidad de Ajustes.")
@@ -117,7 +117,7 @@ pub fn redownload_reason(i: Option<&Inspection>, finished: bool) -> String {
 /// The grey line under "Extraer sonido": what it does, then what it did.
 pub fn sound_text(r: Option<&AudioResult>) -> String {
     let Some(r) = r else { return t("Guarda solo el sonido junto al video, con la calidad con que se bajó.") };
-    let name = keep_end(&r.file.as_deref().map(names::file_name).unwrap_or_default(), SOUND_NAME_CHARS);
+    let name = names::keep_end(&r.file.as_deref().map(names::file_name).unwrap_or_default(), SOUND_NAME_CHARS);
     match r.outcome {
         AudioOutcome::SAVED if r.encoder == "copy" => {
             lang::f("Guardado %s: %s tal como se bajó, sin recomprimir.", &[&name, &r.codec.to_uppercase()])
@@ -260,6 +260,6 @@ mod tests {
         assert_eq!(sound_text(Some(&there)), "Ya estaba en la carpeta: clip.m4a");
         assert_eq!(sound_text(Some(&AudioResult::of(AudioOutcome::NO_AUDIO))), "Este video no tiene sonido.");
         assert_eq!(sound_text(Some(&AudioResult::of(AudioOutcome::FAILED))), "No se pudo extraer el sonido.");
-        assert_eq!(keep_end(&format!("{}.opus", "b".repeat(50)), 40).chars().count(), 40);
+        assert_eq!(names::keep_end(&format!("{}.opus", "b".repeat(50)), 40).chars().count(), 40);
     }
 }

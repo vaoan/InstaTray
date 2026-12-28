@@ -7,10 +7,12 @@ use crate::backlink::{Back, BackLink};
 use crate::channel::Handoff;
 use crate::ops::Event;
 use crate::platform;
+use crate::proc;
 use std::io::BufReader;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,6 +20,8 @@ use std::time::{Duration, Instant};
 const CONNECTING: Duration = Duration::from_secs(15);
 /// How long a front told to quit has before it is killed.
 const QUIT_GRACE: Duration = Duration::from_secs(3);
+/// How often a front told to quit is looked at.
+const QUIT_POLL: Duration = Duration::from_millis(100);
 /// "Salir del todo": the moment the quit line gets to go out before the back exits.
 const QUIT_FLUSH: Duration = Duration::from_millis(300);
 
@@ -38,7 +42,7 @@ pub struct FrontLink {
     /// The front this back started, until it connects, or for good.
     process: Mutex<Option<Started>>,
     /// "Mostrar ventana" while the started front was not connected yet: shown when it connects.
-    show_on_connect: Mutex<bool>,
+    show_on_connect: AtomicBool,
 }
 
 impl FrontLink {
@@ -52,7 +56,7 @@ impl FrontLink {
             on_change: Box::new(on_change),
             front: Mutex::new(None),
             process: Mutex::new(None),
-            show_on_connect: Mutex::new(false),
+            show_on_connect: AtomicBool::new(false),
         })
     }
 
@@ -76,7 +80,7 @@ impl FrontLink {
             let alive = matches!(started.child.try_wait(), Ok(None));
             if alive && started.at.elapsed() < CONNECTING {
                 if show {
-                    *self.show_on_connect.lock().unwrap() = true;
+                    self.show_on_connect.store(true, Ordering::Relaxed);
                 }
                 return;
             }
@@ -85,7 +89,7 @@ impl FrontLink {
             crate::log::write("ERROR starting the interface: instatray-window is missing");
             return;
         };
-        let mut c = crate::proc::command(&cmd, &[]);
+        let mut c = proc::command(&cmd, &[]);
         c.stdin(Stdio::null()).stdout(Stdio::null());
         // its last run only
         match std::fs::File::create(self.state_dir.join("front.log")) {
@@ -113,17 +117,7 @@ impl FrontLink {
             f.event(Event::Quit);
         }
         if let Some(mut started) = self.process.lock().unwrap().take() {
-            std::thread::spawn(move || {
-                let deadline = Instant::now() + QUIT_GRACE;
-                while Instant::now() < deadline {
-                    if !matches!(started.child.try_wait(), Ok(None)) {
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                let _ = started.child.kill();
-                let _ = started.child.wait();
-            });
+            std::thread::spawn(move || proc::wait_or_kill(&mut started.child, QUIT_GRACE, QUIT_POLL));
         }
     }
 
@@ -149,7 +143,7 @@ impl Handoff for Arc<FrontLink> {
         if let Some(old) = old {
             old.event(Event::Quit); // one interface at a time
         }
-        let show = std::mem::take(&mut *self.show_on_connect.lock().unwrap());
+        let show = self.show_on_connect.swap(false, Ordering::Relaxed);
         let me = self.clone();
         std::thread::Builder::new()
             .name("front-link".into())
@@ -177,24 +171,10 @@ impl Handoff for Arc<FrontLink> {
 
 // ---------------------------------------------------------------- how the front is started
 
-/// The front's program on macOS (Contents/MacOS/, next to instatray-back) and in cargo's target folder.
-const WINDOW_EXE: &str = "instatray-window";
-/// The front's program on Windows, next to InstaTray.exe (install.ps1 copies both).
-const WINDOW_EXE_WINDOWS: &str = "InstaTrayWindow.exe";
-
-/// Where the front's program may be, in `dir` (the back's own folder): the installed name first, then cargo's.
-fn window_candidates(dir: &Path, windows: bool) -> Vec<PathBuf> {
-    if windows {
-        vec![dir.join(WINDOW_EXE_WINDOWS), dir.join(format!("{WINDOW_EXE}.exe"))]
-    } else {
-        vec![dir.join(WINDOW_EXE)]
-    }
-}
-
 /// "instatray-window [--show]" from `dir`; None when the program is not there. The back always listens on the
 /// default port (`channel::PORT`), which is also the front's default: no --port.
 pub fn command_in(dir: &Path, windows: bool, show: bool) -> Option<Vec<String>> {
-    let exe = window_candidates(dir, windows).into_iter().find(|p| p.is_file())?;
+    let exe = platform::window_exes(dir, windows).into_iter().find(|p| p.is_file())?;
     let mut cmd = vec![exe.to_string_lossy().into_owned()];
     if show {
         cmd.push("--show".into());
@@ -212,19 +192,14 @@ pub fn command(show: bool) -> Option<Vec<String>> {
 mod tests {
     use super::*;
 
-    fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("instatray-frontlink-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
+    use crate::testkit::temp_dir;
 
     #[test]
     fn mac_command() {
-        let d = temp("mac");
+        let d = temp_dir("frontlink-mac");
         assert_eq!(command_in(&d, false, true), None);
-        std::fs::write(d.join(WINDOW_EXE), "").unwrap();
-        let exe = d.join(WINDOW_EXE).to_string_lossy().into_owned();
+        std::fs::write(d.join("instatray-window"), "").unwrap();
+        let exe = d.join("instatray-window").to_string_lossy().into_owned();
         assert_eq!(command_in(&d, false, false), Some(vec![exe.clone()]));
         assert_eq!(command_in(&d, false, true), Some(vec![exe, "--show".into()]));
         std::fs::remove_dir_all(&d).unwrap();
@@ -232,12 +207,12 @@ mod tests {
 
     #[test]
     fn windows_command_prefers_the_installed_name() {
-        let d = temp("win");
+        let d = temp_dir("frontlink-win");
         std::fs::write(d.join("instatray-window.exe"), "").unwrap();
         let cargo = d.join("instatray-window.exe").to_string_lossy().into_owned();
         assert_eq!(command_in(&d, true, false), Some(vec![cargo]));
-        std::fs::write(d.join(WINDOW_EXE_WINDOWS), "").unwrap();
-        let installed = d.join(WINDOW_EXE_WINDOWS).to_string_lossy().into_owned();
+        std::fs::write(d.join("InstaTrayWindow.exe"), "").unwrap();
+        let installed = d.join("InstaTrayWindow.exe").to_string_lossy().into_owned();
         assert_eq!(command_in(&d, true, true), Some(vec![installed, "--show".into()]));
         std::fs::remove_dir_all(&d).unwrap();
     }

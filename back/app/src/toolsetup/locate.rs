@@ -3,7 +3,7 @@
 
 use super::{FFMPEG, GALLERY_DL, TOOLS, YT_DLP};
 use crate::platform;
-use instatray_engine::{probe, Tools};
+use instatray_engine::{probe, Engine, Tools};
 use std::path::{Path, PathBuf};
 
 /// Where the tools are right now (for fetch), with the app's tool environment.
@@ -26,6 +26,24 @@ impl Tools for Located {
     }
     fn environment(&self) -> Vec<(String, String)> {
         tool_environment()
+    }
+}
+
+impl Located {
+    /// The tool that runs this engine's downloads; None when it is missing.
+    pub fn for_engine(&self, engine: Engine) -> Option<&str> {
+        match engine {
+            Engine::YT_DLP => self.yt_dlp.as_deref(),
+            Engine::GALLERY_DL => self.gallery_dl.as_deref(),
+        }
+    }
+}
+
+/// The command name of the tool that runs this engine's downloads.
+pub fn tool_name(engine: Engine) -> &'static str {
+    match engine {
+        Engine::YT_DLP => YT_DLP,
+        Engine::GALLERY_DL => GALLERY_DL,
     }
 }
 

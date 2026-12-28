@@ -1,5 +1,5 @@
-//! The interface language, applied to both halves: the texts Rust builds (`instatray_shared::lang`, the back's tables) and
-//! the fixed texts of the .slint files (@tr, the same tables bundled by build.rs). Ajustes → Idioma ("language":
+//! The interface language, applied to both halves: the texts Rust builds (`instatray_shared::lang`, the back's tables)
+//! and the fixed texts of the .slint files (@tr, the same tables bundled by build.rs). Ajustes → Idioma ("language":
 //! system/es/en; "system" = Spanish only if the system's first preferred language is Spanish, like the back).
 
 use instatray_shared::lang;
@@ -26,31 +26,5 @@ pub fn set_english(english: bool) {
     // picks the system's language by itself when it makes one): not remembered, so the next call asks again.
     if slint::select_bundled_translation(if english { "en" } else { "" }).is_ok() {
         APPLIED.with(|a| a.set(Some(english)));
-    }
-}
-
-/// The system's "reduce motion" (macOS: Accessibility → Display → Reduce motion; Windows: "Animation effects"
-/// off): the progress bars then stand still. Read when the window shows (one quick `defaults` call on macOS), never
-/// polled.
-pub fn reduce_motion() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("/usr/bin/defaults")
-            .args(["read", "com.apple.universalaccess", "reduceMotion"])
-            .stderr(std::process::Stdio::null())
-            .output()
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
-    }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
-        let mut on: i32 = 1;
-        // SAFETY: the call writes one BOOL into `on`
-        let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
-        ok != 0 && on == 0
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        false
     }
 }

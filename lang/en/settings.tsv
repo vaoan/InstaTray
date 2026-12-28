@@ -1,4 +1,11 @@
-# English for SettingsDialog.java (Ajustes): spanish<TAB>english
+# Ajustes (back/window: settings.rs, settings_view.rs, pickers.rs, view.rs quality names; ui/settings.slint): spanish<TAB>english
+Cookies: ninguna en Descargas	Cookies: none in Downloads
+Cookies: %s	Cookies: %s
+Máxima	Best
+Sistema	System
+<red social>	<site>
+Elige la carpeta para los videos	Choose the folder for videos
+Elige el archivo de cookies de %s	Choose the cookie file of %s
 1 vez	once
 %d veces	%d times
 Ajustes	Settings
@@ -32,7 +39,7 @@ Revisando…	Checking…
 Requisitos	Requirements
 Instala lo que falte con winget y actualiza yt-dlp, gallery-dl, ffmpeg y deno.	Installs what is missing with winget and updates yt-dlp, gallery-dl, ffmpeg and deno.
 Instala lo que falte con Homebrew y actualiza yt-dlp, gallery-dl, ffmpeg y deno.	Installs what is missing with Homebrew and updates yt-dlp, gallery-dl, ffmpeg and deno.
-Todo instalado ✓	Everything installed ✓
+Todo instalado	Everything installed
 Falta: %s	Missing: %s
 General	General
 Elige el archivo de cookies de cada red social. Sin elegir, se usa el de Descargas.	Pick each site's cookie file. Without one picked, the one in Downloads is used.
@@ -64,3 +71,15 @@ Apagada: sus enlaces copiados no se bajan	Off: its copied links are not download
 Bajar los enlaces de esta red social	Download this site's links
 Cargar también la ventana	Load the window too
 Apagada, solo arranca lo que descarga: la ventana tarda un poco más en abrir.	Off, only the downloading part starts: the window takes a little longer to open.
+Se borró 1 archivo (%s).	1 file deleted (%s).
+Se borraron %d archivos (%s).	%d files deleted (%s).
+Claro	Light
+Oscuro	Dark
+Acerca de	About
+Versión %s	Version %s
+Miniaturas	Thumbnails
+La imagen de cada video descargado, en la lista.	Each downloaded video's picture, in the list.
+Solo el sitio	Site only
+Miniatura	Thumbnail
+Sitio y miniatura	Site and thumbnail
+Ver sitios	See sites

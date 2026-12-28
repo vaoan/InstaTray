@@ -93,22 +93,6 @@ pub fn read_job_ref(m: &Obj) -> Option<u64> {
     u64::try_from(num(m, "job", -1)).ok()
 }
 
-/// "move" to the top: `{"job":id,"delta":"top"}`.
-pub fn move_to_top(job: u64) -> Obj {
-    let mut m = job_ref(job);
-    m.insert("delta".into(), "top".into());
-    m
-}
-
-/// A move's delta: -1 up, 1 down, `i32::MIN` for "top".
-pub fn read_delta(m: &Obj) -> i32 {
-    if str_of(m, "delta") == Some("top") {
-        i32::MIN
-    } else {
-        i32::try_from(num(m, "delta", 0)).unwrap_or(0)
-    }
-}
-
 /// `{"text":…}`: what "submit" and "copy" send, what "output" answers.
 pub fn text(t: &str) -> Obj {
     obj(json!({"text": t}))
@@ -190,6 +174,16 @@ pub fn found(found: bool) -> Obj {
 
 pub fn read_found(m: &Obj) -> bool {
     boolean(m, "found", true)
+}
+
+/// "thumbnail"'s answer: the video's picture, a PNG (`replies::THUMB_W` × `THUMB_H`), or none.
+pub fn thumbnail(png: Option<&[u8]>) -> Obj {
+    obj(json!({"png": png.map(crate::b64::encode).unwrap_or_default()}))
+}
+
+/// None: no picture (none could be made, or the row has no file).
+pub fn read_thumbnail(m: &Obj) -> Option<Vec<u8>> {
+    Some(crate::b64::decode(str_of(m, "png")?)).filter(|png| !png.is_empty())
 }
 
 /// "missingTools"'s answer.
@@ -299,9 +293,9 @@ pub fn read_note(line: &str) -> Option<Message> {
 
 // ---------------------------------------------------------------- rows
 
-pub fn job(r: &Row) -> Value {
+pub fn job(r: &Row) -> Obj {
     let s = &r.state;
-    json!({
+    obj(json!({
         "id": r.id,
         "created": r.created,
         "site": r.link.site.name(),
@@ -321,17 +315,18 @@ pub fn job(r: &Row) -> Value {
         "bytes": s.bytes,
         "missing": s.missing,
         "notBefore": s.not_before,
-    })
+    }))
 }
 
-/// A new copy of a row, or None when its site is unknown (a newer back).
+/// A row's id (None: not a row, or a broken one).
+pub fn read_job_id(m: &Obj) -> Option<u64> {
+    m.get("id").and_then(Value::as_u64)
+}
+
+/// A new copy of a row, or None when its site is unknown (a newer back) or it has no id.
 pub fn read_job(m: &Obj) -> Option<Row> {
-    let mut r = Row {
-        id: num(m, "id", 0) as u64,
-        link: read_link(m)?,
-        created: num(m, "created", 0),
-        state: JobState::default(),
-    };
+    let mut r =
+        Row { id: read_job_id(m)?, link: read_link(m)?, created: num(m, "created", 0), state: JobState::default() };
     update_job(&mut r, m);
     Some(r)
 }
@@ -339,7 +334,7 @@ pub fn read_job(m: &Obj) -> Option<Row> {
 /// The fields that change, in place (the window keeps its selection by id).
 pub fn update_job(r: &mut Row, m: &Obj) {
     let s = &mut r.state;
-    if let Some(status) = Status::parse(str_or(m, "status", "QUEUED")) {
+    if let Some(status) = str_of(m, "status").and_then(Status::parse) {
         s.status = status;
     }
     s.percent = num(m, "percent", -1) as i32;
@@ -447,9 +442,9 @@ pub fn filter(r: &Request) -> Value {
 
 pub fn read_filter(m: &Obj) -> Request {
     Request {
-        status: Filter::parse(str_or(m, "status", "ALL")),
+        status: str_of(m, "status").and_then(Filter::parse).unwrap_or_default(),
         text: str_or(m, "text", "").into(),
-        sort: Sort::parse(str_or(m, "sort", "NEWEST")),
+        sort: str_of(m, "sort").and_then(Sort::parse).unwrap_or_default(),
         menus: Menus { site: site(m), author: str_or(m, "author", "").into() },
     }
 }
@@ -588,11 +583,11 @@ fn str_of<'a>(m: &'a Obj, key: &str) -> Option<&'a str> {
     m.get(key).and_then(Value::as_str)
 }
 
-pub fn str_or<'a>(m: &'a Obj, key: &str, fallback: &'a str) -> &'a str {
+fn str_or<'a>(m: &'a Obj, key: &str, fallback: &'a str) -> &'a str {
     str_of(m, key).unwrap_or(fallback)
 }
 
-pub fn num(m: &Obj, key: &str, fallback: i64) -> i64 {
+fn num(m: &Obj, key: &str, fallback: i64) -> i64 {
     m.get(key).and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))).unwrap_or(fallback)
 }
 
@@ -601,11 +596,11 @@ fn count(m: &Obj, key: &str) -> usize {
     num(m, key, 0).max(0) as usize
 }
 
-pub fn boolean(m: &Obj, key: &str, fallback: bool) -> bool {
+fn boolean(m: &Obj, key: &str, fallback: bool) -> bool {
     m.get(key).and_then(Value::as_bool).unwrap_or(fallback)
 }
 
-pub fn strings(m: &Obj, key: &str) -> Vec<String> {
+fn strings(m: &Obj, key: &str) -> Vec<String> {
     m.get(key)
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
@@ -618,17 +613,17 @@ fn site(m: &Obj) -> Option<Site> {
 }
 
 /// A field that should be an object; an empty one otherwise.
-pub fn object(v: Option<&Value>) -> Obj {
+fn object(v: Option<&Value>) -> Obj {
     v.and_then(Value::as_object).cloned().unwrap_or_default()
 }
 
 /// The objects of a JSON list (anything else in it skipped).
-pub fn objects(v: Option<&Value>) -> impl Iterator<Item = Obj> + '_ {
+fn objects(v: Option<&Value>) -> impl Iterator<Item = Obj> + '_ {
     v.and_then(Value::as_array).into_iter().flatten().filter_map(|o| o.as_object().cloned())
 }
 
 /// The numbers of a JSON list of ids.
-pub fn ids(v: Option<&Value>) -> Vec<u64> {
+fn ids(v: Option<&Value>) -> Vec<u64> {
     v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64).collect()
 }
 
@@ -638,7 +633,7 @@ fn path_text(p: &Path) -> String {
 
 /// A pref's value as settings.properties keeps it: a string as it is, numbers and booleans as their text, null =
 /// none (`set` requests and the prefs of a `state`).
-pub fn setting_text(v: &Value) -> Option<String> {
+fn setting_text(v: &Value) -> Option<String> {
     match v {
         Value::Null => None,
         Value::String(s) => Some(s.clone()),
@@ -668,11 +663,10 @@ mod tests {
 
     #[test]
     fn requests_and_replies_round_trip() {
-        let r = sent(&request(7, Op::Move, move_to_top(3)));
-        assert_eq!(read_request(&r), (7, "move"));
-        assert_eq!((read_job_ref(&r), read_delta(&r)), (Some(3), i32::MIN));
-        assert_eq!(read_delta(&obj(json!({"delta": -1}))), -1);
-        assert_eq!((read_job_ref(&Obj::new()), read_delta(&Obj::new())), (None, 0));
+        let r = sent_obj(request(7, Op::Top, job_ref(3)).as_object().cloned().unwrap());
+        assert_eq!(read_request(&r), (7, "top"));
+        assert_eq!(read_job_ref(&r), Some(3));
+        assert_eq!(read_job_ref(&Obj::new()), None);
         let answer = sent(&reply(7, text("a\nb")));
         assert_eq!((read_id(&answer), read_text(&answer)), (7, "a\nb".to_string()));
         assert_eq!(read_setting(&sent_obj(setting("sort", Some("TITLE")))), ("sort".into(), Some("TITLE".into())));
@@ -688,6 +682,10 @@ mod tests {
         assert_eq!(read_with_filter(&sent_obj(with_filter(&q))), Some(q));
         assert_eq!(read_with_filter(&Obj::new()), None);
         assert!(!read_found(&sent_obj(found(false))) && read_found(&sent_obj(found(true))));
+        let png = [137u8, 80, 78, 71, 0, 255];
+        assert_eq!(read_thumbnail(&sent_obj(thumbnail(Some(&png)))), Some(png.to_vec()));
+        assert_eq!(read_thumbnail(&sent_obj(thumbnail(None))), None);
+        assert_eq!(read_thumbnail(&Obj::new()), None);
         let t = vec!["ffmpeg".to_string()];
         assert_eq!(read_tools(&sent_obj(tools(&t))), t);
         let m = Message::new("Instalando %s").arg("deno");
@@ -710,7 +708,7 @@ mod tests {
             prefs,
             queue: vec![1],
             finished: vec![2, 3],
-            jobs: vec![obj(job(&row))],
+            jobs: vec![job(&row)],
             filtered: Some(QueryResult {
                 shown: vec![2],
                 counts: Filter::VALUES.iter().map(|f| (*f, 1)).collect(),
@@ -800,11 +798,14 @@ mod tests {
                 not_before: 9,
             },
         };
-        assert_eq!(read_job(&sent(&job(&r))), Some(r.clone()));
+        assert_eq!(read_job(&sent_obj(job(&r))), Some(r.clone()));
+        assert_eq!(read_job_id(&job(&r)), Some(17));
         // in place, every field from the message (absent ones back to their defaults)
         update_job(&mut r, &obj(json!({"status": "DONE", "author": "-"})));
         assert_eq!((r.status, r.author.as_str(), r.percent, r.bytes, r.missing), (Status::DONE, "-", -1, -1, false));
         assert!(read_job(&obj(json!({"id": 1, "site": "NOPE"}))).is_none());
+        assert!(read_job(&obj(json!({"site": "X", "key": "x:1"}))).is_none(), "no id");
+        assert_eq!(read_job_id(&obj(json!({"id": -1}))), None);
     }
 
     #[test]

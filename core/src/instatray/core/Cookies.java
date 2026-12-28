@@ -31,7 +31,7 @@ public final class Cookies {
         for (Path p : files) {
             if (site.matchesCookieFile(lowerName(p))) return p;
         }
-        return generalExport(files, List.of(Site.values()), site.domains().toArray(String[]::new));
+        return generalExport(files, Site.named(), site.domainArray());
     }
 
     /**
@@ -70,12 +70,12 @@ public final class Cookies {
     /** The domains whose cookies a link's download may use: the site's, or the URL's registrable domain. */
     public static String[] domainsFor(Link link) {
         return link.site().isCatchAll()
-                ? new String[]{Links.baseDomain(Links.host(link.url()))} : link.site().domains().toArray(String[]::new);
+                ? new String[]{Links.baseDomain(Links.host(link.url()))} : link.site().domainArray().clone();
     }
 
     /** Writes a Netscape cookie file with only the site's cookies. */
     public static void writeSite(Path src, Path dst, Site site) throws IOException {
-        writeDomain(src, dst, site.domains().toArray(String[]::new));
+        writeDomain(src, dst, site.domainArray());
     }
 
     /** Writes a Netscape cookie file with only the cookies of these domains (and their subdomains). */

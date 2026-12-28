@@ -3,7 +3,7 @@
 
 use tiny_skia::{FillRule, Pixmap, PixmapPaint, Rect, Transform};
 
-use super::{draw, encode, font, solid, tray_arrow, Palette, TRAY_PX};
+use super::{draw, encode, font, solid, tray_arrow, Mark, Palette, TRAY_PX};
 
 /// Light grey page, dark menu bar.
 const PAGE: (u8, u8, u8) = (236, 236, 236);
@@ -14,13 +14,13 @@ const BIG: u32 = 200;
 /// The states, large on the page and at menu-bar size on a dark bar under them: the idle arrow (a template image,
 /// white on the bar as macOS tints it), the idle tile, a download's percent and the pending count.
 pub fn states() -> Vec<u8> {
-    let cases: [(Palette, Option<&str>, f32); 6] = [
-        (Palette::IDLE, None, -1.0),
-        (Palette::INSTAGRAM, Some("7%"), 0.07),
-        (Palette::YOUTUBE, Some("45%"), 0.45),
-        (Palette::YOUTUBE, Some("3"), 0.45),
-        (Palette::X, Some("99%"), 0.99),
-        (Palette::TWITCH, Some("9+"), 0.6),
+    let cases: [(Palette, Mark, Option<f32>); 6] = [
+        (Palette::IDLE, Mark::Arrow, None),
+        (Palette::INSTAGRAM, Mark::Badge("7%"), Some(0.07)),
+        (Palette::YOUTUBE, Mark::Badge("45%"), Some(0.45)),
+        (Palette::YOUTUBE, Mark::Badge("3"), Some(0.45)),
+        (Palette::X, Mark::Badge("99%"), Some(0.99)),
+        (Palette::TWITCH, Mark::Badge("9+"), Some(0.6)),
     ];
     let col = 235;
     let (bar_top, bar_h) = (260, 56);
@@ -32,10 +32,10 @@ pub fn states() -> Vec<u8> {
     let center = col / 2;
     paste(&mut pm, &tray_arrow(BIG, (40, 40, 40)), center - BIG / 2, 30);
     paste(&mut pm, &tray_arrow(TRAY_PX, (255, 255, 255)), center - TRAY_PX / 2, small_y);
-    for (i, &(palette, badge, progress)) in cases.iter().enumerate() {
+    for (i, &(palette, mark, progress)) in cases.iter().enumerate() {
         let center = col * (i as u32 + 1) + col / 2;
-        paste(&mut pm, &draw(BIG, palette, badge, progress), center - BIG / 2, 30);
-        paste(&mut pm, &draw(TRAY_PX, palette, badge, progress), center - TRAY_PX / 2, small_y);
+        paste(&mut pm, &draw(BIG, palette, mark, progress), center - BIG / 2, 30);
+        paste(&mut pm, &draw(TRAY_PX, palette, mark, progress), center - TRAY_PX / 2, small_y);
     }
     encode(&pm)
 }
@@ -46,19 +46,25 @@ pub fn palettes() -> Vec<u8> {
     let all = Palette::values();
     let rows = (all.len() as u32).div_ceil(cols);
     let mut pm = page(cols * cell_w, rows * cell_h);
-    let face_data = font::load();
-    let face = face_data.as_ref().and_then(|(data, index)| font::face(data, *index));
+    let cell = |i: usize| (i as u32 % cols * cell_w, i as u32 / cols * cell_h);
     for (i, &p) in all.iter().enumerate() {
-        let (x, y) = (i as u32 % cols * cell_w, i as u32 / cols * cell_h);
-        let (badge, count) = if p == Palette::IDLE { (None, None) } else { (Some("45%"), Some("3")) };
-        paste(&mut pm, &draw(80, p, badge, 0.45), x + 10, y + 10);
+        let (x, y) = cell(i);
+        let (badge, count) =
+            if p == Palette::IDLE { (Mark::Arrow, Mark::Arrow) } else { (Mark::Badge("45%"), Mark::Badge("3")) };
+        paste(&mut pm, &draw(80, p, badge, Some(0.45)), x + 10, y + 10);
         fill(&mut pm, x + 95, y + 25, 52, 52, BAR);
-        paste(&mut pm, &draw(TRAY_PX, p, count, -1.0), x + 99, y + 29);
-        if let Some(name) = face.as_ref().and_then(|f| font::outline(f, p.name(), 13.0)) {
-            let t = Transform::from_translate(x as f32 + 10.0, y as f32 + 118.0);
-            pm.fill_path(&name, &solid(60, 60, 60, 255), FillRule::Winding, t, None);
-        }
+        paste(&mut pm, &draw(TRAY_PX, p, count, None), x + 99, y + 29);
     }
+    // the names, under the tiles
+    font::with_face(|face| {
+        for (i, &p) in all.iter().enumerate() {
+            let (x, y) = cell(i);
+            if let Some(name) = font::outline(face, p.name(), 13.0) {
+                let t = Transform::from_translate(x as f32 + 10.0, y as f32 + 118.0);
+                pm.fill_path(&name, &solid(60, 60, 60, 255), FillRule::Winding, t, None);
+            }
+        }
+    });
     encode(&pm)
 }
 

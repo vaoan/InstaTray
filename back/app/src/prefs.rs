@@ -1,22 +1,16 @@
 //! The choices as the back uses them: the shared crate's prefs.rs (re-exported: the values, their keys and
-//! defaults, the setters) plus what only the back does with them: apply the front's "set" (`BackPrefs::apply`),
-//! where a site's videos go and at what quality, and `follow`: the language and the log line of each change.
+//! defaults, the setters, `Prefs::apply` for the front's "set") plus what only the back does with them: where a
+//! site's videos go and at what quality (`BackPrefs`), and `follow`: the language and the log line of each change.
 
 pub use instatray_shared::prefs::*;
 
 use crate::lang;
 use crate::names;
-use crate::query::Sort;
 use instatray_engine::{Quality, Site};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 pub trait BackPrefs {
-    /// A choice the front made (its "set"), in settings.properties form; value None = removed. Goes through the
-    /// setter, so it is saved and told to the listeners (the tray menu, the log) as if made here. Unknown keys are
-    /// ignored (a newer front).
-    fn apply(&self, key: &str, value: Option<&str>);
-
     /// Folder for a site's videos.
     fn out_dir(&self, site: Site) -> PathBuf;
 
@@ -25,33 +19,6 @@ pub trait BackPrefs {
 }
 
 impl BackPrefs for Prefs {
-    fn apply(&self, k: &str, v: Option<&str>) {
-        let on = value::flag(v).unwrap_or(false);
-        let text = v.unwrap_or("");
-        match k {
-            key::WATCHING => self.set_watching(on),
-            key::NOTIFICATIONS => self.set_notifications(on),
-            key::SUBFOLDERS => self.set_subfolders(on),
-            key::EMBEDS => self.set_embeds(on),
-            key::FAST => self.set_fast(on),
-            key::DETAILS => self.set_details_open(on),
-            key::MAX_RETRIES => value::number(v).into_iter().for_each(|n| self.set_max_retries(n)),
-            key::RETRY_DELAY_SEC => value::number(v).into_iter().for_each(|n| self.set_retry_delay_sec(n)),
-            key::VIDEOS_DIR => value::path(v).into_iter().for_each(|d| self.set_videos_dir(&d)),
-            key::QUALITY => self.set_quality(Quality::parse(text)),
-            key::LANGUAGE => self.set_language(lang::Choice::parse(text)),
-            key::APPEARANCE => self.set_appearance(Appearance::parse(text)),
-            key::FRONT_AT_START => self.set_front_at_start(on),
-            key::SORT => self.set_sort(Sort::parse(text)),
-            _ => match key::split(k) {
-                Some((key::QUALITY, site)) => self.set_site_quality(site, v.map(Quality::parse)),
-                Some((key::SITE, site)) => self.set_site_on(site, value::site_on(v)),
-                Some((key::COOKIES, site)) => self.set_chosen_cookies(site, value::path(v).as_deref()),
-                _ => {}
-            },
-        }
-    }
-
     fn out_dir(&self, site: Site) -> PathBuf {
         let dir = self.videos_dir();
         if self.subfolders() {
@@ -138,40 +105,13 @@ mod tests {
     use std::sync::Mutex;
 
     #[test]
-    fn applies_what_the_front_sets() {
+    fn qualities_by_site() {
         let mut start = Props::new();
         start.insert("quality".into(), "P1080".into());
         start.insert("quality.YOUTUBE".into(), "P720".into());
-        start.insert("site.KICK".into(), "off".into());
         let p = Prefs::memory(start);
         assert_eq!(p.quality_for(Site::YOUTUBE), Quality::P720);
         assert_eq!(p.quality_for(Site::TIKTOK), Quality::P1080);
-
-        let heard = Arc::new(Mutex::new(Vec::new()));
-        let h = heard.clone();
-        p.on_change(move |k| h.lock().unwrap().push(k.to_string()));
-        p.apply("watching", Some("false"));
-        p.apply("maxRetries", Some("4"));
-        p.apply("maxRetries", Some("x"));
-        p.apply("videosDir", Some(" "));
-        p.apply("quality.YOUTUBE", None);
-        p.apply("site.KICK", None);
-        p.apply("cookies.X", Some("/tmp/x.txt"));
-        p.apply("sort", Some("TITLE"));
-        p.apply("language", Some("en"));
-        p.apply("nonsense", Some("1"));
-        p.apply("quality.NOPE", Some("P480"));
-        assert!(!p.is_watching());
-        assert_eq!(p.max_retries(), 4);
-        assert_eq!(p.quality_for(Site::YOUTUBE), Quality::P1080);
-        assert!(p.site_on(Site::KICK));
-        assert_eq!(p.chosen_cookies(Site::X), Some(PathBuf::from("/tmp/x.txt")));
-        assert_eq!(p.sort(), Sort::TITLE);
-        assert_eq!(p.language(), lang::Choice::En);
-        assert_eq!(
-            *heard.lock().unwrap(),
-            ["watching", "maxRetries", "quality.YOUTUBE", "site.KICK", "cookies.X", "sort", "language"]
-        );
     }
 
     #[test]
@@ -184,7 +124,7 @@ mod tests {
         follow_with(&p, move |c| a.lock().unwrap().push(c));
         assert_eq!(*applied.lock().unwrap(), [lang::Choice::En], "the saved one at once");
         // only language changes (these two write no log line: the log is process-wide too)
-        p.set_sort(Sort::TITLE);
+        p.set_sort(crate::query::Sort::TITLE);
         p.set_language(lang::Choice::Es);
         p.apply(key::LANGUAGE, Some("system"));
         assert_eq!(*applied.lock().unwrap(), [lang::Choice::En, lang::Choice::Es, lang::Choice::System]);

@@ -102,18 +102,18 @@ pub(crate) fn watch<O: Read, R>(
 ) -> Watched<R> {
     let pid = child.id();
     let deadline = limit.map(|l| Instant::now() + l);
-    let finished = AtomicBool::new(false);
-    let reaped = AtomicBool::new(false);
+    // true once the caller's wait for the tool returned: ends both the watcher's wait and `kill_and_wait`'s
+    let over = AtomicBool::new(false);
     thread::scope(|s| {
         let watcher = s.spawn(|| {
-            let stop = cancel.wait_until(deadline, || finished.load(Ordering::SeqCst));
+            let stop = cancel.wait_until(deadline, || over.load(Ordering::SeqCst));
             if stop.is_some() {
-                kill_and_wait(pid, &reaped);
+                kill_and_wait(pid, &over);
             }
             stop
         });
         // also when `read` panics (a listener's bug): the watcher must not wait forever
-        let done = Done { reaped: &reaped, finished: &finished, cancel };
+        let done = Done { over: &over, cancel };
         let value = read(&mut out);
         drop(out);
         let status = child.wait().ok();
@@ -125,15 +125,13 @@ pub(crate) fn watch<O: Read, R>(
 
 /// Tells the watcher the run is over (on drop).
 struct Done<'a> {
-    reaped: &'a AtomicBool,
-    finished: &'a AtomicBool,
+    over: &'a AtomicBool,
     cancel: &'a Cancel,
 }
 
 impl Drop for Done<'_> {
     fn drop(&mut self) {
-        self.reaped.store(true, Ordering::SeqCst);
-        self.finished.store(true, Ordering::SeqCst);
+        self.over.store(true, Ordering::SeqCst);
         self.cancel.wake();
     }
 }
@@ -165,15 +163,15 @@ fn wait_for(flag: &AtomicBool, limit: Duration) -> bool {
 }
 
 /// Stops the tool and its children and waits until they are really gone: a dying yt-dlp can still reopen its .part
-/// file for the next fragment, so cleaning up earlier leaves the file behind. (`reaped` turns true when the caller's
+/// file for the next fragment, so cleaning up earlier leaves the file behind. (`over` turns true when the caller's
 /// wait for the tool returned.)
 #[cfg(unix)]
-fn kill_and_wait(pid: u32, reaped: &AtomicBool) {
+fn kill_and_wait(pid: u32, over: &AtomicBool) {
     let group = pid as libc::pid_t;
     signal_group(group, libc::SIGTERM);
-    if !wait_for(reaped, GRACE) {
+    if !wait_for(over, GRACE) {
         signal_group(group, libc::SIGKILL);
-        wait_for(reaped, GRACE);
+        wait_for(over, GRACE);
     }
     // the children: same group
     if !wait_group_gone(group, GRACE) {
@@ -203,17 +201,17 @@ fn group_alive(group: libc::pid_t) -> bool {
 }
 
 #[cfg(windows)]
-fn kill_and_wait(pid: u32, reaped: &AtomicBool) {
+fn kill_and_wait(pid: u32, over: &AtomicBool) {
     let pid = pid.to_string();
     let mut c = command(&["taskkill", "/T", "/F", "/PID", &pid], &[]);
     c.stdout(Stdio::null()).stderr(Stdio::null());
     let _ = c.status();
-    wait_for(reaped, GRACE);
+    wait_for(over, GRACE);
 }
 
 #[cfg(not(any(unix, windows)))]
-fn kill_and_wait(_pid: u32, reaped: &AtomicBool) {
-    wait_for(reaped, GRACE);
+fn kill_and_wait(_pid: u32, over: &AtomicBool) {
+    wait_for(over, GRACE);
 }
 
 /// True if a process with this id is running (tests).

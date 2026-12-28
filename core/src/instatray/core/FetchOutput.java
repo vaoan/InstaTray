@@ -8,7 +8,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -24,16 +23,18 @@ final class FetchOutput {
     private final boolean gallery;
     private final Fetch.Listener l;
     private final Progress progress = new Progress();
-    final List<String> files = Collections.synchronizedList(new ArrayList<>());
-    final List<String> destinations = Collections.synchronizedList(new ArrayList<>());
+    // Written by the reader thread only and read after it was joined (which orders them), so nothing here is
+    // synchronized; only `stopping` is set from the other thread while the reader runs.
+    final List<String> files = new ArrayList<>();
+    final List<String> destinations = new ArrayList<>();
     final Deque<String> all = new ArrayDeque<>();
     /** Files the run worked on without announcing them (already there, being fixed): sizes only, never deleted. */
-    final List<String> mentioned = Collections.synchronizedList(new ArrayList<>());
+    final List<String> mentioned = new ArrayList<>();
     /** "[hlsnative] Total fragments: N": with concurrent fragments each one is its own ".part-FragK" file. */
-    volatile int fragments;
-    volatile String title = "";
-    volatile String tail = "";
-    volatile IOException error;
+    int fragments;
+    String title = "";
+    String tail = "";
+    IOException error;
     volatile boolean stopping;
 
     FetchOutput(boolean gallery, Fetch.Listener l) {
@@ -140,21 +141,9 @@ final class FetchOutput {
 
     /** Every file the run wrote or touched (announced, already there, being fixed): for sizes only. */
     List<String> workedOn() {
-        List<String> worked = snapshot(destinations);
-        worked.addAll(snapshot(mentioned));
+        List<String> worked = new ArrayList<>(destinations);
+        worked.addAll(mentioned);
         return worked;
-    }
-
-    /** The files announced so far: a copy, as the reader may still be adding to them. */
-    List<String> announced() {
-        return snapshot(destinations);
-    }
-
-    /** A copy of one of the synchronized lists the reader may still be adding to. */
-    private static List<String> snapshot(List<String> list) {
-        synchronized (list) {
-            return new ArrayList<>(list);
-        }
     }
 
     private void announce(String path) {
@@ -163,10 +152,8 @@ final class FetchOutput {
     }
 
     private void remember(String line) {
-        synchronized (all) {
-            if (all.size() >= MAX_LINES) all.removeFirst();
-            all.addLast(line);
-        }
+        if (all.size() >= MAX_LINES) all.removeFirst();
+        all.addLast(line);
     }
 
     /** Next piece of output ending in "\n" or "\r"; null at end of stream. */

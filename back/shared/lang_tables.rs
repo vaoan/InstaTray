@@ -1,12 +1,17 @@
 // Reading the English tables (lang/en/*.tsv), shared by two build scripts through include!: back/shared/build.rs
-// (embeds them for lang.rs) and back/window/build.rs (makes the Slint catalog). Lines as lang.rs `parse` reads
-// them: "spanish<TAB>english", \n and \t escaped, blank lines and # comments skipped.
+// (embeds them for lang.rs) and back/window/build.rs (makes the Slint catalog). Their lines: lang_lines.rs, which
+// lang.rs `parse` reads them with too.
 // The including file imports `std::{fs, path::Path}`.
 
-/// The tables' texts, by file name; tells cargo to build again when the folder or any table changes. Panics when a
-/// Spanish text has two lines (in one table or in two): which one wins would depend on the reader.
+/// The tables' texts, sorted by file name; tells cargo to build again when the folder, any table or the two reading
+/// files (this one and `lang_lines.rs`) change. Panics when a Spanish text has two lines (in one table or in two):
+/// which one wins would depend on the reader.
 fn lang_tables() -> Vec<String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lang/en");
+    let shared = Path::new(env!("CARGO_MANIFEST_DIR")).join("../shared");
+    for reader in ["lang_tables.rs", "lang_lines.rs"] {
+        println!("cargo:rerun-if-changed={}", shared.join(reader).display());
+    }
+    let dir = shared.join("../../lang/en");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut files: Vec<_> = fs::read_dir(&dir).expect("lang/en").flatten().map(|e| e.path()).collect();
     files.sort();
@@ -26,7 +31,4 @@ fn lang_tables() -> Vec<String> {
     texts
 }
 
-/// The (spanish, english) lines of one table, escapes as written.
-fn lang_lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
-    text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).filter_map(|l| l.split_once('\t'))
-}
+include!("lang_lines.rs");

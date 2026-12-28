@@ -110,23 +110,20 @@ impl LinkIntake {
         tx
     }
 
-    /// The tray's "Descargar enlace copiado ahora": like the window field, with what is on the clipboard.
+    /// The tray's "Descargar enlace copiado ahora": what the window's Descargar does, said on the status line when
+    /// nothing was there.
     pub fn download_copied_now(&self) {
-        let (text, html) = self.read();
-        if !self.handle_with(&text, &html, true) {
+        if !self.submit_copied() {
             self.ui.status("No hay un enlace de video compatible copiado", &[]);
         }
     }
 
     // ---------------------------------------------------------------- text → downloads
 
-    /// force: an explicit request, so links already downloaded and sites turned off are taken too.
-    pub fn handle(&self, text: &str, force: bool) -> bool {
-        self.handle_with(text, "", force)
-    }
-
     /// Queues every supported link found in the text, or in the page when the text is HTML source / the
-    /// clipboard also carries HTML (rich copy). Returns true if any link was found.
+    /// clipboard also carries HTML (rich copy). Returns true if any link was found. force: an explicit request
+    /// (window field, "Descargar enlace copiado ahora", control `get`), so links already downloaded and sites
+    /// turned off are taken too.
     fn handle_with(&self, text: &str, rich_html: &str, force: bool) -> bool {
         let source = links::looks_like_html(text);
         let plain = if source { "" } else { text };
@@ -202,7 +199,12 @@ impl LinkIntake {
 
 impl IntakeHost for LinkIntake {
     fn submit(&self, text: &str) -> bool {
-        self.handle(text, true)
+        self.handle_with(text, "", true)
+    }
+
+    fn submit_copied(&self) -> bool {
+        let (text, html) = self.read();
+        self.handle_with(&text, &html, true)
     }
 
     fn notice(&self) -> Option<Notice> {
@@ -378,6 +380,11 @@ mod tests {
         w.board.copy("sin enlaces", "");
         w.intake.download_copied_now();
         assert!(w.said.any("status No hay un enlace"));
+        // the window's Descargar: the same, answered instead of said; a site off is taken too
+        assert!(!w.intake.submit_copied());
+        w.board.copy("mira https://www.youtube.com/watch?v=copy0000001", "");
+        assert!(w.intake.submit_copied());
+        assert_eq!(keys(&w), ["yt:new00000001", "yt:done0000001", "yt:copy0000001"]);
     }
 
     #[test]

@@ -103,6 +103,11 @@ public enum Site {
         return List.of(domains);
     }
 
+    /** {@link #domains()} as the array itself, for this package's varargs calls (not to be changed). */
+    String[] domainArray() {
+        return domains;
+    }
+
     public boolean isCatchAll() {
         return this == OTHER || this == OTHER_GALLERY || this == EMBED;
     }

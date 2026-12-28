@@ -5,15 +5,17 @@
 
 use crate::actions::Actions;
 use crate::downloads::{self, Downloads, Hooks};
+use crate::frame::Frame;
 use crate::preview::{fixture_state, Fixture};
 use crate::remote::Remote;
 use crate::settings::{self, Settings};
-use crate::{actions, front, RowButton, Theme};
+use crate::{actions, Pictures, RowButton, Theme};
 use i_slint_backend_testing::{self as testing, AccessibleRole, ElementHandle, ElementQuery};
 use instatray_engine::{Quality, Site};
 use instatray_shared::job::Filter;
 use instatray_shared::message::Message;
 use instatray_shared::ops::Op;
+use instatray_shared::prefs::Thumbnails;
 use instatray_shared::query::Request;
 use instatray_shared::replies::{AudioOutcome, AudioResult, Inspection};
 use instatray_shared::wire::{self, Obj};
@@ -51,8 +53,10 @@ fn back(state: &Obj, answer: impl Fn(Op, &Obj) -> Option<Obj> + Send + Sync + 's
     (remote, calls)
 }
 
+/// The requests a test's steps made (not the ones the window makes by itself while it shows).
 fn ops(calls: &Calls) -> Vec<String> {
-    calls.lock().unwrap().iter().map(|(op, _)| op.clone()).filter(|op| op != "state" && op != "checkFiles").collect()
+    let background = ["state", "checkFiles", "thumbnail"];
+    calls.lock().unwrap().iter().map(|(op, _)| op.clone()).filter(|op| !background.contains(&op.as_str())).collect()
 }
 
 fn last(calls: &Calls, op: &str) -> Obj {
@@ -228,13 +232,13 @@ fn trash_deletes_the_file_then_the_row() {
     // first click: "Borrar archivo", asked with No as the default
     d.ui.invoke_row_button(row, RowButton::Dismiss);
     settle();
-    assert!(d.ui.get_confirm_open() && !d.ui.get_confirm_yes_default());
+    assert!(d.ui.state().get_sheet_open() && !d.ui.state().get_yes_default());
     press(w, Key::Return);
-    assert!(!d.ui.get_confirm_open(), "Enter answers the default");
+    assert!(!d.ui.state().get_sheet_open(), "Enter answers the default");
     d.ui.invoke_row_button(row, RowButton::Dismiss);
     settle();
     press(w, Key::Escape);
-    assert!(!d.ui.get_confirm_open());
+    assert!(!d.ui.state().get_sheet_open());
     assert!(!ops(&calls).contains(&"deleteFiles".to_string()), "No, twice: nothing deleted");
     d.ui.invoke_row_button(row, RowButton::Dismiss);
     settle();
@@ -246,7 +250,7 @@ fn trash_deletes_the_file_then_the_row() {
     file_gone(&remote, &d, &state);
     d.ui.invoke_row_button(row, RowButton::Dismiss);
     settle();
-    assert!(d.ui.get_confirm_open() && d.ui.get_confirm_yes_default());
+    assert!(d.ui.state().get_sheet_open() && d.ui.state().get_yes_default());
     press(w, Key::Return);
     assert_eq!(last(&calls, "remove").get("job"), Some(&json!(done)));
     downloads::forget();
@@ -297,25 +301,39 @@ fn context_menu_opens_and_picks() {
 #[test]
 fn requests_reach_the_back() {
     let _g = start();
-    let (d, remote, calls) =
-        downloads_with(&sample(), |op, _| (op == Op::Submit).then(|| wire::obj(json!({"found": false}))));
+    let nothing = |op, _: &Obj| matches!(op, Op::Submit | Op::SubmitCopied).then(|| wire::found(false));
+    let (d, remote, calls) = downloads_with(&sample(), nothing);
     let w = d.ui.window();
 
-    // a link typed in the field: "submit"; nothing found → the line under the field, the text back to fix it
-    chord(w, Key::Control, "l");
+    // Descargar: what is copied ("submitCopied"); nothing there → the sheet asks for a link, the cursor in its field
+    d.ui.invoke_download();
+    assert!(ops(&calls).contains(&"submitCopied".to_string()));
+    assert!(d.ui.get_link_sheet_open() && d.ui.get_link_message().is_empty());
+    // a link typed in it, Enter: "submit"; nothing found → the sheet again, saying so, the text there to fix
     for c in "https://nada.example/x".chars() {
         type_key(w, c);
     }
     press(w, Key::Return);
     assert_eq!(last(&calls, "submit").get("text"), Some(&json!("https://nada.example/x")));
-    assert_eq!(d.ui.get_field_message(), "Ese enlace no tiene un video compatible");
+    assert!(d.ui.get_link_sheet_open());
+    assert_eq!(d.ui.get_link_message(), "Ese enlace no tiene un video compatible");
     assert_eq!(d.ui.get_link_text(), "https://nada.example/x");
+    // Esc: Cancelar, nothing sent, the text forgotten
+    let sent = ops(&calls).len();
+    press(w, Key::Escape);
+    assert!(!d.ui.get_link_sheet_open() && d.ui.get_link_text().is_empty());
+    assert_eq!(ops(&calls).len(), sent);
+    // ⌘L: the sheet at once, the clipboard not looked at
+    chord(w, Key::Control, "l");
+    assert!(d.ui.get_link_sheet_open());
+    assert_eq!(ops(&calls).len(), sent);
+    press(w, Key::Escape);
 
     // a row's buttons: the waiting one goes first, the failed one is retried
     let rows: Vec<String> = d.ui.get_rows().iter().map(|r| r.title.to_string()).collect();
     let waiting = rows.iter().position(|t| t == "Reel de @fulano").unwrap() as i32;
     d.ui.invoke_row_button(waiting, RowButton::Primary);
-    assert_eq!(last(&calls, "move").get("job"), Some(&json!(id_of(&remote, "ig:2"))));
+    assert_eq!(last(&calls, "top").get("job"), Some(&json!(id_of(&remote, "ig:2"))));
     // the footer: pause the queue (shown at once), then the watcher's switch is a "set"
     d.ui.invoke_footer_action(0);
     assert_eq!(last(&calls, "set").get("key"), Some(&json!("paused")));
@@ -338,9 +356,8 @@ fn closing_the_window() {
     assert_eq!(closed.get(), 1, "⌘W");
     d.ui.window().dispatch_event(WindowEvent::CloseRequested);
     assert_eq!(closed.get(), 2, "the red button");
-    // what closing does then: the front ends, unless kept loaded (frontAtStart), which only hides
-    assert_eq!(front::closing(false), front::Closing::Exit);
-    assert_eq!(front::closing(true), front::Closing::Hide);
+    // what closing does then (front.rs close_window: hidden with frontAtStart, else the process ends) can't run
+    // here; hiding stops the window
     d.hide();
     assert!(!d.ui.window().is_visible());
     downloads::forget();
@@ -356,7 +373,7 @@ fn settings_window() -> (Rc<Settings>, Calls) {
 fn settings_closing(on_close: Rc<dyn Fn()>) -> (Rc<Settings>, Calls) {
     let state = fixture_state(&Request::default(), &Fixture { jobs: false, ..Fixture::default() });
     let (remote, calls) = back(&state, |op, _| match op {
-        Op::MissingTools => Some(wire::obj(json!({"tools": []}))),
+        Op::MissingTools => Some(wire::tools(&[])),
         _ => None,
     });
     let s = Settings::new(&remote, vec![Site::INSTAGRAM, Site::YOUTUBE], on_close).expect("Ajustes");
@@ -470,11 +487,11 @@ fn language_switch_reaches_every_window() {
 fn install_progress_follows_the_language() {
     let _g = start();
     let state = fixture_state(&Request::default(), &Fixture { jobs: false, ..Fixture::default() });
-    let line = wire::message(&Message::new("Instalando %s… (la cola espera)").arg("deno"));
+    let line = Message::new("Instalando %s… (la cola espera)").arg("deno");
     let (remote, calls) = back(&state, move |op, _| match op {
-        Op::MissingTools => Some(wire::obj(json!({"tools": []}))),
+        Op::MissingTools => Some(wire::tools(&[])),
         // a progress line and no end: the install is still running
-        Op::InstallTools => Some(wire::obj(json!({"progress": line.clone()}))),
+        Op::InstallTools => Some(wire::progress(&line)),
         _ => None,
     });
     let s = Settings::new(&remote, vec![Site::YOUTUBE], Rc::new(|| {})).expect("Ajustes");
@@ -507,11 +524,11 @@ fn settings_close_and_confirm() {
     chord(s.ui.window(), Key::Control, "w");
     assert_eq!(closed.get(), 2, "⌘W too");
     // with a question showing, ⌘W answers No and closes the window
-    crate::frame::Frame::open_sheet(&s.ui, crate::view::question("¿Sí?".into(), "", String::new()), false);
+    s.ui.open_sheet(crate::view::question("¿Sí?".into(), "", String::new()), false);
     settle();
-    assert!(s.ui.get_confirm_open());
+    assert!(s.ui.state().get_sheet_open());
     chord(s.ui.window(), Key::Control, "w");
-    assert!(!s.ui.get_confirm_open(), "answered No");
+    assert!(!s.ui.state().get_sheet_open(), "answered No");
     assert_eq!(closed.get(), 3, "and closed");
     settings::forget();
 }
@@ -561,13 +578,107 @@ fn actions_delete_file_asks_first() {
 
     a.ui.invoke_delete_file();
     settle();
-    assert!(a.ui.get_confirm_open() && !a.ui.get_confirm_yes_default(), "deleting a file: No by default");
+    assert!(a.ui.state().get_sheet_open() && !a.ui.state().get_yes_default(), "deleting a file: No by default");
     press(a.ui.window(), Key::Return);
-    assert!(!a.ui.get_confirm_open());
+    assert!(!a.ui.state().get_sheet_open());
     assert!(!ops(&calls).contains(&"deleteFiles".to_string()));
     assert!(!closed.get(), "Enter on the sheet answers it, the window stays");
     press(a.ui.window(), Key::Escape);
     assert!(closed.get(), "Esc closes Acciones");
     std::fs::remove_file(&file).ok();
+    actions::forget();
+}
+
+// ---------------------------------------------------------------- the back answering an error
+
+/// An error reply is never read as an answer: nothing is said that the back didn't say, and what waited for it can
+/// be pressed again.
+#[test]
+fn pictures_are_asked_while_shown() {
+    let _g = start();
+    let tile = instatray_icon::render(64, instatray_icon::Palette::IDLE, instatray_icon::Mark::Bare, None);
+    let png = instatray_icon::cover_png(&tile, 128, 72).unwrap();
+    let answer = move |op: Op, _: &Obj| (op == Op::Thumbnail).then(|| wire::thumbnail(Some(&png)));
+    let answer = Arc::new(answer);
+    let a = answer.clone();
+    let (d, remote, calls) = downloads_with(&sample(), move |op, req| a(op, req));
+    settle();
+    let asked = |calls: &Calls| calls.lock().unwrap().iter().filter(|(op, _)| op == "thumbnail").count();
+    let done = id_of(&remote, "tt:3");
+    assert_eq!(asked(&calls), 1, "only the finished row with a file");
+    assert_eq!(wire::read_job_ref(&last(&calls, "thumbnail")), Some(done));
+    let with_picture = |d: &Downloads| {
+        let rows = d.ui.get_rows();
+        (0..rows.row_count()).filter(|&i| rows.row_data(i).is_some_and(|r| r.has_picture)).collect::<Vec<_>>()
+    };
+    assert_eq!(with_picture(&d), [2]);
+    assert_eq!(d.ui.get_pictures(), Pictures::On);
+    d.reload();
+    settle();
+    assert_eq!(asked(&calls), 1, "kept: not asked again");
+    // hidden: the pictures go, nothing is asked
+    d.hide();
+    settle();
+    assert_eq!(with_picture(&d), [0usize; 0]);
+    assert_eq!(asked(&calls), 1);
+    downloads::forget();
+    // Miniaturas off: the tile alone, nothing asked
+    let off = fixture_state(&Request::default(), &Fixture { thumbnails: Thumbnails::Off, ..Fixture::default() });
+    let (d, _, calls) = downloads_with(&off, move |op, req| answer(op, req));
+    settle();
+    assert_eq!((d.ui.get_pictures(), asked(&calls)), (Pictures::Off, 0));
+    assert_eq!(with_picture(&d), [0usize; 0]);
+    downloads::forget();
+}
+
+#[test]
+fn errors_are_not_answers() {
+    let _g = start();
+    let error = |_: Op, _: &Obj| Some(wire::error("unknown op"));
+    let (d, _, _) = downloads_with(&sample(), error);
+    d.ui.invoke_download();
+    settle();
+    assert!(!d.ui.get_link_sheet_open(), "not asked for a link: the back didn't say nothing was copied");
+    d.ui.invoke_ask_link();
+    d.ui.set_link_text("https://youtu.be/a".into());
+    d.ui.invoke_link_answered(true);
+    settle();
+    assert!(!d.ui.get_link_sheet_open(), "closed, not \"no compatible video\"");
+    downloads::forget();
+
+    let state = fixture_state(&Request::default(), &Fixture { jobs: false, ..Fixture::default() });
+    let (remote, _) = back(&state, error);
+    let s = Settings::new(&remote, vec![Site::YOUTUBE], Rc::new(|| {})).expect("Ajustes");
+    s.open();
+    settle();
+    assert_eq!(s.ui.get_tools_text(), "Revisando…", "not \"Todo instalado\"");
+    assert_eq!(s.ui.get_cookies_summary(), "Buscando cookies…", "not \"ninguna\"");
+    s.ui.invoke_clean();
+    settle();
+    assert!(s.ui.get_clean_enabled() && !s.ui.state().get_sheet_open(), "Limpiar can be pressed again");
+    settings::forget();
+
+    let there = Inspection {
+        file: Some("/v/a.mp4".into()),
+        exists: true,
+        file_height: 1080,
+        setting: Quality::P720,
+        own_setting: false,
+        planned_height: 720,
+        original: false,
+    };
+    let reply = wire::inspection(&there);
+    let (remote, calls) = back(&sample(), move |op, _| match op {
+        Op::Inspect => Some(reply.clone()),
+        _ => Some(wire::error("unknown op")),
+    });
+    let a = Actions::new(&remote, id_of(&remote, "tt:3"), Rc::new(|| {})).expect("Acciones").expect("listed");
+    a.open();
+    settle();
+    assert!(a.ui.get_can_extract());
+    a.ui.invoke_extract();
+    settle();
+    assert!(ops(&calls).contains(&"extractAudio".to_string()));
+    assert!(a.ui.get_can_extract(), "Extraer can be pressed again");
     actions::forget();
 }

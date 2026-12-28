@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 /// What kind of login entry, and what its `id` names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
+enum Kind {
     /// A shortcut in the Startup folder; id = the .lnk file.
     Lnk,
     /// A value of the registry's Run key; id = its name.
@@ -33,11 +33,12 @@ impl Kind {
     }
 }
 
+/// One login entry that opens InstaTray: its kind, what names it, and the command it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entry {
-    pub kind: Kind,
-    pub id: String,
-    pub command: String,
+struct Entry {
+    kind: Kind,
+    id: String,
+    command: String,
 }
 
 /// The Run key under the user's hive (`reg` names it HKCU\…, PowerShell HKCU:\…).
@@ -53,7 +54,7 @@ const LABEL: &str = "local.instatray";
 // ---------------------------------------------------------------- pure
 
 /// Prints "lnk<TAB>file<TAB>target arguments" per Startup shortcut and "run<TAB>name<TAB>command" per Run value.
-pub fn windows_list_command() -> Vec<String> {
+fn windows_list_command() -> Vec<String> {
     powershell(concat!(
         "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'SilentlyContinue'; \
          $sh = New-Object -ComObject WScript.Shell; \
@@ -68,7 +69,7 @@ pub fn windows_list_command() -> Vec<String> {
 }
 
 /// Creates Startup\InstaTray.lnk from the `IT_EXE` / `IT_ICO` environment variables (no quoting issues).
-pub fn windows_create_command() -> Vec<String> {
+fn windows_create_command() -> Vec<String> {
     powershell(
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path \
          ([Environment]::GetFolderPath('Startup')) 'InstaTray.lnk')); $s.TargetPath = $env:IT_EXE; \
@@ -80,7 +81,7 @@ pub fn windows_create_command() -> Vec<String> {
 /// The script goes base64-encoded (UTF-16LE), so no quoting can break it.
 fn powershell(script: &str) -> Vec<String> {
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    platform::strings(&[
+    proc::strings(&[
         "powershell.exe",
         "-NoProfile",
         "-NonInteractive",
@@ -98,7 +99,7 @@ fn opens_instatray(command: &str) -> bool {
 }
 
 /// The entries of `windows_list_command`'s output that open InstaTray.
-pub fn parse_windows(output: &str) -> Vec<Entry> {
+fn parse_windows(output: &str) -> Vec<Entry> {
     output
         .lines()
         .filter_map(|line| {
@@ -112,7 +113,7 @@ pub fn parse_windows(output: &str) -> Vec<Entry> {
 }
 
 /// The LaunchAgent that opens the app at login.
-pub fn agent_plist(app: &str) -> String {
+fn agent_plist(app: &str) -> String {
     let path = app.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -125,20 +126,20 @@ pub fn agent_plist(app: &str) -> String {
 }
 
 /// The .app an `agent_plist` opens; None when the file isn't one of ours.
-pub fn agent_app(plist: &str) -> Option<String> {
+fn agent_app(plist: &str) -> Option<String> {
     static R: OnceLock<Regex> = OnceLock::new();
     let r = R.get_or_init(|| Regex::new(r"<string>([^<]*\.app)/?</string>").unwrap());
     r.captures(plist).map(|c| c[1].replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
 }
 
 /// The InstaTray.app that holds a file of its bundle (…/InstaTray.app/Contents/MacOS/x); None otherwise.
-pub fn app_of(file: &Path) -> Option<PathBuf> {
+fn app_of(file: &Path) -> Option<PathBuf> {
     let app = file.parent()?.parent()?.parent()?;
     app.file_name()?.to_string_lossy().ends_with(".app").then(|| app.to_path_buf())
 }
 
 /// What to show of an entry: the exe, jar (or .app) it opens.
-pub fn target(command: &str) -> String {
+fn target(command: &str) -> String {
     static R: OnceLock<Regex> = OnceLock::new();
     let r = R.get_or_init(|| Regex::new(r#"(?i)([^"]*instatray\.(?:jar|exe))"#).unwrap());
     let Some(found) = r.captures_iter(command).last().map(|c| c[1].trim().to_string()) else {
@@ -153,7 +154,7 @@ pub fn target(command: &str) -> String {
 
 /// mine: what an entry for the running copy contains (the exe's path on Windows, the .app's on macOS).
 /// ON only when every entry is for this copy; any entry for another copy makes it OTHER.
-pub fn status(entries: &[Entry], mine: Option<&str>, windows: bool) -> Status {
+fn status(entries: &[Entry], mine: Option<&str>, windows: bool) -> Status {
     let Some(mine) = mine else { return Status::of(State::UNAVAILABLE) };
     if entries.is_empty() {
         return Status::of(State::OFF);
@@ -212,7 +213,7 @@ pub fn set(on: bool) -> Status {
     let Some(mine) = mine() else { return Status::of(State::UNAVAILABLE) };
     for e in entries() {
         if e.kind == Kind::Run {
-            let _ = proc::run(&platform::strings(&["reg", "delete", RUN_KEY, "/v", &e.id, "/f"]), &[]);
+            let _ = proc::run(&platform::reg_delete_value(RUN_KEY, &e.id), &[]);
         } else {
             let _ = std::fs::remove_file(&e.id);
         }

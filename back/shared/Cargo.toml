@@ -1,17 +1,13 @@
 [package]
 name = "instatray-shared"
-version = "2.0.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "What InstaTray's back and front both read: the channel and its shapes, jobs and their query, the choices, the texts"
 
-[lib]
-name = "instatray_shared"
-path = "src/lib.rs"
-
 [dependencies]
-instatray-engine = { path = "../engine" }
+instatray-engine.workspace = true
 serde_json.workspace = true
 # local time (time.rs; features: back/Cargo.toml)
 jiff.workspace = true

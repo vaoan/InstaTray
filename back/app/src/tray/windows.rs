@@ -54,7 +54,7 @@ fn copy_into(dst: &mut [u16], s: &str) {
     dst[w.len()] = 0;
 }
 
-pub struct Tray;
+struct Tray;
 
 /// Runs the job on the message loop's thread (icons and menus belong to it).
 fn post(job: impl FnOnce(HWND) + Send + 'static) {

@@ -6,13 +6,14 @@
 //! hidden "Ver" folder its links; while a download runs none of its files, no leftover written in the last
 //! `RECENT_MS`, no cookie copy newer than its start. (Port of Residues.java.)
 
+use crate::platform;
 use instatray_engine::fetch;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// A leftover this recent may belong to a download that is starting: it stays while one runs.
-pub const RECENT_MS: i64 = 10 * 60_000;
+const RECENT_MS: i64 = 10 * 60_000;
 
 /// The download in progress as cleaning up needs it: whether one runs, since when, and the files it writes.
 #[derive(Default)]
@@ -33,7 +34,7 @@ pub struct Context {
 }
 
 /// Absolute and without "." / ".." (Java's `toAbsolutePath().normalize()`: no symbolic links resolved).
-pub fn normalize(p: &Path) -> PathBuf {
+fn normalize(p: &Path) -> PathBuf {
     let abs = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
     let mut out = PathBuf::new();
     for c in abs.components() {
@@ -70,12 +71,12 @@ impl Context {
     }
 
     /// The videos folder may be searched: not a general folder other apps write into too.
-    pub fn videos_dir_searchable(&self) -> bool {
+    fn videos_dir_searchable(&self) -> bool {
         let v = &self.videos_dir;
         if v.parent().is_none() || *v == self.home || self.home.starts_with(v) {
             return false;
         }
-        !["Downloads", "Desktop", "Documents", "Movies", "Library"].iter().any(|g| *v == self.home.join(g))
+        !platform::SHARED_HOME_FOLDERS.iter().any(|g| *v == self.home.join(g))
     }
 }
 
@@ -124,7 +125,7 @@ fn add_from(dir: &Path, c: &Context, found: &mut Vec<PathBuf>) -> std::io::Resul
 }
 
 /// Whether this exact path is a leftover that may be deleted now.
-pub fn is_residue(path: &Path, c: &Context) -> bool {
+fn is_residue(path: &Path, c: &Context) -> bool {
     let p = normalize(path);
     // no folders, no symbolic links
     if !std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
@@ -182,9 +183,9 @@ pub fn delete(files: &[PathBuf], c: &Context, log: &dyn Fn(&str)) -> (u64, u64) 
 
 /// Space deleting the file frees: its size, nothing for a hard link whose video is still elsewhere. Only macOS and
 /// Linux say how many names a file has; on Windows every file counts its size (no "Ver" links are made there).
-pub fn freed_by(p: &Path) -> u64 {
+fn freed_by(p: &Path) -> u64 {
     let Ok(m) = std::fs::symlink_metadata(p) else { return 0 };
-    if crate::platform::link_count(&m) > 1 {
+    if platform::link_count(&m) > 1 {
         return 0;
     }
     m.len()

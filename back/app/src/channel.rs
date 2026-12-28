@@ -1,9 +1,11 @@
 //! The loopback port that makes the app single-instance, lets it be driven from a terminal (one line in, one
 //! line out) and carries the front's connection (PROTOCOL.md). (Port of ControlChannel.java.)
 
+use crate::names;
 pub use instatray_shared::channel::{loopback, PORT};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// A listener on a loopback port: the app's own (PORT), or any free one (0) for the fake backs of the tests.
@@ -23,48 +25,62 @@ pub fn claim() -> Option<TcpListener> {
     }
 }
 
-/// A connection whose first line may be the front's hello: true = taken (it stays open on its own thread).
+/// A connection whose first line starts with "{": the front's hello. True = taken (it stays open, served on a
+/// thread of its own); false = not a hello (the connection is dropped and logged).
 pub trait Handoff: Send + Sync {
     fn take(&self, socket: TcpStream, input: BufReader<TcpStream>, first_line: &str) -> bool;
 }
 
-/// Answers each line with the command's reply, forever, on a thread of its own (not a daemon in spirit: main
-/// waits on the tray's event loop, and this keeps answering). A first line starting with "{" is offered to the
-/// front link first; the old one-line text commands keep working next to it.
+/// How long a new connection may take to send its first line.
+const FIRST_LINE: Duration = Duration::from_secs(2);
+
+/// Answers each connection on a thread of its own, forever (not a daemon in spirit: main waits on the tray's event
+/// loop, and this keeps answering). A first line starting with "{" is offered to the front link; any other is one
+/// of the old one-line text commands, answered with the command's reply. Each connection is read on its own
+/// thread: a client that connects and says nothing, or a command that waits (a macOS permission prompt on a hard
+/// link, a slow disk), must not stop the channel, the front's connection or a second launch's "show".
 pub fn serve(
     listener: TcpListener,
     command: impl Fn(&str) -> String + Send + Sync + 'static,
     front: impl Handoff + 'static,
 ) {
-    let command = std::sync::Arc::new(command);
+    let command = Arc::new(command);
+    let front = Arc::new(front);
     std::thread::Builder::new()
         .name("instance".into())
         .spawn(move || {
             for conn in listener.incoming() {
                 let Ok(s) = conn else { continue };
-                let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
-                let Ok(read_half) = s.try_clone() else { continue };
-                let mut input = BufReader::new(read_half);
-                let mut line = String::new();
-                if input.read_line(&mut line).is_err() {
-                    continue;
-                }
-                let line = line.trim_end_matches(['\r', '\n']).to_string();
-                if line.starts_with('{') {
-                    let _ = s.set_read_timeout(None);
-                    // taken, or a JSON line that isn't a hello: nothing to answer
-                    front.take(s, input, &line);
-                    continue;
-                }
-                // each command on its own short thread: one that waits (a macOS permission prompt on a hard link,
-                // a slow disk) must not stop the channel, the front's connection or a second launch's "show"
-                let command = command.clone();
-                let _ = std::thread::Builder::new().name("command".into()).spawn(move || {
-                    let reply = command(line.trim());
-                    let mut s = s;
-                    let _ = s.write_all(format!("{reply}\n").as_bytes());
+                let (command, front) = (command.clone(), front.clone());
+                let _ = std::thread::Builder::new().name("connection".into()).spawn(move || {
+                    connection(s, &*command, &*front);
                 });
             }
         })
         .expect("instance thread");
+}
+
+/// One connection: its first line decides whether it is the front's or a text command.
+fn connection(s: TcpStream, command: &dyn Fn(&str) -> String, front: &dyn Handoff) {
+    let _ = s.set_read_timeout(Some(FIRST_LINE));
+    let Ok(read_half) = s.try_clone() else { return };
+    let mut input = BufReader::new(read_half);
+    let mut line = String::new();
+    if input.read_line(&mut line).is_err() {
+        return;
+    }
+    let line = line.trim_end_matches(['\r', '\n']).to_string();
+    if line.starts_with('{') {
+        let _ = s.set_read_timeout(None);
+        if !front.take(s, input, &line) {
+            crate::log::write(format!(
+                "Channel: a JSON line that isn't the front's hello: {}",
+                names::shorten(&line, 120)
+            ));
+        }
+        return;
+    }
+    let reply = command(line.trim());
+    let mut s = s;
+    let _ = s.write_all(format!("{reply}\n").as_bytes());
 }

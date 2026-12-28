@@ -97,7 +97,10 @@ public final class Fetch {
 
     /** What a running download reports. Called from a thread {@link #run} starts, one call at a time. */
     public interface Listener {
-        /** fraction 0..1 (never 1 before the end), or -1 while unknown (gallery-dl reading a post). */
+        /**
+         * fraction 0..1, or -1 while unknown (gallery-dl reading a post); may reach 1 before post-processing ends
+         * (shown through {@link Progress#percent}, which stays below 100).
+         */
         void progress(double fraction, String speed, String eta);
 
         /** The video's title (yt-dlp) or the name of the file being written (gallery-dl). */
@@ -146,7 +149,7 @@ public final class Fetch {
     public static Result run(Request r, Tools tools, Listener l) throws InterruptedException {
         if (Thread.interrupted()) return new Result(Outcome.CANCELLED, CANCELLED, List.of(), "");
         boolean gallery = r.link().site().engine() == Engine.GALLERY_DL;
-        String tool = gallery ? "gallery-dl" : "yt-dlp";
+        String tool = gallery ? Tools.GALLERY_DL : Tools.YT_DLP;
         if ((gallery ? tools.galleryDl() : tools.ytDlp()) == null) {
             return new Result(Outcome.FAILED_PERMANENT, tool + NOT_INSTALLED, List.of(), "");
         }
@@ -218,7 +221,7 @@ public final class Fetch {
             }
         }
         Thread.interrupted();
-        Leftovers.deletePartials(out.announced(), out.fragments, l);
+        Leftovers.deletePartials(out.destinations, out.fragments, l);
     }
 
     /** "/Users/x/a.mp4", "C:\Users\x\a.mp4" or "\\server\share\a.mp4": a full file path printed by a tool. */

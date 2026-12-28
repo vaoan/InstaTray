@@ -1,4 +1,4 @@
-# English for DownloadQueue.java: spanish<TAB>english
+# The download queue (back/app: queue.rs, queue/reasons.rs): notifications, log lines, failure reasons: spanish<TAB>english
 En cola: %s	Queued: %s
 Cola en pausa (lo que se está bajando termina)	Queue paused (the current download finishes)
 convertido a mp4: %s	converted to mp4: %s

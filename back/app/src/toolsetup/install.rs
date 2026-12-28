@@ -2,7 +2,7 @@
 //! on Windows.
 
 use super::locate::{find_brew, find_python, find_winget};
-use super::{brew_command, find_bin, installing, missing_tools, owned, ToolSetup, INSTALLING, TOOLS, YT_DLP};
+use super::{brew_command, find_bin, installing, missing_tools, ToolSetup, INSTALLING, TOOLS, YT_DLP};
 use crate::hosts::{Many, Once};
 use crate::lang;
 use crate::message::Message;
@@ -16,8 +16,8 @@ use std::sync::Arc;
 const HOMEBREW_RELEASE: &str = "https://api.github.com/repos/Homebrew/brew/releases/latest";
 
 impl ToolSetup {
-    /// Installs missing download tools (Homebrew, or winget/pip on Windows). The launcher already does this
-    /// before the app starts; this covers tools removed while the app is running. True when yt-dlp is there.
+    /// Installs the missing download tools (Homebrew, or winget/pip on Windows): at start (`start_maintenance`;
+    /// the launcher installs none) and when a download finds its tool gone. True when yt-dlp is there.
     pub fn ensure_tools(&self) -> bool {
         let _one = self.ensure_lock.lock().unwrap();
         let missing = missing_tools();
@@ -25,17 +25,21 @@ impl ToolSetup {
             return true;
         }
         let listed = missing.join(", ");
-        let brew = if platform::WINDOWS { None } else { find_brew() };
-        if !platform::WINDOWS && brew.is_none() {
-            crate::log::write(format!("Missing {missing:?} and Homebrew is not installed"));
-            self.notify(&lang::f("Falta %s. Abre InstaTray de nuevo para instalarlo", &[&listed]));
-            return false;
-        }
-        self.ui.status(INSTALLING, std::slice::from_ref(&listed));
-        let ok = if platform::WINDOWS {
-            self.windows_tools(&missing, false, &|_| {})
+        // macOS: Homebrew, which only the launcher can offer to install (it asks for the password in Terminal)
+        let brew = if platform::WINDOWS {
+            None
         } else {
-            self.brew_install(brew.as_deref().unwrap(), &missing)
+            let Some(brew) = find_brew() else {
+                crate::log::write(format!("Missing {missing:?} and Homebrew is not installed"));
+                self.notify(&lang::f("Falta %s. Abre InstaTray de nuevo para instalarlo", &[&listed]));
+                return false;
+            };
+            Some(brew)
+        };
+        self.ui.status(INSTALLING, std::slice::from_ref(&listed));
+        let ok = match &brew {
+            Some(brew) => self.brew_install(brew, &missing),
+            None => self.windows_tools(&missing, false, &|_| {}),
         };
         if ok {
             self.ui.status_idle();
@@ -66,7 +70,7 @@ impl ToolSetup {
             .spawn(move || {
                 let say: &dyn Fn(Message) = &*progress;
                 let ok = if platform::WINDOWS {
-                    Some(me.windows_tools(&owned(&TOOLS), true, say))
+                    Some(me.windows_tools(&proc::strings(&TOOLS), true, say))
                 } else {
                     me.brew_tools(say)
                 };
@@ -109,7 +113,7 @@ impl ToolSetup {
             say(installing(false, &missing.join(", ")));
             ok = self.brew_install(&brew, &missing);
         }
-        Some(self.upgrade_tools(&brew, &owned(&TOOLS), say) & ok)
+        Some(self.upgrade_tools(&brew, &proc::strings(&TOOLS), say) & ok)
     }
 
     /// Windows: yt-dlp and gallery-dl go into the app's venv with pip (Python from winget if there is none);

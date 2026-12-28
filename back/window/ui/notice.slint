@@ -24,7 +24,7 @@ export component NoticeCard inherits Rectangle {
 
     // the card's inner margin, left and right, and between its parts
     property <length> pad: 12px;
-    property <length> text-x: pad + Grid.tile + pad;
+    property <length> text-x: pad + Grid.tile + Grid.tile-gap;
 
     SiteTile {
         x: root.pad;

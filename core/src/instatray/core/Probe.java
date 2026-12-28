@@ -131,7 +131,7 @@ public final class Probe {
 
     /** Caches what yt-dlp takes and adds the others to {@code rest} (for gallery-dl); false if it didn't answer. */
     private boolean askYtDlp(List<String> todo, List<String> rest) {
-        List<String> ytdl = run("yt-dlp", YT_DLP_PROBE, List.of(), todo);
+        List<String> ytdl = run(Tools.YT_DLP, YT_DLP_PROBE, List.of(), todo);
         for (int i = 0; i < todo.size(); i++) {
             String url = todo.get(i);
             String r = ytdl == null ? "-" : ytdl.get(i);
@@ -150,7 +150,7 @@ public final class Probe {
     /** Caches the creator-platform posts gallery-dl takes, and the URLs neither library takes. */
     private void askGalleryDl(List<String> rest, boolean ytDlpAnswered) {
         if (rest.isEmpty()) return;
-        List<String> gdl = run("gallery-dl", GALLERY_DL_PROBE, List.of(String.join(",", CREATOR_PLATFORMS)), rest);
+        List<String> gdl = run(Tools.GALLERY_DL, GALLERY_DL_PROBE, List.of(String.join(",", CREATOR_PLATFORMS)), rest);
         for (int i = 0; gdl != null && i < rest.size(); i++) {
             String url = rest.get(i);
             String r = gdl.get(i);

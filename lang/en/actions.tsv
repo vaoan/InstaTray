@@ -1,3 +1,4 @@
+# Acciones of one row (back/window: actions.rs, actions_view.rs, view.rs height_text; ui/actions.slint): spanish<TAB>english
 Acciones	Actions
 Volver a bajar	Download again
 Video	Video
@@ -35,3 +36,5 @@ Falta ffmpeg: pulsa «Instalar o actualizar» en Ajustes.	ffmpeg is missing: pre
 El archivo ya no está.	The file is gone.
 No se pudo extraer el sonido.	The sound could not be extracted.
 Extrayendo el sonido…	Extracting the sound…
+Copiado	Copied
+Enlace	Link

@@ -1,7 +1,6 @@
 //! What a download leaves on disk when it does not end well: recognising it, deleting it, and telling a full disk.
 
 use std::fs;
-use std::io;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -17,9 +16,9 @@ use crate::jre;
 pub(crate) fn delete_partials(destinations: &[String], fragments: u32, l: &mut dyn Listener) {
     for d in destinations {
         for candidate in [d.clone(), format!("{d}.part"), format!("{d}.ytdl"), format!("{d}.part.ytdl")] {
-            match fs::remove_file(&candidate) {
-                Ok(()) => l.log(&format!("Deleted partial {candidate}")),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            match jre::delete_if_exists(&candidate) {
+                Ok(true) => l.log(&format!("Deleted partial {candidate}")),
+                Ok(false) => {}
                 // the system's words (Java logs the JDK's exception)
                 Err(e) => l.log(&format!("ERROR deleting {candidate}: {e}")),
             }

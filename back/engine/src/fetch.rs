@@ -25,7 +25,7 @@ use crate::media;
 use crate::processes;
 use crate::quality::Quality;
 use crate::site::Site;
-use crate::tools::Tools;
+use crate::tools::{Tools, GALLERY_DL, YT_DLP};
 
 /// gallery-dl file names; "{num:?_//}" adds "_N" only for multi-file posts, so single files don't end in "_None".
 pub const GALLERY_DL_FILENAME: &str = "{category}_{id}{num:?_//}.{extension}";
@@ -41,7 +41,7 @@ pub const PUBLISHED_PREFIX: &str = "PUBLISHED ";
 pub const AUTHOR_PREFIX: &str = "AUTHOR ";
 /// yt-dlp's output template for the author: the first of these fields the site gives.
 pub const AUTHOR_FIELDS: &str = "%(uploader,channel,creator,uploader_id)s";
-/// EMBED downloads print what the Generic extractor found on a line starting with this (passed to `Listener::line)`:
+/// EMBED downloads print what the Generic extractor found on a line starting with this (passed to `Listener::line`):
 /// "extractor · format · protocol · resolution · size · url".
 pub const FOUND_PREFIX: &str = "FOUND ";
 
@@ -105,7 +105,8 @@ impl Request {
 
 /// What a running download reports. Called from the thread that called `run`, one call at a time.
 pub trait Listener {
-    /// fraction 0..1 (never 1 before the end), or -1 while unknown (gallery-dl reading a post).
+    /// fraction 0..1, or -1 while unknown (gallery-dl reading a post); may reach 1 before post-processing ends (shown
+    /// through `progress::percent`, which stays below 100).
     fn progress(&mut self, fraction: f64, speed: &str, eta: &str);
 
     /// The video's title (yt-dlp) or the name of the file being written (gallery-dl).
@@ -166,7 +167,7 @@ pub fn run(r: &Request, tools: &dyn Tools, l: &mut dyn Listener, cancel: &Cancel
         return FetchResult::of(Outcome::CANCELLED, CANCELLED, "");
     }
     let gallery = r.link.site.engine() == Engine::GALLERY_DL;
-    let tool = if gallery { "gallery-dl" } else { "yt-dlp" };
+    let tool = if gallery { GALLERY_DL } else { YT_DLP };
     if (if gallery { tools.gallery_dl() } else { tools.yt_dlp() }).is_none() {
         return FetchResult::of(Outcome::FAILED_PERMANENT, &format!("{tool}{NOT_INSTALLED}"), "");
     }
@@ -200,17 +201,15 @@ fn outcome(
     stop: Option<Stop>,
     exit: i32,
 ) -> FetchResult {
-    match stop {
-        Some(Stop::TimedOut) => {
-            leftovers::delete_partials(&out.destinations, out.fragments, l);
-            return FetchResult::of(Outcome::FAILED, TIMED_OUT, &out.title);
-        }
-        Some(Stop::Cancelled) => {
-            cancel.reset();
-            leftovers::delete_partials(&out.destinations, out.fragments, l);
-            return FetchResult::of(Outcome::CANCELLED, CANCELLED, &out.title);
-        }
-        None => {}
+    if let Some(stop) = stop {
+        leftovers::delete_partials(&out.destinations, out.fragments, l);
+        return match stop {
+            Stop::TimedOut => FetchResult::of(Outcome::FAILED, TIMED_OUT, &out.title),
+            Stop::Cancelled => {
+                cancel.reset();
+                FetchResult::of(Outcome::CANCELLED, CANCELLED, &out.title)
+            }
+        };
     }
     if let Some(e) = &out.error {
         l.line(&format!("ERROR {e}"));

@@ -5,6 +5,7 @@
 //! macOS: tools from Homebrew. Windows: Python, ffmpeg and deno from winget; yt-dlp and gallery-dl in the
 //! app's own Python venv (the catch-all probes import their Python packages).
 
+use crate::proc::strings;
 use crate::toolsetup::{DENO, FFMPEG, GALLERY_DL, YT_DLP};
 use std::collections::HashMap;
 use std::env;
@@ -126,10 +127,49 @@ pub fn downloads_dir() -> PathBuf {
     fallback
 }
 
+/// macOS: the home folders the system guards (TCC): this app may create and delete files there by exact path,
+/// but not list them, nor hand them to a sandboxed player.
+pub const GUARDED_HOME_FOLDERS: [&str; 3] = ["Documents", "Desktop", "Downloads"];
+/// Home folders other apps write into too: never searched for leftovers.
+pub const SHARED_HOME_FOLDERS: [&str; 5] =
+    [GUARDED_HOME_FOLDERS[0], GUARDED_HOME_FOLDERS[1], GUARDED_HOME_FOLDERS[2], "Movies", "Library"];
+
+/// The hidden folder of "Ver"'s hard links, in ~/Movies (which QuickTime may read on its own).
+pub fn play_dir_in(home: &Path) -> PathBuf {
+    home.join("Movies").join(".InstaTray-play")
+}
+
+/// Whether a video must be handed to the player through a "Ver" link: macOS, inside a guarded home folder.
+pub fn needs_play_link(windows: bool, home: &Path, file: &Path) -> bool {
+    !windows && GUARDED_HOME_FOLDERS.iter().any(|d| file.starts_with(home.join(d)))
+}
+
+// ---------------------------------------------------------------- the front's program
+
+/// The front's program, in `dir` (the back's own folder), in the order to look for it: on Windows the installed
+/// name (install.ps1 copies it next to InstaTray.exe), then cargo's; on macOS Contents/MacOS/, as cargo names it.
+pub fn window_exes(dir: &Path, windows: bool) -> Vec<PathBuf> {
+    if windows {
+        vec![dir.join("InstaTrayWindow.exe"), dir.join("instatray-window.exe")]
+    } else {
+        vec![dir.join("instatray-window")]
+    }
+}
+
 // ---------------------------------------------------------------- finding the tools
 
 /// Homebrew's bin folder on Apple Silicon (its own prefix: installs from it refuse a Rosetta process).
 pub const ARM_BREW_BIN: &str = "/opt/homebrew/bin";
+/// macOS: asks whether this process runs translated by Rosetta (prints 1).
+const ROSETTA_QUERY: [&str; 3] = ["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"];
+
+/// An `x86_64` build on an Apple Silicon Mac (the native build never is): Homebrew on /opt/homebrew refuses
+/// installs from such a process.
+pub fn running_under_rosetta() -> bool {
+    cfg!(all(target_os = "macos", target_arch = "x86_64"))
+        && crate::proc::run(&strings(&ROSETTA_QUERY), &[]).is_ok_and(|o| o.text.trim() == "1")
+}
+
 /// Homebrew's two homes, Apple Silicon first, then Intel.
 pub const BREW_BIN_DIRS: [&str; 2] = [ARM_BREW_BIN, "/usr/local/bin"];
 const MAC_BIN_DIRS: [&str; 4] = [BREW_BIN_DIRS[0], BREW_BIN_DIRS[1], "/usr/bin", "/bin"];
@@ -230,14 +270,30 @@ pub fn reveal_command(windows: bool, file: &str) -> Vec<String> {
     }
 }
 
+/// The system's own thumbnail of a file, as Finder shows it (macOS Quick Look: `<out_dir>/<file name>.png`, `size`
+/// pixels on its longer side); None on Windows, where the window's thumbnails come from ffmpeg (thumbs.rs).
+pub fn quick_look_command(windows: bool, file: &Path, out_dir: &Path, size: u32) -> Option<Vec<String>> {
+    if windows {
+        return None;
+    }
+    let mut cmd = strings(&["/usr/bin/qlmanage", "-t", "-s", &size.to_string(), "-o"]);
+    cmd.push(out_dir.to_string_lossy().into_owned());
+    cmd.push(file.to_string_lossy().into_owned());
+    Some(cmd)
+}
+
 /// Text to put between the quotes of an AppleScript string (osascript -e): backslashes and quotes escaped.
-pub fn apple_script_text(s: &str) -> String {
+fn apple_script_text(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 /// Opens a file, a folder or a web address with its default app, macOS (Windows uses `ShellExecute`: see
 /// `shell_open`).
-pub fn open_command(target: &str) -> Vec<String> {
+#[cfg_attr(
+    all(windows, not(test)),
+    expect(dead_code, reason = "Windows opens through ShellExecute; the tests still check it")
+)]
+fn open_command(target: &str) -> Vec<String> {
     strings(&["open", target])
 }
 
@@ -276,7 +332,7 @@ pub fn wide(s: &str) -> Vec<u16> {
 }
 
 /// macOS: runs an AppleScript.
-pub fn osascript(script: &str) -> Vec<String> {
+fn osascript(script: &str) -> Vec<String> {
     strings(&["osascript", "-e", script])
 }
 
@@ -319,6 +375,11 @@ pub fn curl(args: &[&str]) -> Vec<String> {
     let mut cmd = strings(&["/usr/bin/curl", "-fsSL", "--connect-timeout", "20"]);
     cmd.extend(args.iter().map(ToString::to_string));
     cmd
+}
+
+/// Windows: deletes one value of a registry key (the Run key's entries for "Abrir al iniciar sesión").
+pub fn reg_delete_value(key: &str, value: &str) -> Vec<String> {
+    strings(&["reg", "delete", key, "/v", value, "/f"])
 }
 
 /// macOS: where the login items of a user's own `LaunchAgents` live.
@@ -407,10 +468,6 @@ pub fn pip_install(venv: &Path, upgrade: bool, packages: &[&str]) -> Vec<String>
     cmd
 }
 
-pub fn strings(parts: &[&str]) -> Vec<String> {
-    parts.iter().map(ToString::to_string).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,6 +504,11 @@ mod tests {
     fn commands() {
         assert_eq!(reveal_command(true, "C:/My Videos/a.mp4")[2], "\"C:\\My Videos\\a.mp4\"");
         assert_eq!(reveal_command(false, "/a b.mp4"), strings(&["open", "-R", "/a b.mp4"]));
+        assert_eq!(quick_look_command(true, Path::new("C:/a.mp4"), Path::new("C:/t"), 256), None);
+        assert_eq!(
+            quick_look_command(false, Path::new("/v/a b.mp4"), Path::new("/t"), 256),
+            Some(strings(&["/usr/bin/qlmanage", "-t", "-s", "256", "-o", "/t", "/v/a b.mp4"]))
+        );
         assert_eq!(open_command("https://a.example/?x=1&y=2"), strings(&["open", "https://a.example/?x=1&y=2"]));
         assert_eq!(exe_names(true, "deno"), strings(&["deno.exe", "deno.cmd", "deno.bat"]));
         assert_eq!(path_env(&[PathBuf::from("a"), PathBuf::from("b")], true), "a;b");
@@ -463,6 +525,21 @@ mod tests {
             .contains("do script \"clear; echo 'Hola'; /b/gdl oauth:pixiv\""));
         assert_eq!(open_in_terminal("/a.command"), strings(&["open", "-a", "Terminal", "/a.command"]));
         assert_eq!(launch_agents_dir(Path::new("/h")), Path::new("/h").join("Library").join("LaunchAgents"));
+        assert_eq!(reg_delete_value("HKCU\\R", "IT"), strings(&["reg", "delete", "HKCU\\R", "/v", "IT", "/f"]));
+    }
+
+    #[test]
+    fn home_folders_and_the_front() {
+        let home = Path::new("/Users/me");
+        assert_eq!(play_dir_in(home), home.join("Movies").join(".InstaTray-play"));
+        assert!(needs_play_link(false, home, &home.join("Documents").join("Videos").join("a.mp4")));
+        assert!(needs_play_link(false, home, &home.join("Downloads").join("a.mp4")));
+        assert!(!needs_play_link(false, home, &home.join("Movies").join("a.mp4")));
+        assert!(!needs_play_link(true, home, &home.join("Documents").join("a.mp4")));
+        assert!(GUARDED_HOME_FOLDERS.iter().all(|f| SHARED_HOME_FOLDERS.contains(f)));
+        let dir = Path::new("/b");
+        assert_eq!(window_exes(dir, false), [dir.join("instatray-window")]);
+        assert_eq!(window_exes(dir, true), [dir.join("InstaTrayWindow.exe"), dir.join("instatray-window.exe")]);
     }
 
     /// Ported from `PlatformTest` (the Java back's tool lookup and installs).

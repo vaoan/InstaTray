@@ -7,9 +7,9 @@ use crate::hosts::{ActionsHost, IntakeHost, QueueHost, SetupHost};
 use crate::job::{self, JobRef, Row};
 use crate::opener;
 use crate::ops::{Event, Op};
-use crate::prefs::{key, BackPrefs, Prefs};
+use crate::prefs::{key, Prefs};
 use crate::query;
-use crate::replies::{AudioOutcome, AudioResult, Residue};
+use crate::replies::{AudioOutcome, AudioResult};
 use crate::wire::{self, Obj};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -36,14 +36,14 @@ pub struct BackLink {
     back: Back,
     /// Job id -> its JSON as last sent on this connection.
     sent: Mutex<HashMap<u64, String>>,
-    /// Pasted text, handled in the order it came, off this connection's thread (asking the libraries about a URL
-    /// can take seconds). Started on the first "submit"; ends with the connection.
+    /// Pasted or copied links, handled in the order they came, off this connection's thread (asking the libraries about a URL
+    /// can take seconds). Started on the first of them; ends with the connection.
     submits: Mutex<Option<mpsc::Sender<Work>>>,
     closed: AtomicBool,
 }
 
 impl BackLink {
-    pub fn new(socket: &TcpStream, back: Back) -> std::io::Result<Arc<BackLink>> {
+    fn new(socket: &TcpStream, back: Back) -> std::io::Result<Arc<BackLink>> {
         Ok(Arc::new(BackLink {
             out: Mutex::new(socket.try_clone()?),
             back,
@@ -153,139 +153,143 @@ impl BackLink {
         move |body| me.reply(id, body)
     }
 
+    /// One request. Every op has its own arm: a new op can't fall into another's by accident.
     fn handle(self: &Arc<Self>, id: i64, op: Op, req: &Obj) {
+        let queue = &self.back.queue;
+        let setup = &self.back.setup;
         match op {
             Op::State => {
                 let s = self.state(wire::read_with_filter(req).as_ref());
                 self.reply(id, wire::state(&s));
             }
             Op::Output => {
-                let text = self.job(req).map(|j| self.back.queue.output(&j)).unwrap_or_default();
+                let text = self.job(req).map(|j| queue.output(&j)).unwrap_or_default();
                 self.reply(id, wire::text(&text));
             }
-            Op::Submit => self.submit(id, wire::read_text(req)),
-            Op::Move | Op::Cancel | Op::Retry | Op::Remove | Op::DeleteFiles | Op::Redownload => {
-                if let Some(j) = self.job(req) {
-                    self.job_op(op, &j, req);
-                }
-                self.ok(id);
+            Op::Submit => {
+                let text = wire::read_text(req);
+                self.submit(id, move |intake| intake.submit(&text));
             }
-            Op::Inspect | Op::ExtractAudio => self.actions(id, op, req),
-            Op::FindResidue | Op::DeleteResidue | Op::CookieRows | Op::Autostart | Op::SetAutostart => {
-                self.setup(id, op, req);
+            Op::SubmitCopied => self.submit(id, |intake| intake.submit_copied()),
+            // the row ops: done at once on the row the request names (if it is still there), answered {}
+            Op::Top => self.on_row(id, req, |j| queue.to_top(j)),
+            Op::Cancel => self.on_row(id, req, |j| queue.cancel(j)),
+            Op::Retry => self.on_row(id, req, |j| queue.retry(j)),
+            Op::Remove => self.on_row(id, req, |j| queue.remove(j)),
+            Op::DeleteFiles => self.on_row(id, req, |j| queue.delete_files(j)),
+            Op::Redownload => self.on_row(id, req, |j| queue.redownload(j)),
+            // Acciones' questions, answered later
+            Op::Inspect => self.inspect(id, req),
+            Op::ExtractAudio => self.extract_audio(id, req),
+            // the downloads window's thumbnails, answered later
+            Op::Thumbnail => self.thumbnail(id, req),
+            // Ajustes' questions, answered later
+            Op::FindResidue => {
+                let r = self.later(id);
+                setup.find_residue(Box::new(move |res| r(wire::residue(&res))));
             }
-            Op::MissingTools => self.reply(id, wire::tools(&self.back.setup.missing_tools())),
+            Op::DeleteResidue => {
+                let r = self.later(id);
+                setup.delete_residue(wire::read_files(req), Box::new(move |freed| r(wire::freed(freed))));
+            }
+            Op::CookieRows => {
+                let r = self.later(id);
+                setup.cookie_rows(Box::new(move |rows| r(wire::cookie_rows(&rows))));
+            }
+            Op::Autostart => {
+                let r = self.later(id);
+                setup.autostart(Box::new(move |s| r(wire::autostart(&s))));
+            }
+            Op::SetAutostart => {
+                let r = self.later(id);
+                setup.set_autostart(wire::read_on(req), Box::new(move |s| r(wire::autostart(&s))));
+            }
+            Op::MissingTools => self.reply(id, wire::tools(&setup.missing_tools())),
             Op::InstallTools => {
                 let progress = self.later(id);
                 let done = self.later(id);
-                self.back.setup.install_tools(
+                setup.install_tools(
                     Box::new(move |m| progress(wire::progress(&m))),
                     Box::new(move |()| done(wire::end())),
                 );
             }
-            Op::AcceptNotice
-            | Op::DismissNotice
-            | Op::CancelAll
-            | Op::RemoveFinished
-            | Op::Set
-            | Op::OpenFolder
-            | Op::Reveal
-            | Op::Open
-            | Op::Copy
-            | Op::CheckFiles => {
-                self.at_once(op, req);
-                self.ok(id);
-            }
-        }
-    }
-
-    /// The ops done at once and answered with `{}`.
-    fn at_once(&self, op: Op, req: &Obj) {
-        let host = &self.back.queue;
-        match op {
-            Op::AcceptNotice => self.back.intake.accept_notice(),
-            Op::DismissNotice => self.back.intake.dismiss_notice(),
-            Op::CancelAll => host.cancel_all(),
-            Op::RemoveFinished => {
+            // done at once, answered {}
+            Op::AcceptNotice => self.done(id, || self.back.intake.accept_notice()),
+            Op::DismissNotice => self.done(id, || self.back.intake.dismiss_notice()),
+            Op::CancelAll => self.done(id, || queue.cancel_all()),
+            Op::RemoveFinished => self.done(id, || {
                 let ids: HashSet<u64> = wire::read_job_ids(req).into_iter().collect();
-                host.remove_finished(&|j: &JobRef| ids.contains(&j.id));
-            }
-            Op::Set => {
+                queue.remove_finished(&|j: &JobRef| ids.contains(&j.id));
+            }),
+            Op::Set => self.done(id, || {
                 let (k, value) = wire::read_setting(req);
                 if k == key::PAUSED {
-                    host.set_paused(value.as_deref() == Some("true"));
+                    queue.set_paused(value.as_deref() == Some("true"));
                 } else {
                     self.back.prefs.apply(&k, value.as_deref());
                 }
-            }
-            Op::OpenFolder => opener::open_path(&self.back.prefs.videos_dir()),
-            Op::Reveal => opener::reveal(&wire::read_path(req)),
-            Op::Open => opener::open(&wire::read_url(req)),
-            Op::Copy => self.back.intake.copy_to_clipboard_silently(&wire::read_text(req)),
-            Op::CheckFiles => host.check_files(),
-            _ => {}
+            }),
+            Op::OpenFolder => self.done(id, || opener::open_path(&self.back.prefs.videos_dir())),
+            Op::Reveal => self.done(id, || opener::reveal(&wire::read_path(req))),
+            Op::Open => self.done(id, || opener::open(&wire::read_url(req))),
+            Op::Copy => self.done(id, || self.back.intake.copy_to_clipboard_silently(&wire::read_text(req))),
+            Op::CheckFiles => self.done(id, || queue.check_files()),
         }
     }
 
-    /// "submit": handled in order off this thread; answered once, whether a link was found.
-    fn submit(self: &Arc<Self>, id: i64, text: String) {
+    /// Does it now, then answers `{}`.
+    fn done(&self, id: i64, work: impl FnOnce()) {
+        work();
+        self.ok(id);
+    }
+
+    /// A row op: done on the row the request names (nothing when it is gone), answered `{}` either way.
+    fn on_row(&self, id: i64, req: &Obj, work: impl FnOnce(&JobRef)) {
+        if let Some(j) = self.job(req) {
+            work(&j);
+        }
+        self.ok(id);
+    }
+
+    /// "submit" / "submitCopied": handled in order off this thread (the catch-all probes take a while; the clipboard
+    /// is read through the menu-bar helper); answered once, whether a link was found.
+    fn submit(self: &Arc<Self>, id: i64, find: impl FnOnce(&dyn IntakeHost) -> bool + Send + 'static) {
         let reply = self.later(id);
         let intake = self.back.intake.clone();
-        self.in_order(Box::new(move || reply(wire::found(intake.submit(&text)))));
+        self.in_order(Box::new(move || reply(wire::found(find(intake.as_ref())))));
     }
 
-    /// The row ops: move, cancel, retry, remove, deleteFiles, redownload.
-    fn job_op(&self, op: Op, j: &JobRef, req: &Obj) {
-        let host = &self.back.queue;
-        match op {
-            Op::Move => host.move_job(j, wire::read_delta(req)),
-            Op::Cancel => host.cancel(j),
-            Op::Retry => host.retry(j),
-            Op::Remove => host.remove(j),
-            Op::DeleteFiles => host.delete_files(j),
-            _ => host.redownload(j),
-        }
+    /// Acciones' look at a row's file: answered twice (the file now, then what the site says), or ended at once for
+    /// an unknown row.
+    fn inspect(self: &Arc<Self>, id: i64, req: &Obj) {
+        let Some(j) = self.job(req) else { return self.reply(id, wire::end()) };
+        let r = self.later(id);
+        self.back.actions.inspect(
+            &j,
+            Box::new(move |i| {
+                let mut m = wire::inspection(&i);
+                if !i.asking() {
+                    m.extend(wire::end()); // the second answer, or the only one
+                }
+                r(m);
+            }),
+        );
     }
 
-    /// Acciones' questions, answered later.
-    fn actions(self: &Arc<Self>, id: i64, op: Op, req: &Obj) {
+    /// Acciones → Sonido → Extraer; an unknown row has no file for its sound.
+    fn extract_audio(self: &Arc<Self>, id: i64, req: &Obj) {
         let Some(j) = self.job(req) else {
-            // an unknown row: nothing to inspect, no file for its sound
-            let body =
-                if op == Op::Inspect { wire::end() } else { wire::audio(&AudioResult::of(AudioOutcome::NO_FILE)) };
-            return self.reply(id, body);
+            return self.reply(id, wire::audio(&AudioResult::of(AudioOutcome::NO_FILE)));
         };
         let r = self.later(id);
-        if op == Op::Inspect {
-            self.back.actions.inspect(
-                &j,
-                Box::new(move |i| {
-                    let mut m = wire::inspection(&i);
-                    if i.planned_height != -1 {
-                        m.extend(wire::end()); // the second answer, or the only one
-                    }
-                    r(m);
-                }),
-            );
-        } else {
-            self.back.actions.extract_audio(&j, Box::new(move |a| r(wire::audio(&a))));
-        }
+        self.back.actions.extract_audio(&j, Box::new(move |a| r(wire::audio(&a))));
     }
 
-    /// Ajustes' questions, answered later.
-    fn setup(self: &Arc<Self>, id: i64, op: Op, req: &Obj) {
+    /// A row's picture; an unknown row has none.
+    fn thumbnail(self: &Arc<Self>, id: i64, req: &Obj) {
+        let Some(j) = self.job(req) else { return self.reply(id, wire::thumbnail(None)) };
         let r = self.later(id);
-        let setup = &self.back.setup;
-        match op {
-            Op::FindResidue => setup.find_residue(Box::new(move |res| r(wire::residue(&res)))),
-            Op::DeleteResidue => {
-                let residue = Residue { files: wire::read_files(req), bytes: 0, folder_unreadable: false };
-                setup.delete_residue(residue, Box::new(move |freed| r(wire::freed(freed))));
-            }
-            Op::CookieRows => setup.cookie_rows(Box::new(move |rows| r(wire::cookie_rows(&rows)))),
-            Op::Autostart => setup.autostart(Box::new(move |s| r(wire::autostart(&s)))),
-            _ => setup.set_autostart(wire::read_on(req), Box::new(move |s| r(wire::autostart(&s)))),
-        }
+        self.back.actions.thumbnail(&j, Box::new(move |png| r(wire::thumbnail(png.as_deref()))));
     }
 
     /// Everything the window shows, with only the rows that changed since the last state on this connection.
@@ -302,7 +306,7 @@ impl BackLink {
                 if !present.insert(r.id) {
                     continue;
                 }
-                let m = wire::obj(wire::job(r));
+                let m = wire::job(r);
                 let text = Value::Object(m.clone()).to_string();
                 if sent.insert(r.id, text.clone()).as_deref() != Some(text.as_str()) {
                     jobs.push(m);

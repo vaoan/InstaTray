@@ -1,21 +1,35 @@
 //! What every window of the front shares: its look when built (the palettes, the theme chosen, the app's icon),
-//! following the choices after each state (language, theme), and the yes/no sheet (what its answer does).
+//! following the choices after each state (language, theme), and the yes/no sheet (what its answer does); and
+//! what Ajustes and Acciones (form.slint's `FormWindow`) share: their height fitted to their content.
 
-use crate::{theme, tiles};
-use crate::{ActionsWindow, DownloadsWindow, Question, SettingsWindow, Theme};
+use crate::{placement, theme, tiles};
+use crate::{ActionsWindow, DownloadsWindow, Question, SettingsWindow, Theme, WindowState};
 use instatray_shared::lang;
 use instatray_shared::prefs::Prefs;
-use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
 
-/// The parts of a window the shared code reaches (each window's generated type has them under the same names).
+/// The parts of a window the shared code reaches: its globals (each window has its own) and where the keyboard
+/// goes back to after the sheet.
 pub trait Frame: ComponentHandle {
     fn theme(&self) -> Theme<'_>;
-    fn put_app_icon(&self, icon: Image);
+    fn state(&self) -> WindowState<'_>;
+    /// Gives the keyboard back to the window (the sheet closed).
+    fn refocus(&self);
+
     /// Shows the sheet with a question; `yes_default` false = Enter answers No.
-    fn open_sheet(&self, question: Question, yes_default: bool);
+    fn open_sheet(&self, question: Question, yes_default: bool) {
+        let state = self.state();
+        state.set_question(question);
+        state.set_yes_default(yes_default);
+        state.set_sheet_open(true);
+    }
+
     /// Hides the sheet and gives the keyboard back to the window.
-    fn close_sheet(&self);
+    fn close_sheet(&self) {
+        self.state().set_sheet_open(false);
+        self.refocus();
+    }
 }
 
 macro_rules! frame {
@@ -25,18 +39,11 @@ macro_rules! frame {
                 self.global::<Theme>()
             }
 
-            fn put_app_icon(&self, icon: Image) {
-                self.set_app_icon(icon);
+            fn state(&self) -> WindowState<'_> {
+                self.global::<WindowState>()
             }
 
-            fn open_sheet(&self, question: Question, yes_default: bool) {
-                self.set_confirm_question(question);
-                self.set_confirm_yes_default(yes_default);
-                self.set_confirm_open(true);
-            }
-
-            fn close_sheet(&self) {
-                self.set_confirm_open(false);
+            fn refocus(&self) {
                 self.$refocus();
             }
         }
@@ -47,10 +54,17 @@ frame!(DownloadsWindow, invoke_focus_list);
 frame!(SettingsWindow, invoke_focus_keys);
 frame!(ActionsWindow, invoke_focus_keys);
 
+/// Ajustes and Acciones (form.slint's FormWindow): as tall as their content, never taller than the screen (their
+/// page then scrolls); nothing while hidden.
+pub fn fit(ui: &impl Frame) {
+    let state = ui.state();
+    placement::fit_shown(ui, state.get_fit_height(), state.get_fit_width(), |cap| state.set_height_cap(cap));
+}
+
 /// A window just built: both palettes and the theme chosen, the app's icon.
 pub fn dress(ui: &impl Frame, prefs: &Prefs) {
     theme::install(&ui.theme(), prefs.appearance());
-    ui.put_app_icon(tiles::app_icon(128));
+    ui.state().set_app_icon(tiles::app_icon());
 }
 
 /// After each state: the language and the theme the choices say.
@@ -136,7 +150,7 @@ impl<O> Sheet<O> {
 
 /// A list property differs from these values: a new model always counts as a change (models compare by identity),
 /// and every change repaints the whole window, so what runs after each state replaces only what changed.
-pub fn changed<T: Clone + PartialEq + 'static>(current: &ModelRc<T>, new: &[T]) -> bool {
+fn changed<T: Clone + PartialEq + 'static>(current: &ModelRc<T>, new: &[T]) -> bool {
     current.row_count() != new.len() || current.iter().zip(new).any(|(a, b)| a != *b)
 }
 

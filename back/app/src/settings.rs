@@ -46,7 +46,7 @@ fn save_to(path: &Path, key: &str, value: Option<&str>) {
         Some(v) => props.insert(key.to_string(), v.to_string()),
         None => props.remove(key),
     };
-    if let Err(e) = std::fs::write(path, store(&props)) {
+    if let Err(e) = crate::files::write_atomically(path, store(&props)) {
         crate::log::write(format!("ERROR saving settings: {e}"));
     }
 }

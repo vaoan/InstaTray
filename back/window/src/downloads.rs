@@ -1,5 +1,5 @@
-//! The downloads window's behaviour: it shows the mirror of the back's state and turns clicks into requests. Pure rules live in view.rs; what the back answers
-//! lives in remote.rs; downloads.slint only paints.
+//! The downloads window's behaviour: it shows the mirror of the back's state and turns clicks into requests. Pure rules
+//! live in view.rs; what the back answers lives in remote.rs; downloads.slint only paints.
 //!
 //! It refreshes every 500 ms while visible (a state round trip, nothing when hidden), and moves the progress bars
 //! every 40 ms only while a download row shows.
@@ -12,13 +12,14 @@ use crate::selection::Selection;
 use crate::settings_view;
 use crate::view::{self, entry, Action, FooterAction, MenuCmd};
 use crate::{glass, tiles};
-use crate::{Anim, ChipData, DownloadsWindow, FooterItem, GlyphKind, MenuEntry, RowButton, RowData};
+use crate::{Anim, ChipData, DownloadsWindow, FooterItem, GlyphKind, MenuEntry, Pictures, RowButton, RowData};
 use instatray_engine::Site;
-use instatray_shared::job::{Filter, Row, Status};
+use instatray_shared::job::{Filter, Notice, Row, Status};
 use instatray_shared::lang::{self, t};
 use instatray_shared::names;
-use instatray_shared::query::{QueryResult, Request, Sort};
-use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use instatray_shared::prefs::Thumbnails;
+use instatray_shared::query::{Menus, QueryResult, Request, Sort};
+use slint::{CloseRequestResponse, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -26,7 +27,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(500);
-/// How long a line under the link field stays.
+/// How long the line over the list stays.
 const MESSAGE: Duration = Duration::from_secs(6);
 /// The files are checked every this many polls (3 s): a video moved or deleted meanwhile shows as gone.
 const CHECK_FILES_EVERY: u32 = 6;
@@ -48,6 +49,10 @@ struct State {
     menu: Vec<MenuCmd>,
     menu_job: u64,
     ticks: u32,
+    /// The videos' pictures (Ajustes → Miniaturas) of the rows the list shows, by row id (None: the back has none),
+    /// and whether one is being asked (one at a time; only while the window shows).
+    pictures: HashMap<u64, Option<Image>>,
+    picture_asked: bool,
 }
 
 pub struct Downloads {
@@ -67,6 +72,42 @@ pub struct Downloads {
     on_settings: Rc<dyn Fn()>,
     on_actions: Rc<dyn Fn(u64)>,
     on_close: Rc<dyn Fn()>,
+}
+
+/// What a reload reads of the mirror, copied out: the mirror's lock is held only while copying, never while the
+/// window is set.
+struct Seen {
+    /// The rows the list shows, in order, each with its place in the queue (0: not waiting).
+    shown: Vec<(Row, usize)>,
+    tools_busy: bool,
+    paused: bool,
+    filtered: QueryResult,
+    total: usize,
+    /// The notice, and the titles of the earlier downloads of its links, by key.
+    notice: Option<(Notice, HashMap<String, String>)>,
+}
+
+impl Seen {
+    fn read(m: &Mirror) -> Seen {
+        let queue = m.queue_jobs();
+        let notice = m.notice.as_ref().map(|n| {
+            let titles = m
+                .finished_jobs()
+                .into_iter()
+                .filter(|j| n.links.iter().any(|l| l.key == j.link.key))
+                .map(|j| (j.link.key.clone(), j.title.clone()))
+                .collect();
+            (n.clone(), titles)
+        });
+        Seen {
+            shown: m.shown().into_iter().map(|j| (j.clone(), view::queue_position(&queue, j.id))).collect(),
+            tools_busy: m.tools_busy,
+            paused: m.paused,
+            filtered: m.filtered.clone().unwrap_or_default(),
+            total: m.jobs.len(),
+            notice,
+        }
+    }
 }
 
 /// What the downloads window asks of whoever owns it: Ajustes and a row's Acciones (other windows), and what
@@ -120,14 +161,16 @@ impl Downloads {
         self.wire_toolbar();
         self.wire_list();
         self.wire_footer();
-        on!(self, on_confirm_answered, |d, yes| d.sheet.answered(&d.ui, &d, yes));
+        on!(self, state on_answered, |d, yes| d.sheet.answered(&d.ui, &d, yes));
         // on_close hides it or ends the process
         close_with!(self, CloseRequestResponse::KeepWindowShown);
     }
 
-    /// The link field, Ajustes, the notice card, the chips, the search box and its menus.
+    /// Descargar and its link sheet, Ajustes, the notice card, the chips, the search box and its menus.
     fn wire_toolbar(self: &Rc<Self>) {
-        on!(self, on_submit, |d| d.submit());
+        on!(self, on_download, |d| d.download());
+        on!(self, on_ask_link, |d| d.ask_link());
+        on!(self, on_link_answered, |d, ok| d.link_answered(ok));
         on!(self, on_open_settings, |d| (d.on_settings)());
         on!(self, on_notice_accept, |d| {
             d.remote.accept_notice();
@@ -227,10 +270,10 @@ impl Downloads {
             return;
         }
         self.visible.set(true);
-        self.still.set(crate::look::reduce_motion());
+        self.still.set(crate::motion::reduce_motion());
         self.ui.invoke_focus_window();
-        // no cursor in the link field until clicked: its blink repaints the whole window twice a second (3.5 % CPU
-        // idle against 0.2 %)
+        // no text cursor anywhere until asked: its blink repaints the whole window twice a second (3.5 % CPU idle
+        // against 0.2 %)
         let w = Rc::downgrade(self);
         self.poll.start(TimerMode::Repeated, POLL, move || {
             if let Some(d) = w.upgrade() {
@@ -239,14 +282,17 @@ impl Downloads {
         });
         self.remote.check_files();
         self.remote.refresh();
+        self.reload(); // visible now: the rows' pictures are asked for
     }
 
-    /// Hidden: no polling, no animation (a hidden window costs no wakeups).
+    /// Hidden: no polling, no animation (a hidden window costs no wakeups), no pictures kept.
     pub fn hide(&self) {
         let _ = self.ui.hide();
         self.visible.set(false);
         self.poll.stop();
         self.anim.stop();
+        self.st.borrow_mut().pictures.clear();
+        self.reload();
     }
 
     /// The --preview pictures: shown on a chip, maybe with a row selected; no timers.
@@ -281,7 +327,7 @@ impl Downloads {
         }
     }
 
-    /// One line under the link field; clears itself after 6 s.
+    /// One line over the list; clears itself after 6 s.
     pub fn show_field_message(&self, text: &str) {
         self.ui.set_field_message(text.into());
         let ui = self.ui.as_weak();
@@ -314,18 +360,52 @@ impl Downloads {
         self.reload();
     }
 
-    fn submit(&self) {
-        let text = self.ui.get_link_text().trim().to_string();
-        if text.is_empty() {
+    /// Descargar: what is on the clipboard; when nothing there is a link, the sheet asks for one.
+    fn download(&self) {
+        self.remote.submit_copied(|| with(|d| d.ask_link()));
+    }
+
+    /// The link sheet, empty.
+    fn ask_link(&self) {
+        self.ui.set_link_text(SharedString::new());
+        self.say_on_link_sheet("", false);
+        self.ui.set_link_sheet_open(true);
+    }
+
+    /// The line under the link sheet's field: grey while the back looks at the link, red when it had nothing.
+    fn say_on_link_sheet(&self, text: &str, searching: bool) {
+        self.ui.set_link_message(text.into());
+        self.ui.set_link_searching(searching);
+    }
+
+    fn close_link_sheet(&self) {
+        self.ui.set_link_sheet_open(false);
+        self.ui.set_link_text(SharedString::new());
+        self.ui.invoke_focus_window();
+    }
+
+    /// The link sheet answered. Cancelar closes it; Descargar sends its text and the sheet stays, saying it is
+    /// looking, until the back answers: a link → it closes (the row shows); nothing → it says so, the text there to
+    /// fix; an error → it closes.
+    fn link_answered(&self, ok: bool) {
+        if !ok {
+            self.close_link_sheet();
             return;
         }
-        self.ui.set_link_text(SharedString::new());
-        let typed = text.clone();
-        self.remote.submit(&text, move || {
+        let text = self.ui.get_link_text().trim().to_string();
+        if text.is_empty() || self.ui.get_link_searching() {
+            return;
+        }
+        self.say_on_link_sheet(&t("Buscando el video…"), true);
+        self.remote.submit(&text, move |found| {
             with(|d| {
-                d.show_field_message(&t("Ese enlace no tiene un video compatible"));
-                if d.ui.get_link_text().is_empty() {
-                    d.ui.set_link_text(typed.into()); // let the user fix it
+                if !d.ui.get_link_sheet_open() || !d.ui.get_link_searching() {
+                    return; // cancelled meanwhile
+                }
+                if found == Some(false) {
+                    d.say_on_link_sheet(&t("Ese enlace no tiene un video compatible"), false);
+                } else {
+                    d.close_link_sheet();
                 }
             });
         });
@@ -348,7 +428,6 @@ impl Downloads {
 
     /// Everything the window shows, from the mirror. Cheap: runs after each state and after each click.
     pub fn reload(&self) {
-        let now = instatray_shared::time::now_ms();
         frame::follow(&self.ui, self.remote.prefs());
         if self.language.switched() {
             let mut st = self.st.borrow_mut();
@@ -356,46 +435,96 @@ impl Downloads {
             st.details_text.clear();
             drop(st);
             self.ui.set_field_message(SharedString::new());
-        }
-        let (downloading, details_open, first) = self.remote.with_mirror(|m| {
-            let queue = m.queue_jobs();
-            let shown: Vec<&Row> = m.shown();
-            let ids: Vec<u64> = shown.iter().map(|j| j.id).collect();
-            let filtered = m.filtered.clone().unwrap_or_default();
-            let mut st = self.st.borrow_mut();
-            st.selection.retain(&ids);
-
-            // rows: replaced only when the list changed, else row by row where something changed
-            let data: Vec<RowData> = shown
-                .iter()
-                .map(|j| {
-                    row_data(j, view::queue_position(&queue, j.id), now, m.tools_busy, st.selection.contains(j.id))
-                })
-                .collect();
-            if self.rows.row_count() != data.len() || st.shown != ids {
-                self.rows.set_vec(data);
-            } else {
-                for (i, r) in data.into_iter().enumerate() {
-                    if self.rows.row_data(i).as_ref() != Some(&r) {
-                        self.rows.set_row_data(i, r);
-                    }
-                }
+            if !self.ui.get_link_searching() {
+                self.ui.set_link_message(SharedString::new()); // worded in the other language
             }
-            let downloading = shown.iter().any(|j| j.status == Status::DOWNLOADING);
-            st.shown = ids;
-            let q = self.remote.query();
-            self.reload_filters(&mut st, &q, &filtered, m.jobs.len());
-            self.reload_notice(m);
-            let details_open = self.reload_footer(q.status, m);
-            let first = st.selection.first(&st.shown).and_then(|id| m.job(id).cloned());
-            (downloading, details_open, first)
-        });
-        self.animate(downloading);
+        }
+        let seen = self.remote.with_mirror(Seen::read);
+        let q = self.remote.query();
+        let first = self.reload_rows(&seen);
+        self.reload_filters(&q, &seen.filtered, seen.total);
+        self.reload_notice(seen.notice.as_ref());
+        let details_open = self.reload_footer(q.status, seen.paused);
+        self.animate(seen.shown.iter().any(|(j, _)| j.status == Status::DOWNLOADING));
         self.refresh_details(details_open, first);
     }
 
+    /// The list: replaced only when its rows changed, else row by row where something changed. The first selected
+    /// row (what Detalles shows).
+    fn reload_rows(&self, seen: &Seen) -> Option<Row> {
+        let now = instatray_shared::time::now_ms();
+        let ids: Vec<u64> = seen.shown.iter().map(|(j, _)| j.id).collect();
+        let mode = self.remote.prefs().thumbnails();
+        self.ui.set_pictures(pictures(mode));
+        let wanted: Vec<u64> = if mode == Thumbnails::Off {
+            Vec::new()
+        } else {
+            seen.shown.iter().filter(|(j, _)| view::has_picture(j)).map(|(j, _)| j.id).collect()
+        };
+        let first = self.show_rows(seen, &ids, &wanted, now);
+        self.ask_picture(&wanted);
+        first
+    }
+
+    /// The rows themselves (`reload_rows`).
+    fn show_rows(&self, seen: &Seen, ids: &[u64], wanted: &[u64], now: i64) -> Option<Row> {
+        let mut st = self.st.borrow_mut();
+        st.selection.retain(ids);
+        st.pictures.retain(|id, _| wanted.contains(id));
+        let data: Vec<RowData> = seen
+            .shown
+            .iter()
+            .map(|(j, place)| {
+                let picture = st.pictures.get(&j.id).cloned().flatten();
+                row_data(j, *place, now, seen.tools_busy, st.selection.contains(j.id), picture)
+            })
+            .collect();
+        if st.shown == ids {
+            for (i, r) in data.into_iter().enumerate() {
+                if self.rows.row_data(i).as_ref() != Some(&r) {
+                    self.rows.set_row_data(i, r);
+                }
+            }
+        } else {
+            self.rows.set_vec(data);
+            st.shown = ids.to_vec();
+        }
+        let first = st.selection.first(&st.shown)?;
+        seen.shown.iter().find(|(j, _)| j.id == first).map(|(j, _)| j.clone())
+    }
+
+    /// The next picture the list lacks, one at a time and only while the window shows: each answer reloads, which
+    /// asks for the next.
+    fn ask_picture(&self, wanted: &[u64]) {
+        if !self.visible.get() {
+            return;
+        }
+        let id = {
+            let mut st = self.st.borrow_mut();
+            if st.picture_asked {
+                return;
+            }
+            let Some(id) = wanted.iter().find(|id| !st.pictures.contains_key(id)).copied() else { return };
+            st.picture_asked = true;
+            id
+        };
+        self.remote.thumbnail(id, move |png| {
+            with(|d| {
+                let picture = png.and_then(|p| tiles::picture(&p));
+                d.set_picture(id, picture);
+                d.st.borrow_mut().picture_asked = false;
+                d.reload();
+            });
+        });
+    }
+
+    /// A row's picture (the back's answer; the previews' samples).
+    pub fn set_picture(&self, id: u64, picture: Option<Image>) {
+        self.st.borrow_mut().pictures.insert(id, picture);
+    }
+
     /// The chips, the site / author / order menus, the summary and the empty list's text.
-    fn reload_filters(&self, st: &mut State, q: &Request, filtered: &QueryResult, total: usize) {
+    fn reload_filters(&self, q: &Request, filtered: &QueryResult, total: usize) {
         let ui = &self.ui;
         let chips: Vec<ChipData> = Filter::VALUES
             .iter()
@@ -408,33 +537,36 @@ impl Downloads {
         update(&ui.get_chips(), chips, |c| ui.set_chips(c));
         let (site_values, site_entries, site_text) = site_menu(q.menus.site, &filtered.sites);
         let (author_values, author_entries, author_text) = author_menu(&q.menus.author, &filtered.authors);
-        st.site_values = site_values;
-        st.author_values = author_values;
+        {
+            let mut st = self.st.borrow_mut();
+            st.site_values = site_values;
+            st.author_values = author_values;
+        }
         update(&ui.get_site_options(), site_entries, |e| ui.set_site_options(e));
         ui.set_site_text(site_text.into());
         update(&ui.get_author_options(), author_entries, |e| ui.set_author_options(e));
         ui.set_author_text(author_text.into());
-        let sort = self.remote.prefs().sort();
-        let sorts: Vec<MenuEntry> = Sort::VALUES.iter().map(|s| entry(&t(view::sort_label(*s)), *s == sort)).collect();
-        update(&ui.get_sort_options(), sorts, |e| ui.set_sort_options(e));
-        ui.set_sort_text(t(view::sort_label(sort)).into());
+        let (text, entries) = view::choice(&Sort::VALUES, self.remote.prefs().sort(), |s| t(view::sort_label(s)));
+        ui.set_sort_text(text.into());
+        update(&ui.get_sort_options(), entries, |e| ui.set_sort_options(e));
         ui.set_summary(query_view::summary_line(&q.text, &q.menus, filtered.shown.len(), total).into());
-        let searching = !ui.get_search_text().trim().is_empty();
+        let searching = !ui.get_search_text().trim().is_empty() || q.menus != Menus::default();
+        let watching = self.remote.prefs().is_watching();
         ui.set_empty_text(
-            if searching { t("Nada coincide con la búsqueda.") } else { view::empty_text(q.status) }.into(),
+            if searching { t("Nada coincide con la búsqueda.") } else { view::empty_text(q.status, watching) }.into(),
         );
+        // an empty list with nothing filtered out invites the first link
+        ui.set_empty_invites(!searching && q.status == Filter::ALL);
     }
 
     /// The card of links the watcher skipped.
-    fn reload_notice(&self, m: &Mirror) {
-        match &m.notice {
-            Some(n) => {
-                let titles: HashMap<&str, &str> =
-                    m.finished_jobs().iter().map(|j| (j.link.key.as_str(), j.title.as_str())).collect();
+    fn reload_notice(&self, notice: Option<&(Notice, HashMap<String, String>)>) {
+        match notice {
+            Some((n, titles)) => {
                 self.ui.set_has_notice(true);
                 self.ui.set_notice_tile(tiles::tile(n.links[0].site));
                 self.ui.set_notice_headline(view::headline(n).into());
-                self.ui.set_notice_detail(view::detail(n, |k| titles.get(k).map(ToString::to_string)).into());
+                self.ui.set_notice_detail(view::detail(n, |k| titles.get(k).cloned()).into());
                 self.ui.set_notice_action(view::notice_action(n.kind).into());
             }
             None => self.ui.set_has_notice(false),
@@ -442,7 +574,7 @@ impl Downloads {
     }
 
     /// The footer (the watch switch, the folder, the chip's actions); whether Detalles is open.
-    fn reload_footer(&self, filter: Filter, m: &Mirror) -> bool {
+    fn reload_footer(&self, filter: Filter, paused: bool) -> bool {
         let prefs = self.remote.prefs();
         let watching = prefs.is_watching();
         self.ui.set_watching(watching);
@@ -450,13 +582,8 @@ impl Downloads {
         self.ui.set_folder_text(settings_view::videos_folder_label(prefs).into());
         let details_open = prefs.details_open();
         self.ui.set_details_open(details_open);
-        let footer: Vec<FooterItem> = view::footer(filter)
-            .into_iter()
-            .map(|a| {
-                let (mark, label) = view::footer_label(a, m.paused, details_open);
-                FooterItem { label: label.into(), mark }
-            })
-            .collect();
+        let footer: Vec<FooterItem> =
+            view::footer(filter).into_iter().map(|a| view::footer_item(a, paused, details_open)).collect();
         update(&self.ui.get_footer_actions(), footer, |f| self.ui.set_footer_actions(f));
         details_open
     }
@@ -504,6 +631,8 @@ impl Downloads {
         self.remote.output(id, move |out| {
             with(|d| {
                 d.st.borrow_mut().output_asked = false;
+                // the back failed: shown as no output yet
+                let out = out.unwrap_or_default();
                 d.set_details(Some(id), view::details_text(&j, instatray_shared::time::now_ms(), &out));
             });
         });
@@ -551,7 +680,7 @@ impl Downloads {
         let r = &self.remote;
         match a {
             Action::CANCEL => r.cancel(j.id),
-            Action::TOP => r.move_to_top(j.id),
+            Action::TOP => r.to_top(j.id),
             Action::REMOVE => r.remove(j.id),
             Action::PLAY | Action::REVEAL => {
                 let Some(file) = j.files.first() else { return };
@@ -704,7 +833,23 @@ impl Downloads {
 
 // ---------------------------------------------------------------- building what the .slint shows
 
-fn row_data(j: &Row, queue_position: usize, now: i64, tools_busy: bool, selected: bool) -> RowData {
+/// Ajustes → Miniaturas as the rows paint it.
+fn pictures(t: Thumbnails) -> Pictures {
+    match t {
+        Thumbnails::Off => Pictures::Off,
+        Thumbnails::On => Pictures::On,
+        Thumbnails::Both => Pictures::Both,
+    }
+}
+
+fn row_data(
+    j: &Row,
+    queue_position: usize,
+    now: i64,
+    tools_busy: bool,
+    selected: bool,
+    picture: Option<Image>,
+) -> RowData {
     let primary = view::primary(j);
     let (mark, subtitle) = view::subtitle(j, queue_position, now, tools_busy);
     let (secondary, dismiss) = (view::secondary(j), view::dismiss(j));
@@ -714,6 +859,8 @@ fn row_data(j: &Row, queue_position: usize, now: i64, tools_busy: bool, selected
         mark,
         tone: view::tone(j),
         tile: tiles::tile(j.link.site),
+        has_picture: picture.is_some(),
+        picture: picture.unwrap_or_default(),
         bar: view::bar_mode(j),
         fraction: j.percent.max(0) as f32 / 100.0,
         primary_label: primary.map(Action::text).unwrap_or_default().into(),

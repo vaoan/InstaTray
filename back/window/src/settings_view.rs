@@ -1,11 +1,12 @@
 //! What Ajustes says (its pure half): the menus' options and texts, the cookie rows' lines, the login entry's help,
 //! the leftovers' question and the tools' line. Tested; settings.rs only shows them.
 
-use crate::view::{keep_end, quality_text};
+use crate::view::quality_text;
+use crate::GlyphKind;
 use instatray_engine::{Engine, Quality, Site};
 use instatray_shared::lang::{self, t};
 use instatray_shared::names;
-use instatray_shared::prefs::{Appearance, Prefs};
+use instatray_shared::prefs::{Appearance, Prefs, Thumbnails};
 use instatray_shared::replies::{AutostartState as State, AutostartStatus as Status};
 use instatray_shared::replies::{CookieRow, Freed, Residue};
 
@@ -53,6 +54,14 @@ pub fn appearance_text(a: Appearance) -> String {
         Appearance::System => t("Sistema"),
         Appearance::Light => t("Claro"),
         Appearance::Dark => t("Oscuro"),
+    }
+}
+
+pub fn thumbnails_text(th: Thumbnails) -> String {
+    match th {
+        Thumbnails::Off => t("Solo el sitio"),
+        Thumbnails::On => t("Miniatura"),
+        Thumbnails::Both => t("Sitio y miniatura"),
     }
 }
 
@@ -115,7 +124,7 @@ pub fn cookie_file_text(row: &CookieRow) -> String {
 /// system opens InstaTray at login, also another copy: the help then names that copy, and a click makes it this one.
 pub fn autostart_view(s: &Status) -> (bool, String, String) {
     let on = matches!(s.state, State::ON | State::OTHER);
-    let other = keep_end(&s.other, OTHER_COPY_CHARS);
+    let other = names::keep_end(&s.other, OTHER_COPY_CHARS);
     let help = match s.state {
         State::OTHER => lang::f("Ahora abre otra copia: %s. Pulsa para que abra esta.", &[&other]),
         State::UNAVAILABLE => t("Solo con la app instalada."),
@@ -173,11 +182,12 @@ pub fn tools_help(windows: bool) -> String {
     }
 }
 
-pub fn tools_text(missing: &[String]) -> String {
+/// Requisitos' title and its mark (✓ drawn: not every system font has it).
+pub fn tools_text(missing: &[String]) -> (GlyphKind, String) {
     if missing.is_empty() {
-        t("Todo instalado ✓")
+        (GlyphKind::Check, t("Todo instalado"))
     } else {
-        lang::f("Falta: %s", &[&missing.join(", ")])
+        (GlyphKind::None, lang::f("Falta: %s", &[&missing.join(", ")]))
     }
 }
 
@@ -214,9 +224,10 @@ mod tests {
         assert_eq!(site_pick_text(None, Quality::P1080), "Predeterminada (1080p)");
         assert_eq!(site_pick_text(Some(Quality::P720), Quality::P1080), "720p");
         assert_eq!(appearance_text(Appearance::Dark), "Oscuro");
+        assert_eq!(thumbnails_text(Thumbnails::Both), "Sitio y miniatura");
         assert_eq!(LANGUAGES.map(language_text), ["Sistema", "Español", "English"]);
-        assert_eq!(tools_text(&[]), "Todo instalado ✓");
-        assert_eq!(tools_text(&["ffmpeg".into(), "deno".into()]), "Falta: ffmpeg, deno");
+        assert_eq!(tools_text(&[]), (GlyphKind::Check, "Todo instalado".to_string()));
+        assert_eq!(tools_text(&["ffmpeg".into(), "deno".into()]), (GlyphKind::None, "Falta: ffmpeg, deno".to_string()));
         assert!(tools_help(true).contains("winget") && tools_help(false).contains("Homebrew"));
         lang::force(true);
         assert_eq!(retries_text(3), "3 times");

@@ -10,6 +10,7 @@
 //!   dropfinished               the first finished row goes away
 //!   published DATE             the first finished row's publication date
 //!   id KEY                     a row's id
+//!   clip TEXT                  what the window's Descargar finds copied (empty: it asks for a link)
 //!   event NAME / close         an event to the front / the connection closed
 
 use instatray::backlink::{Back, BackLink};
@@ -18,11 +19,12 @@ use instatray::hosts::{ActionsHost, IntakeHost, Many, Once, QueueHost, SetupHost
 use instatray::job::{Job, JobRef, Notice, Status};
 use instatray::ops::Event;
 use instatray::prefs::{key, Prefs};
+use instatray::queue::reason_text;
 use instatray::replies::{
-    AudioOutcome, AudioResult, AutostartState, AutostartStatus, CookieRow, Freed, Inspection, Residue,
+    AudioOutcome, AudioResult, AutostartState, AutostartStatus, CookieRow, Freed, Inspection, Residue, THUMB_H, THUMB_W,
 };
 use instatray::time;
-use instatray_engine::{Link, Quality, Site};
+use instatray_engine::{fetch, Link, Quality, Site};
 use std::io::BufReader;
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -34,6 +36,8 @@ struct Fake {
     finished: Mutex<Vec<JobRef>>,
     calls: Mutex<Vec<String>>,
     paused: Mutex<bool>,
+    /// What "Descargar" finds on the clipboard (`clip TEXT`).
+    clip: Mutex<String>,
 }
 
 impl Fake {
@@ -62,8 +66,8 @@ impl QueueHost for Fake {
     fn tools_busy(&self) -> bool {
         false
     }
-    fn move_job(&self, job: &JobRef, delta: i32) {
-        self.call(format!("move {} {delta}", job.link.key));
+    fn to_top(&self, job: &JobRef) {
+        self.call(format!("top {}", job.link.key));
     }
     fn cancel(&self, job: &JobRef) {
         self.call(format!("cancel {}", job.link.key));
@@ -98,6 +102,12 @@ impl IntakeHost for Fake {
         self.call(format!("submit {text}"));
         !text.trim().is_empty()
     }
+    /// The clipboard as `clip TEXT` set it (nothing at first: Descargar asks for a link).
+    fn submit_copied(&self) -> bool {
+        let clip = self.clip.lock().unwrap().clone();
+        self.call(format!("submitCopied {clip}"));
+        !clip.trim().is_empty()
+    }
     fn notice(&self) -> Option<Notice> {
         None
     }
@@ -130,6 +140,18 @@ impl ActionsHost for Fake {
             tried: 1,
         });
     }
+    /// A finished row's picture: its site's tile, cut to a thumbnail; nothing for the others.
+    fn thumbnail(&self, job: &JobRef, answer: Once<Option<Vec<u8>>>) {
+        self.call(format!("thumbnail {}", job.link.key));
+        let done = job.status() == Status::DONE;
+        let tile = instatray_icon::render(
+            128,
+            instatray_icon::Palette::for_site(job.link.site.name()),
+            instatray_icon::Mark::Arrow,
+            None,
+        );
+        answer(done.then(|| instatray_icon::cover_png(&tile, THUMB_W, THUMB_H)).flatten());
+    }
 }
 
 impl SetupHost for Fake {
@@ -145,7 +167,7 @@ impl SetupHost for Fake {
     fn find_residue(&self, answer: Once<Residue>) {
         answer(Residue { files: vec![], bytes: 0, folder_unreadable: false });
     }
-    fn delete_residue(&self, _: Residue, _: Once<Freed>) {}
+    fn delete_residue(&self, _: Vec<PathBuf>, _: Once<Freed>) {}
     fn autostart(&self, answer: Once<AutostartStatus>) {
         answer(AutostartStatus::of(AutostartState::ON));
     }
@@ -198,13 +220,14 @@ fn main() {
         s.files = vec!["/tmp/baile.mp4".into()];
         s.bytes = 12_582_912;
     }
-    let f1 = job(Site::OTHER, "ytdl:Generic:4", now - 20 * 60_000, Status::FAILED, "");
-    f1.state().message = "No deja bajar este video fuera de su página".into();
+    // the failures say what the real back says (queue::reason_text), so they follow the language too
+    let f1 = job(Site::EMBED, "embed:ejemplo.com:4", now - 20 * 60_000, Status::FAILED, "");
+    f1.state().message = reason_text(fetch::PAGE_ONLY, &f1.link);
     f1.state().author = "bailarina_23".into();
     f1.add_output("[generic] Extracting URL: https://embed.ejemplo.com/video/123");
     f1.add_output("ERROR: HTTP Error 403: Forbidden");
     let f2 = job(Site::INSTAGRAM, "ig:5", now - 60 * 60_000, Status::FAILED, &"Un título larguísimo ".repeat(15));
-    f2.state().message = "Faltan las cookies de Instagram".into();
+    f2.state().message = reason_text(fetch::LOGIN_NEEDED, &f2.link);
     *fake.finished.lock().unwrap() = vec![done, f1, f2];
 
     let mut start = instatray::prefs::Props::new();
@@ -243,13 +266,18 @@ fn main() {
                 }
             }
             "dropfinished" => {
-                fake.finished.lock().unwrap().remove(0);
+                let mut finished = fake.finished.lock().unwrap();
+                if finished.is_empty() {
+                    return "no finished row".into();
+                }
+                finished.remove(0);
             }
             "published" => {
                 if let Some(j) = fake.finished.lock().unwrap().first() {
                     j.state().published = a.into();
                 }
             }
+            "clip" => *fake.clip.lock().unwrap() = [a, b].join(" ").trim().to_string(),
             "id" => return fake.find_key(a).map_or("none".into(), |j| j.id.to_string()),
             "event" | "close" => {
                 let Some(link) = f.link.lock().unwrap().clone() else { return "no front".into() };

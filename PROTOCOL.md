@@ -100,8 +100,9 @@ words them (`Message::text`); `wire::message` / `read_message` write and read th
 | `state` | `filter` (optional): `{"status","text","site","author","sort"}` | see below |
 | `output` | `job` | `{"text"}` the tool output of the row (only asked while Detalles shows it; see "Output") |
 | `submit` | `text` | *async*, handled in the order sent: `{"found":true|false}` (false: no supported link in it) |
+| `submitCopied` | — | *async*, in the same order as `submit`: the same with what is on the clipboard (its text, and the page of a rich copy): `{"found":true|false}` (false: nothing to download there; the window then asks for a link) |
 | `acceptNotice`, `dismissNotice` | — | `{}` |
-| `move` | `job`, `delta` (-1, 1, or `"top"`) | `{}` |
+| `top` | `job` | `{}` moves a waiting row to the top of the queue (next to start) |
 | `cancel`, `retry`, `remove`, `deleteFiles`, `redownload` | `job` | `{}` |
 | `cancelAll` | — | `{}` |
 | `removeFinished` | `jobs` (ids) | `{}` |
@@ -111,7 +112,8 @@ words them (`Message::text`); `wire::message` / `read_message` write and read th
 | `open` | `url` | `{}` opens a URL or plays a file ("Ver") |
 | `copy` | `text` | `{}` puts it on the clipboard without the watcher downloading it |
 | `checkFiles` | — | `{}` re-checks finished rows' files (→ `missing`, `bytes` in later states) |
-| `inspect` | `job` | *async multi*: `{"file","exists","fileHeight","setting","ownSetting","plannedHeight","original"}`, first with `plannedHeight` -1, then the site's answer (`"end":true`); an unknown `job` gets only `{"end":true}` |
+| `thumbnail` | `job` | *async*: `{"png":base64}` the picture of the row's video, a PNG of 128 × 72 (`replies::THUMB_W`/`THUMB_H`: 64 × 36 pt at 2x, cut to fill), the system's own (macOS Quick Look; else ffmpeg's frame), or `""` when there is none (no file, not a video, an unknown `job`). The back makes them one at a time and keeps them in its state folder (`thumbs/`), never in memory; the front asks only while its window shows, for the rows the list shows |
+| `inspect` | `job` | *async multi*: `{"file","exists","fileHeight","setting","ownSetting","plannedHeight","original"}`, first with `plannedHeight` -1 (`Inspection::ASKING`: the site not asked yet), then the site's answer (`"end":true`); an unknown `job` gets only `{"end":true}` |
 | `extractAudio` | `job` | *async*: `{"outcome":"SAVED|ALREADY_THERE|NO_AUDIO|NO_FFMPEG|NO_FILE|FAILED","file","codec","encoder","tried"}`; an unknown `job` = `NO_FILE` |
 | `findResidue` | — | *async*: `{"files":[paths],"bytes","folderUnreadable"}` |
 | `deleteResidue` | `files` | *async*: `{"count","bytes"}` what was deleted; the back re-checks every path |
@@ -142,7 +144,7 @@ translated), except two kinds of lines the front words in its own language:
  "prefs":{"watching":"true","subfolders":"false","embeds":"false","fast":"true","notifications":"true",
           "maxRetries":"2","retryDelaySec":"30","quality":"BEST","quality.YOUTUBE":"P720","site.KICK":"off",
           "cookies.X":"/Users/me/x.txt","videosDir":"/Users/me/Documents/Videos","appearance":"system",
-          "language":"system","details":"false","frontAtStart":"false","sort":"NEWEST"},
+          "thumbnails":"on","language":"system","details":"false","frontAtStart":"false","sort":"NEWEST"},
  "queue":[17,18],"finished":[12,9,4],"jobs":[{…row…}],
  "filtered":{"shown":[18,9],"counts":{"ALL":2,"DOWNLOADING":0,"QUEUED":1,"DONE":1,"FAILED":0}}}
 ```
@@ -190,10 +192,13 @@ one.
 ### Settings (`set`)
 
 `value` is a string in the form of `prefs` above (numbers and booleans are accepted and read as their text), or
-`null` = remove the key (back to the default). `paused` (`"true"|"false"`) is the queue, not a choice: not saved.
+`null` (or a blank string) = remove the key (back to the default). A value the back can't read counts as the
+default too (as in settings.properties); a value that changes nothing is ignored. `paused` (`"true"|"false"`) is
+the queue, not a choice: not saved.
 `watching`, `subfolders`, `embeds`, `fast`, `notifications`, `details`, `frontAtStart`: `"true"|"false"`.
-`maxRetries` (0–5), `retryDelaySec`: integers. `quality`: a `Quality` name (`BEST`, `P2160` … `P360`).
-`appearance`: `system|light|dark`. `language`: `system|es|en`. `videosDir`: a path. `sort`: a sort name (above).
+`maxRetries` (0–5; more is read as 5), `retryDelaySec`: integers. `quality`: a `Quality` name (`BEST`, `P2160` … `P360`).
+`appearance`: `system|light|dark`. `thumbnails`: `off|on|both` (the rows' picture: the site's tile only, the
+video's picture with a small tile on it, or the tile and then the picture). `language`: `system|es|en`. `videosDir`: a path. `sort`: a sort name (above).
 `quality.<SITE>`: a Quality name, or `null` = follow the general one. `site.<SITE>`: `"off"`, or `null` = on (the
 watcher ignores sites that are off). `cookies.<SITE>`: a cookie file path, or `null` = the one found in Downloads.
 Unknown keys are ignored.

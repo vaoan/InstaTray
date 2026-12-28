@@ -1,6 +1,7 @@
-//! `instatray-window --preview DIR`: PNG pictures of the window in sample states, drawn headless by Slint's
-//! software renderer at 2x (as a Retina screen shows it), light in Spanish and dark in English. The sample rows are turned into a "state" by the shared wire and query
-//! code, the back's own, so the pictures go through the same path as the real thing.
+//! `instatray-window --preview DIR`: PNG pictures of the window in sample states, drawn headless by Slint's software
+//! renderer at 2x (as a Retina screen shows it), light in Spanish and dark in English. The sample rows are turned into
+//! a "state" by the shared wire and query code, the back's own, so the pictures go through the same path as the real
+//! thing.
 
 use crate::actions::{self, Actions};
 use crate::downloads::{self, Downloads};
@@ -9,12 +10,13 @@ use crate::remote::Remote;
 use crate::settings::{self, Settings};
 use instatray_engine::{Link, Quality, Site};
 use instatray_shared::job::{Filter, JobState, Notice, NoticeKind, Row, Status};
+use instatray_shared::lang;
 use instatray_shared::ops::Op;
+use instatray_shared::prefs::Thumbnails;
 use instatray_shared::query::{self, Request};
 use instatray_shared::replies::{AudioOutcome, AudioResult, CookieRow, Inspection, Residue};
 use instatray_shared::replies::{AutostartState, AutostartStatus};
 use instatray_shared::wire::{self, Obj};
-use serde_json::json;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, PhysicalSize, Rgb8Pixel, SharedString};
@@ -38,6 +40,8 @@ pub struct Fixture {
     pub notice: bool,
     /// The queue on hold while the tools update.
     pub tools_busy: bool,
+    /// Ajustes → Miniaturas (the finished row gets a sample picture).
+    pub thumbnails: Thumbnails,
 }
 
 impl Default for Fixture {
@@ -50,13 +54,9 @@ impl Default for Fixture {
             starting: false,
             notice: false,
             tools_busy: false,
+            thumbnails: Thumbnails::On,
         }
     }
-}
-
-/// A stable number from a key (the 31-multiplier string hash), so every picture shows the same sample links.
-fn sample_number(s: &str) -> i32 {
-    s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c)))
 }
 
 /// A sample row: ids are numbered as the back numbers its jobs (unique within the process).
@@ -64,7 +64,7 @@ fn job(site: Site, key: &str, at: i64, status: Status, title: &str) -> Row {
     static IDS: AtomicU64 = AtomicU64::new(0);
     Row {
         id: IDS.fetch_add(1, Ordering::Relaxed) + 1,
-        link: Link::new(site, key.into(), format!("https://embed.ejemplo.com/video/{}", sample_number(key))),
+        link: Link::new(site, key.into(), format!("https://embed.ejemplo.com/video/{key}")),
         created: at,
         state: JobState { status, title: title.into(), ..JobState::default() },
     }
@@ -119,6 +119,7 @@ pub fn fixture(q: &Request, f: &Fixture) -> (Obj, HashMap<u64, String>) {
         (key::WATCHING.into(), f.watching.to_string()),
         (key::DETAILS.into(), f.details.to_string()),
         (key::APPEARANCE.into(), if f.dark { "dark" } else { "light" }.into()),
+        (key::THUMBNAILS.into(), f.thumbnails.name().into()),
         (key::LANGUAGE.into(), if f.dark { "en" } else { "es" }.into()),
         (key::SORT.into(), q.sort.name().into()),
         (key::VIDEOS_DIR.into(), "/Users/me/Documents/Videos".into()),
@@ -131,7 +132,7 @@ pub fn fixture(q: &Request, f: &Fixture) -> (Obj, HashMap<u64, String>) {
         prefs,
         queue: queue.iter().map(|j| j.id).collect(),
         finished: finished.iter().map(|j| j.id).collect(),
-        jobs: all.iter().map(|j| wire::obj(wire::job(j))).collect(),
+        jobs: all.iter().map(wire::job).collect(),
         filtered: Some(r),
     });
     (state, outputs)
@@ -165,9 +166,17 @@ struct Shot {
     confirm: Option<&'static str>,
     /// The sheet asking to take a download with this title off the list (Enter = Yes).
     remove: Option<&'static str>,
+    /// The link sheet (Descargar with nothing copied): its text, and whether that text had nothing to download.
+    link: Option<(&'static str, bool)>,
     /// Mouse and key steps before the picture (a menu opened, a tooltip showing, the keyboard's focus moved).
     steps: &'static [Step],
 }
+
+/// A file name too long for the sheet's column, without a space to wrap at.
+const LONG_FILE: &str = "/Users/me/Documents/Videos/New_beta_patch_-_fool_and_necrobinder_changes_[v2955796750]_extra_long_name_without_spaces.mp4";
+/// A title too long for the sheet's column.
+const LONG_TITLE: &str =
+    "Un título larguísimo Un título larguísimo Un título larguísimo Un título larguísimo de verdad";
 
 /// The downloads window's pictures' height (points).
 const PICTURE_H: u32 = 488;
@@ -242,6 +251,27 @@ fn wanted(name: &str) -> bool {
     name.contains(ONLY.get_or_init(|| std::env::var("INSTATRAY_PREVIEW_ONLY").unwrap_or_default()).as_str())
 }
 
+/// A video's picture as the back sends them (`replies::THUMB_W` × `THUMB_H`): a sunset over the sea.
+fn sample_picture() -> slint::Image {
+    use instatray_shared::replies::{THUMB_H, THUMB_W};
+    let mut px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(THUMB_W, THUMB_H);
+    let (w, h) = (THUMB_W as f32, THUMB_H as f32);
+    for (i, p) in px.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % THUMB_W) as f32, (i as u32 / THUMB_W) as f32);
+        let t = y / h;
+        let sun = ((x - w * 0.62).powi(2) + (y - h * 0.52).powi(2)).sqrt() < h * 0.16;
+        let (r, g, b) = if sun && t < 0.6 {
+            (255.0, 214.0, 120.0)
+        } else if t < 0.6 {
+            (250.0 - 90.0 * t, 120.0 + 60.0 * t, 90.0 + 120.0 * t) // sky
+        } else {
+            (40.0 + 30.0 * t, 70.0 + 20.0 * t, 120.0 - 20.0 * t) // sea
+        };
+        *p = slint::Rgba8Pixel { r: r as u8, g: g as u8, b: b as u8, a: 255 };
+    }
+    slint::Image::from_rgba8(px)
+}
+
 /// The pictures' file names say their appearance.
 fn theme_name(dark: bool) -> &'static str {
     if dark {
@@ -251,16 +281,9 @@ fn theme_name(dark: bool) -> &'static str {
     }
 }
 
-pub fn run(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(Headless { window: window.clone(), start: Instant::now() }))
-        .map_err(|e| format!("{e:?}"))?;
-    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
-
-    let light = Fixture::default();
-    let dark = Fixture { dark: true, ..Fixture::default() };
-    let shot = |name, fixture: &Fixture, filter, width, search| Shot {
+/// A picture of the downloads window as it is, nothing opened or pressed.
+fn shot(name: &'static str, fixture: &Fixture, filter: Filter, width: u32, search: &'static str) -> Shot {
+    Shot {
         name,
         fixture: fixture.clone(),
         filter,
@@ -269,46 +292,137 @@ pub fn run(dir: &Path) -> Result<(), String> {
         select: None,
         confirm: None,
         remove: None,
+        link: None,
         steps: &[],
-    };
+    }
+}
+
+/// The downloads window's pictures.
+fn downloads_shots() -> Vec<Shot> {
+    let light = Fixture::default();
+    let dark = Fixture { dark: true, ..Fixture::default() };
     // the notice card, and the queue's line while the tools update
     let notice = Fixture { notice: true, tools_busy: true, ..light.clone() };
-    let shots = [
+    vec![
         shot("downloads-light.png", &light, Filter::ALL, 720, ""),
         shot("downloads-dark.png", &dark, Filter::ALL, 720, ""),
         shot("downloads-failed-filter-dark.png", &dark, Filter::FAILED, 720, ""),
-        Shot { select: Some(3), ..shot("downloads-details-dark.png", &Fixture { details: true, ..dark.clone() }, Filter::ALL, 720, "") },
+        Shot {
+            select: Some(3),
+            ..shot("downloads-details-dark.png", &Fixture { details: true, ..dark.clone() }, Filter::ALL, 720, "")
+        },
         shot("downloads-search-light.png", &light, Filter::ALL, 720, "instagram -fulano"),
         shot("downloads-search-none-dark.png", &dark, Filter::ALL, 720, "zzz"),
-        shot("downloads-starting-light.png", &Fixture { starting: true, ..light.clone() }, Filter::DOWNLOADING, 720, ""),
+        shot(
+            "downloads-starting-light.png",
+            &Fixture { starting: true, ..light.clone() },
+            Filter::DOWNLOADING,
+            720,
+            "",
+        ),
         shot("downloads-narrow-failed-light.png", &light, Filter::FAILED, 660, ""),
         shot("downloads-narrow-dark.png", &dark, Filter::ALL, 660, ""),
-        shot("downloads-empty-light.png", &Fixture { jobs: false, watching: false, ..light.clone() }, Filter::ALL, 720, ""),
+        // Ajustes → Miniaturas: the site's tile alone, and the tile then the picture
+        shot(
+            "downloads-pictures-off-light.png",
+            &Fixture { thumbnails: Thumbnails::Off, ..light.clone() },
+            Filter::ALL,
+            720,
+            "",
+        ),
+        shot(
+            "downloads-pictures-both-dark.png",
+            &Fixture { thumbnails: Thumbnails::Both, ..dark.clone() },
+            Filter::ALL,
+            660,
+            "",
+        ),
+        shot(
+            "downloads-empty-light.png",
+            &Fixture { jobs: false, watching: false, ..light.clone() },
+            Filter::ALL,
+            720,
+            "",
+        ),
         shot("downloads-notice-light.png", &notice, Filter::ALL, 720, ""),
         shot("downloads-notice-narrow-dark.png", &Fixture { dark: true, ..notice.clone() }, Filter::ALL, 660, ""),
         Shot { confirm: Some("/tmp/baile.mp4"), ..shot("downloads-confirm-light.png", &light, Filter::ALL, 720, "") },
-        Shot { confirm: Some("/Users/me/Documents/Videos/New_beta_patch_-_fool_and_necrobinder_changes_[v2955796750]_extra_long_name_without_spaces.mp4"), ..shot("downloads-confirm-long-narrow-dark.png", &dark, Filter::ALL, 660, "") },
-        Shot { remove: Some("Un título larguísimo Un título larguísimo Un título larguísimo Un título larguísimo de verdad"), ..shot("downloads-confirm-remove-light.png", &light, Filter::ALL, 660, "") },
+        Shot {
+            confirm: Some(LONG_FILE),
+            ..shot("downloads-confirm-long-narrow-dark.png", &dark, Filter::ALL, 660, "")
+        },
+        Shot { remove: Some(LONG_TITLE), ..shot("downloads-confirm-remove-light.png", &light, Filter::ALL, 660, "") },
+        Shot { link: Some(("", false)), ..shot("downloads-link-light.png", &light, Filter::ALL, 720, "") },
+        Shot {
+            link: Some(("https://example.com/nada", true)),
+            ..shot("downloads-link-nothing-narrow-dark.png", &dark, Filter::ALL, 660, "")
+        },
+    ]
+    .into_iter()
+    .chain(input_shots(&light, &dark))
+    .collect()
+}
+
+/// The popups (menus, the row's context menu, tooltips) and the keyboard.
+fn input_shots(light: &Fixture, dark: &Fixture) -> Vec<Shot> {
+    vec![
         // the popups: menus, the row's context menu, tooltips
-        Shot { steps: &[Step::Click(285.0, 107.0)], ..shot("popup-sites-light.png", &light, Filter::ALL, 720, "") },
-        Shot { steps: &[Step::Click(430.0, 107.0)], ..shot("popup-authors-dark.png", &dark, Filter::ALL, 720, "") },
-        Shot { steps: &[Step::Click(580.0, 107.0)], ..shot("popup-sort-narrow-light.png", &light, Filter::ALL, 660, "") },
-        Shot { steps: &[Step::Click(620.0, 107.0)], ..shot("popup-sort-dark.png", &dark, Filter::ALL, 720, "") },
-        Shot { steps: &[Step::RightClick(200.0, 270.0)], ..shot("popup-row-menu-light.png", &light, Filter::ALL, 720, "") },
-        Shot { steps: &[Step::RightClick(260.0, 380.0)], ..shot("popup-row-menu-edge-dark.png", &dark, Filter::ALL, 660, "") },
-        Shot { steps: &[Step::Hover(110.0, 107.0)], ..shot("popup-search-tip-light.png", &light, Filter::ALL, 720, "") },
-        Shot { steps: &[Step::Hover(600.0, 107.0)], ..shot("popup-sort-tip-dark.png", &dark, Filter::ALL, 660, "") },
-        Shot { steps: &[Step::Hover(349.0, 162.0)], ..shot("popup-actions-tip-light.png", &light, Filter::ALL, 720, "") },
-        Shot { steps: &[Step::Hover(700.0, 52.0)], ..shot("popup-settings-button-dark.png", &dark, Filter::ALL, 720, "") },
-        // the keyboard: Tab through the toolbar, the chips, a menu opened with Space, the list and its menu
-        Shot { steps: &[Step::Key(TAB, 3)], ..shot("keys-tab-settings-dark.png", &dark, Filter::ALL, 720, "") },
-        Shot { steps: &[Step::Key(TAB, 4), Step::Key(RIGHT, 1)], ..shot("keys-chips-light.png", &light, Filter::ALL, 720, "") },
-        Shot { steps: &[Step::Key(TAB, 8), Step::Key(' ', 1), Step::Key(DOWN, 2)], ..shot("keys-sort-menu-light.png", &light, Filter::ALL, 720, "") },
-        Shot { steps: &[Step::Key(TAB, 9), Step::Key(DOWN, 1), Step::ShiftKey(DOWN)], ..shot("keys-list-dark.png", &dark, Filter::ALL, 720, "") },
-        Shot { steps: &[Step::Key(TAB, 9), Step::Key(DOWN, 2), Step::Key(MENU, 1), Step::Key(DOWN, 1)], ..shot("keys-row-menu-light.png", &light, Filter::ALL, 720, "") },
-        Shot { steps: &[Step::Key(TAB, 2)], confirm: Some("/tmp/baile.mp4"), ..shot("keys-confirm-tab-dark.png", &dark, Filter::ALL, 720, "") },
-    ];
-    for s in shots.iter().filter(|s| wanted(s.name)) {
+        Shot { steps: &[Step::Click(285.0, 62.0)], ..shot("popup-sites-light.png", light, Filter::ALL, 720, "") },
+        Shot { steps: &[Step::Click(430.0, 62.0)], ..shot("popup-authors-dark.png", dark, Filter::ALL, 720, "") },
+        Shot { steps: &[Step::Click(580.0, 62.0)], ..shot("popup-sort-narrow-light.png", light, Filter::ALL, 660, "") },
+        Shot { steps: &[Step::Click(620.0, 62.0)], ..shot("popup-sort-dark.png", dark, Filter::ALL, 720, "") },
+        Shot {
+            steps: &[Step::RightClick(200.0, 225.0)],
+            ..shot("popup-row-menu-light.png", light, Filter::ALL, 720, "")
+        },
+        Shot {
+            steps: &[Step::RightClick(260.0, 335.0)],
+            ..shot("popup-row-menu-edge-dark.png", dark, Filter::ALL, 660, "")
+        },
+        Shot { steps: &[Step::Hover(110.0, 62.0)], ..shot("popup-search-tip-light.png", light, Filter::ALL, 720, "") },
+        Shot { steps: &[Step::Hover(600.0, 62.0)], ..shot("popup-sort-tip-dark.png", dark, Filter::ALL, 660, "") },
+        Shot {
+            steps: &[Step::Hover(349.0, 118.0)],
+            ..shot("popup-actions-tip-light.png", light, Filter::ALL, 720, "")
+        },
+        Shot {
+            steps: &[Step::Hover(692.0, 26.0)],
+            ..shot("popup-settings-button-dark.png", dark, Filter::ALL, 720, "")
+        },
+        // the keyboard: Tab to Ajustes, the chips, a menu opened with Space, the list and its menu
+        Shot { steps: &[Step::Key(TAB, 3)], ..shot("keys-tab-settings-dark.png", dark, Filter::ALL, 720, "") },
+        Shot {
+            steps: &[Step::Key(TAB, 1), Step::Key(RIGHT, 1)],
+            ..shot("keys-chips-light.png", light, Filter::ALL, 720, "")
+        },
+        Shot {
+            steps: &[Step::Key(TAB, 7), Step::Key(' ', 1), Step::Key(DOWN, 2)],
+            ..shot("keys-sort-menu-light.png", light, Filter::ALL, 720, "")
+        },
+        Shot {
+            steps: &[Step::Key(TAB, 8), Step::Key(DOWN, 1), Step::ShiftKey(DOWN)],
+            ..shot("keys-list-dark.png", dark, Filter::ALL, 720, "")
+        },
+        Shot {
+            steps: &[Step::Key(TAB, 8), Step::Key(DOWN, 2), Step::Key(MENU, 1), Step::Key(DOWN, 1)],
+            ..shot("keys-row-menu-light.png", light, Filter::ALL, 720, "")
+        },
+        Shot {
+            steps: &[Step::Key(TAB, 2)],
+            confirm: Some("/tmp/baile.mp4"),
+            ..shot("keys-confirm-tab-dark.png", dark, Filter::ALL, 720, "")
+        },
+    ]
+}
+
+pub fn run(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless { window: window.clone(), start: Instant::now() }))
+        .map_err(|e| format!("{e:?}"))?;
+    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
+
+    for s in downloads_shots().iter().filter(|s| wanted(s.name)) {
         render(&window, s, &dir.join(s.name))?;
     }
     for dark in [false, true] {
@@ -326,8 +440,8 @@ fn render(window: &Rc<MinimalSoftwareWindow>, s: &Shot, out: &Path) -> Result<()
         &state,
         q,
         Box::new(move |op, req| {
-            let id = wire::num(req, "job", 0) as u64;
-            (op == Op::Output).then(|| wire::obj(json!({"text": outputs.get(&id).cloned().unwrap_or_default()})))
+            let text = wire::read_job_ref(req).and_then(|id| outputs.get(&id).cloned()).unwrap_or_default();
+            (op == Op::Output).then(|| wire::text(&text))
         }),
     );
     let d = Downloads::new(&remote, downloads::Hooks::default()).map_err(|e| e.to_string())?;
@@ -335,7 +449,14 @@ fn render(window: &Rc<MinimalSoftwareWindow>, s: &Shot, out: &Path) -> Result<()
     window.set_size(PhysicalSize::new(w * 2, h * 2));
     d.ui.set_search_text(s.search.into());
     d.preview(s.filter, s.select);
-    let sample = || wire::read_job(&wire::obj(json!({"id": 1, "site": "TIKTOK", "key": "tt:3"}))).unwrap();
+    // what the back would send for the rows with a file
+    for j in remote.with_mirror(|m| {
+        m.shown().into_iter().filter(|j| crate::view::has_picture(j)).map(|j| j.id).collect::<Vec<_>>()
+    }) {
+        d.set_picture(j, Some(sample_picture()));
+    }
+    d.reload();
+    let sample = || job(Site::TIKTOK, "tt:3", 0, Status::DONE, "");
     if let Some(file) = s.confirm {
         let mut j = sample();
         j.files = vec![file.into()];
@@ -345,6 +466,12 @@ fn render(window: &Rc<MinimalSoftwareWindow>, s: &Shot, out: &Path) -> Result<()
         let mut j = sample();
         j.title = title.into();
         d.ui.open_sheet(crate::view::remove_question(&[&j]), true);
+    }
+    if let Some((text, nothing)) = s.link {
+        d.ui.set_link_text(text.into());
+        let message = if nothing { lang::t("Ese enlace no tiene un video compatible") } else { String::new() };
+        d.ui.set_link_message(message.into());
+        d.ui.set_link_sheet_open(true);
     }
     // a moment of the bars' animation, so the shimmer and the sweep show
     d.ui.global::<crate::Anim>().set_shimmer(0.55);
@@ -400,10 +527,8 @@ fn setup_answer(op: Op, leftovers: bool) -> Option<Obj> {
             ];
             Some(wire::cookie_rows(&rows))
         }
-        Op::Autostart | Op::SetAutostart => {
-            Some(wire::autostart(&AutostartStatus { state: AutostartState::ON, other: String::new() }))
-        }
-        Op::MissingTools => Some(wire::obj(json!({"tools": ["ffmpeg", "deno"]}))),
+        Op::Autostart | Op::SetAutostart => Some(wire::autostart(&AutostartStatus::of(AutostartState::ON))),
+        Op::MissingTools => Some(wire::tools(&["ffmpeg".into(), "deno".into()])),
         Op::FindResidue => Some(wire::residue(&if leftovers {
             Residue {
                 files: vec!["/tmp/a.part".into(), "/tmp/b.part-Frag3".into()],
@@ -443,16 +568,16 @@ fn settings_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) ->
         let s = Settings::new(&remote, sites, Rc::new(|| {})).map_err(|e| e.to_string())?;
         s.open();
         s.ui.set_page(page);
-        let w = s.ui.get_fit_width() as u32;
+        let w = s.ui.state().get_fit_width() as u32;
         window.set_size(PhysicalSize::new(w * 2, 800 * 2));
         if let Some(cap) = cap {
-            s.ui.set_height_cap(cap);
+            s.ui.state().set_height_cap(cap);
         }
         if leftovers {
             s.ui.invoke_clean();
         }
         // the window as fit() leaves it: the General tab's height, capped
-        let h = s.ui.get_fit_height().min(cap.unwrap_or(f32::MAX)).ceil() as u32;
+        let h = s.ui.state().get_fit_height().min(cap.unwrap_or(f32::MAX)).ceil() as u32;
         window.set_size(PhysicalSize::new(w * 2, h * 2));
         play(window, keys);
         draw(window, w, h, &dir.join(file))?;
@@ -504,9 +629,11 @@ fn actions_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> 
             "New beta patch - fool and necrobinder changes",
         );
         j.files = vec![file.into()];
-        let mut state = fixture_state(&Request::default(), &Fixture { jobs: false, dark, ..Fixture::default() });
-        state.insert("jobs".into(), json!([wire::job(&j)]));
-        state.insert("finished".into(), json!([j.id]));
+        let mut s =
+            wire::read_state(&fixture_state(&Request::default(), &Fixture { jobs: false, dark, ..Fixture::default() }));
+        s.jobs = vec![wire::job(&j)];
+        s.finished = vec![j.id];
+        let state = wire::state(&s);
         let (ins_reply, audio_reply) = (wire::inspection(&answer), wire::audio(&saved));
         let remote = Remote::offline(
             &state,
@@ -521,7 +648,7 @@ fn actions_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> 
             .map_err(|e| e.to_string())?
             .ok_or("the sample row is not in the state")?;
         a.open();
-        let w = a.ui.get_fit_width() as u32;
+        let w = a.ui.state().get_fit_width() as u32;
         window.set_size(PhysicalSize::new(w * 2, 800 * 2));
         if extract {
             a.ui.invoke_extract();
@@ -529,7 +656,7 @@ fn actions_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> 
         if delete {
             a.ui.invoke_delete_file();
         }
-        let h = a.ui.get_fit_height().ceil() as u32;
+        let h = a.ui.state().get_fit_height().ceil() as u32;
         window.set_size(PhysicalSize::new(w * 2, h * 2));
         play(window, keys);
         draw(window, w, h, &dir.join(picture))?;

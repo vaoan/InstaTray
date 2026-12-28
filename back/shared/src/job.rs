@@ -8,32 +8,18 @@ use crate::message::Message;
 use instatray_engine::Link;
 use std::ops::{Deref, DerefMut};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status {
-    QUEUED,
-    DOWNLOADING,
-    DONE,
-    FAILED,
-    CANCELLED,
+channel_enum! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Status {
+        QUEUED,
+        DOWNLOADING,
+        DONE,
+        FAILED,
+        CANCELLED,
+    }
 }
 
 impl Status {
-    pub const ALL: [Status; 5] = [Status::QUEUED, Status::DOWNLOADING, Status::DONE, Status::FAILED, Status::CANCELLED];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Status::QUEUED => "QUEUED",
-            Status::DOWNLOADING => "DOWNLOADING",
-            Status::DONE => "DONE",
-            Status::FAILED => "FAILED",
-            Status::CANCELLED => "CANCELLED",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Status> {
-        Status::ALL.into_iter().find(|st| st.name() == s)
-    }
-
     /// Spanish key.
     pub fn label(self) -> &'static str {
         match self {
@@ -46,33 +32,20 @@ impl Status {
     }
 }
 
-/// The window's status chips.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Filter {
-    ALL,
-    DOWNLOADING,
-    QUEUED,
-    DONE,
-    FAILED,
+channel_enum! {
+    /// The window's status chips.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+    pub enum Filter {
+        #[default]
+        ALL,
+        DOWNLOADING,
+        QUEUED,
+        DONE,
+        FAILED,
+    }
 }
 
 impl Filter {
-    pub const VALUES: [Filter; 5] = [Filter::ALL, Filter::DOWNLOADING, Filter::QUEUED, Filter::DONE, Filter::FAILED];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Filter::ALL => "ALL",
-            Filter::DOWNLOADING => "DOWNLOADING",
-            Filter::QUEUED => "QUEUED",
-            Filter::DONE => "DONE",
-            Filter::FAILED => "FAILED",
-        }
-    }
-
-    pub fn parse(s: &str) -> Filter {
-        Filter::VALUES.into_iter().find(|f| f.name().eq_ignore_ascii_case(s)).unwrap_or(Filter::ALL)
-    }
-
     pub fn matches(self, status: Status) -> bool {
         match self {
             Filter::ALL => true,
@@ -211,26 +184,12 @@ impl DerefMut for Row {
 
 // ---------------------------------------------------------------- the notice of skipped links
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(non_camel_case_types, reason = "SCREAMING names: what the channel and the files carry")]
-pub enum NoticeKind {
-    ALREADY_DONE,
-    COPIED_BEFORE,
-}
-
-impl NoticeKind {
-    pub const VALUES: [NoticeKind; 2] = [NoticeKind::ALREADY_DONE, NoticeKind::COPIED_BEFORE];
-
-    /// The kind a name stands for (what crosses the channel).
-    pub fn parse(name: &str) -> Option<NoticeKind> {
-        NoticeKind::VALUES.into_iter().find(|k| k.name() == name)
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            NoticeKind::ALREADY_DONE => "ALREADY_DONE",
-            NoticeKind::COPIED_BEFORE => "COPIED_BEFORE",
-        }
+channel_enum! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[expect(non_camel_case_types, reason = "SCREAMING names: what the channel and the files carry")]
+    pub enum NoticeKind {
+        ALREADY_DONE,
+        COPIED_BEFORE,
     }
 }
 
@@ -249,8 +208,8 @@ mod tests {
     fn filters() {
         assert!(Filter::FAILED.matches(Status::CANCELLED));
         assert!(!Filter::DONE.matches(Status::FAILED));
-        assert_eq!(Filter::parse("done"), Filter::DONE);
-        assert_eq!(Filter::parse("?"), Filter::ALL);
+        assert_eq!(Filter::parse("DONE"), Some(Filter::DONE));
+        assert_eq!(Filter::parse("done"), None);
     }
 
     #[test]

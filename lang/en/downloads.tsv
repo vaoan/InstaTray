@@ -1,0 +1,96 @@
+# The downloads window (back/window: downloads.rs, view.rs, query_view.rs, words.rs; ui/downloads.slint,
+# rows.slint, notice.slint): toolbar, chips, search and menus, rows, footer, Detalles: spanish<TAB>english
+Descargar	Download
+Copiar	Copy
+Pega un enlace…	Paste a link…
+Ese enlace no tiene un video compatible	That link has no supported video
+Vigilando portapapeles	Watching clipboard
+Portapapeles en pausa	Clipboard paused
+No encuentro el archivo; quizá lo moviste o lo borraste.	Can't find the file; maybe you moved or deleted it.
+Copiar enlace	Copy link
+Selecciona una descarga para ver qué pasó.	Select a download to see what happened.
+Archivo: %s	File: %s
+(sin salida todavía, o de una sesión anterior)	(no output yet, or from an earlier session)
+Acciones…	Actions…
+Cerrar	Close
+Buscar…	Search…
+Palabras del título o del enlace, una red social (youtube), @autor, una fecha (hoy, ayer, semana, mes, año), «borrados», -palabra para quitar, "frase exacta".	Words from the title or link, a site (youtube), @author, a date (today, yesterday, week, month, year), «missing», -word to leave out, "exact phrase".
+Orden de la lista	List order
+Solo un sitio	Only one site
+Solo un autor (quien subió el video)	Only one author (who posted the video)
+Todos los sitios	All sites
+Todos los autores	All authors
+Encontrado: %s	Found: %s
+tamaño desconocido	unknown size
+HLS (fragmentos .ts/.m4s)	HLS (.ts/.m4s fragments)
+DASH (fragmentos)	DASH (fragments)
+archivo directo por HTTP	direct file over HTTP
+resolución desconocida	unknown resolution
+Encontrado por %s: formato %s, %s, %s, %s\n  origen: %s	Found by %s: format %s, %s, %s, %s\n  source: %s
+Más recientes	Newest
+Más antiguas	Oldest
+Publicadas hace poco	Recently published
+Publicadas hace más	Published longest ago
+Título (A–Z)	Title (A–Z)
+Más pesadas	Largest
+ o 	 or 
+hoy	today
+últimos 7 días	last 7 days
+últimos 30 días	last 30 days
+último año	last year
+video borrado	video deleted
+sin «%s»	without «%s»
+%d de %d	%d of %d
+Nada coincide con la búsqueda.	Nothing matches the search.
+Todas	All
+Descargando	Downloading
+En cola	Queued
+Listas	Done
+Fallidas	Failed
+Cancelar	Cancel
+Poner primero	Move to top
+Quitar	Remove
+Ver	Play
+Abrir página	Open page
+Reintentar	Retry
+Borrar de la lista	Delete from list
+reintento en %d s	retry in %d s
+en cola (%s)	queued (%s)
+Listo	Done
+Falló	Failed
+Cancelado	Cancelled
+ahora	just now
+hace %d min	%d min ago
+hace %d h	%d h ago
+ayer	yesterday
+Reanudar	Resume
+Pausar	Pause
+Cancelar todas	Cancel all
+Reintentar todas	Retry all
+Borrar todas	Delete all
+Quitar todas de la lista	Remove all from list
+Detalles	Details
+Copia el enlace de un video y aparecerá aquí.	Copy a video link and it will show up here.
+Pega el enlace de un video para descargarlo.	Paste a video link to download it.
+Pegar enlace	Paste link
+No se está descargando nada.	Nothing is downloading.
+No hay nada en cola.	Nothing in the queue.
+Todavía no hay descargas listas.	No finished downloads yet.
+No hay descargas fallidas.	No failed downloads.
+actualizando herramientas…	updating tools…
+%d enlaces ya descargados	%d links already downloaded
+%d enlaces copiados antes de abrir InstaTray	%d links copied before opening InstaTray
+Bajar de nuevo	Download again
+El video ya no está en la carpeta	The video is no longer in the folder
+Ya lo habías descargado	You already downloaded it
+Copiado antes de abrir InstaTray	Copied before InstaTray opened
+publicado %s	published %s
+Borrar archivo	Delete file
+publicado %s por %s	published %s by %s
+por %s	by %s
+Descartar	Dismiss
+Mostrar en carpeta	Show in folder
+Mostrar en Finder	Show in Finder
+Filtro	Filter
+Buscando el video…	Looking for the video…
+Baja el enlace copiado; si no hay ninguno, pide uno	Downloads the copied link; if there is none, asks for one

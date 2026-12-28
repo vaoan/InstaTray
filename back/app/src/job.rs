@@ -5,13 +5,19 @@
 
 pub use instatray_shared::job::*;
 
-use instatray_engine::Link;
+use instatray_engine::{Engine, Link, Site};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub type JobRef = Arc<Job>;
+
+/// gallery-dl sites save the site's original files: no quality cap, nothing to ask the site before downloading
+/// (planned height, date, author).
+pub fn keeps_originals(site: Site) -> bool {
+    site.engine() == Engine::GALLERY_DL
+}
 
 const MAX_OUTPUT_LINES: usize = 400;
 static IDS: AtomicU64 = AtomicU64::new(0);

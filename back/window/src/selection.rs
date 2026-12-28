@@ -1,7 +1,7 @@
 //! Which rows are selected: by id, so a selection survives reloads and new orders.
 //! Click = only that row, ⌘/Ctrl-click = add or take out, Shift-click = the range from the last click.
-//! Keys, as in a system list: ↑ / ↓ / Home / End move the selection; with Shift they extend it from the anchor to the row
-//! they move to (the "lead"); ⌘/Ctrl-A selects every shown row.
+//! Keys, as in a system list: ↑ / ↓ / Home / End move the selection; with Shift they extend it from the anchor to the
+//! row they move to (the "lead"); ⌘/Ctrl-A selects every shown row.
 
 #[derive(Default, Debug)]
 pub struct Selection {
@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn survives_reloads_and_drops_what_is_filtered_out() {
-        // DownloadsWindowTest: the selected row finishes and moves after the queued one, still selected
+        // the selected row finishes and moves after the queued one, still selected
         let mut s = Selection::default();
         s.press(&[1, 2], 0, false, false);
         s.retain(&[2, 1]);

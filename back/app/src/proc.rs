@@ -1,11 +1,17 @@
 //! Running other programs: to the end for their answer, or started and left alone. (Port of Proc.java.)
 //! Every process the app starts is made by `command` (no console window flashing up on Windows); the short ones
-//! also run here, the long-running ones with live output (the native helper, ffmpeg's encoders) take the command
-//! and wire their own pipes. The download tools are the engine's.
+//! also run here, the others (the native helper, the front, ffmpeg's encoders) take the command, wire their own
+//! pipes and may be time-limited with `wait_or_kill`. The download tools are the engine's.
 
 use std::io::{self, BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
+
+/// A command line from string literals.
+pub fn strings(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(ToString::to_string).collect()
+}
 
 /// How a program ended and everything it printed (standard output and error together).
 pub struct Output {
@@ -40,8 +46,8 @@ pub fn run(cmd: &[String], env: &[(String, String)]) -> io::Result<Output> {
 }
 
 /// Runs the command to its end with nothing to read, handing over each line it prints (standard output and error
-/// together, in the order printed; lossy UTF-8, without the line end) as it comes. Past `limit` it is killed at
-/// its next line. Gives its exit code (-1 when it had none: killed).
+/// together, in the order printed; lossy UTF-8, without the line end) as it comes. Past `limit` it is killed, even
+/// when it prints nothing. Gives its exit code (-1 when it had none: killed).
 pub fn run_lines(
     cmd: &[String],
     env: &[(String, String)],
@@ -58,21 +64,55 @@ pub fn run_lines(
     c.stdin(Stdio::null()).stdout(writer).stderr(writer2);
     let mut child = c.spawn()?;
     drop(c); // closes our copies of the write ends, so the reading below ends with the program
-    let started = Instant::now();
-    let mut reader = BufReader::new(reader);
-    let mut bytes = Vec::new();
-    while reader.read_until(b'\n', &mut bytes)? > 0 {
-        {
+             // read on a thread of its own, so the limit holds while the program is silent
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::Builder::new().name("output".into()).spawn(move || {
+        let mut reader = BufReader::new(reader);
+        let mut bytes = Vec::new();
+        while reader.read_until(b'\n', &mut bytes).is_ok_and(|n| n > 0) {
             let line = String::from_utf8_lossy(&bytes);
-            on_line(line.strip_suffix('\n').map_or(&*line, |l| l.strip_suffix('\r').unwrap_or(l)));
+            let line = line.strip_suffix('\n').map_or(&*line, |l| l.strip_suffix('\r').unwrap_or(l));
+            if tx.send(line.to_string()).is_err() {
+                break;
+            }
+            bytes.clear();
         }
-        bytes.clear();
-        if limit.is_some_and(|l| started.elapsed() > l) {
-            let _ = child.kill();
-            break;
+    })?;
+    let deadline = limit.map(|l| Instant::now() + l);
+    loop {
+        let next = match deadline {
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(d) => rx.recv_timeout(d.saturating_duration_since(Instant::now())),
+        };
+        match next {
+            Ok(line) => on_line(&line),
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                // a child it left behind may keep the pipe open: the reader is left to end with it
+                let _ = child.kill();
+                break;
+            }
         }
     }
     Ok(child.wait()?.code().unwrap_or(-1))
+}
+
+/// Waits for a started program to end, at most `limit` (looking every `poll`); past it, it is killed. Its exit
+/// status; None when it was killed or could not be waited for.
+pub fn wait_or_kill(child: &mut Child, limit: Duration, poll: Duration) -> Option<ExitStatus> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(poll),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Err(_) => return None,
+        }
+    }
 }
 
 /// Starts the command and does not wait for it. False when it could not be started.
@@ -111,5 +151,20 @@ mod tests {
         assert_eq!(exit.unwrap(), 0);
         assert_eq!(lines, ["x", "y"]);
         assert!(!start(&["/no/such/program".into()], &[]));
+    }
+
+    #[test]
+    fn limits_are_real() {
+        // silent past its limit: killed without a line to notice it at
+        let t = Instant::now();
+        let exit = run_lines(&strings(&["sh", "-c", "sleep 5"]), &[], Some(Duration::from_millis(200)), &mut |_| {});
+        assert_eq!(exit.unwrap(), -1);
+        assert!(t.elapsed() < Duration::from_secs(3));
+
+        let poll = Duration::from_millis(10);
+        let mut quick = command(&strings(&["sh", "-c", "exit 0"]), &[]).spawn().unwrap();
+        assert!(wait_or_kill(&mut quick, Duration::from_secs(5), poll).is_some_and(|s| s.success()));
+        let mut slow = command(&strings(&["sleep", "5"]), &[]).spawn().unwrap();
+        assert!(wait_or_kill(&mut slow, Duration::from_millis(100), poll).is_none());
     }
 }

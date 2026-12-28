@@ -5,7 +5,8 @@
 use std::fmt::Write as _;
 use std::{env, fs, path::Path};
 
-// lang_tables() / lang_lines(): the tables as the back's build.rs reads them (a Spanish text twice fails the build)
+// lang_tables() / lang_lines(): the tables as shared's build.rs reads them (a Spanish text twice fails the build;
+// both files are watched for changes)
 include!("../shared/lang_tables.rs");
 
 fn main() {

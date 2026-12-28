@@ -6,7 +6,7 @@ use instatray_engine::fetch;
 use instatray_engine::Link;
 
 /// The library's reason for a permanent failure, in the user's words.
-pub(super) fn reason_text(reason: &str, link: &Link) -> Message {
+pub fn reason_text(reason: &str, link: &Link) -> Message {
     match reason {
         fetch::NO_VIDEO_IN_POST => Message::new("Ese post no tiene video ni animación (solo imágenes)"),
         fetch::PIXIV_LOGIN => {

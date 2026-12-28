@@ -1,5 +1,5 @@
-// InstaTrayBar: the menu-bar item, drawn natively so it is as narrow as Apple's own (Java's TrayIcon adds a fixed
-// 12pt margin on each side). The back (back/app, Rust) starts it and drives it through stdin, one tab-separated command per line:
+// InstaTrayBar: the menu-bar item, drawn natively so it is as narrow as Apple's own: the icon plus macOS's own item
+// spacing, no margin of ours. The back (back/app, Rust) starts it and drives it through stdin, one tab-separated command per line:
 //   icon <base64 png> [template]   44×44 px, shown at 22×22 pt (2x); template = macOS tints it to suit the bar
 //   tip <text>            tooltip
 //   menu <n>              followed by n lines, each "item <tag> <enabled 0|1> <checked -1|0|1> <label>" or "sep"
@@ -20,7 +20,7 @@ func say(_ line: String) {
 
 final class Bar: NSObject, NSMenuDelegate {
     static let size: CGFloat = 22
-    /** Variable length: macOS sizes the item to the image and centres it (a fixed length left it off-centre). */
+    /// Variable length: macOS sizes the item to the image and centres it (a fixed length left it off-centre).
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let menu = NSMenu()
     private var expected = 0
@@ -69,7 +69,7 @@ final class Bar: NSObject, NSMenuDelegate {
         }
     }
 
-    /** Same shape as the open menu: update in place (safe while it is showing); otherwise rebuild. */
+    /// Same shape as the open menu: update in place (safe while it is showing); otherwise rebuild.
     private func apply() {
         let sameShape = menu.items.count == incoming.count
             && zip(menu.items, incoming).allSatisfy { $0.isSeparatorItem == ($1[0] == "sep") }

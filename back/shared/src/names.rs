@@ -48,6 +48,16 @@ pub fn shorten(s: &str, max: usize) -> String {
     }
 }
 
+/// Keeps the end of s (a path's file name) within max characters ("…" + its last max-1).
+pub fn keep_end(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max {
+        s.to_string()
+    } else {
+        format!("…{}", chars[chars.len() - (max - 1)..].iter().collect::<String>())
+    }
+}
+
 /// A path's file name as text, "" without one.
 pub fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
@@ -79,6 +89,8 @@ mod tests {
         assert_eq!(bytes(2048.0), "2 KB");
         assert_eq!(bytes(3.5 * 1024.0 * 1024.0 * 1024.0), "3.50 GB");
         assert_eq!(shorten("abcdef", 4), "abc…");
+        assert_eq!(keep_end("/a/b/video.mp4", 8), "…deo.mp4");
+        assert_eq!(keep_end("video.mp4", 9), "video.mp4");
         let home = Path::new("/Users/me");
         assert_eq!(path_from(Path::new("/Users/me/Documents/Videos"), home, false), "Documentos/Videos");
         assert_eq!(path_from(Path::new("/Users/me/Movies"), home, false), "~/Movies");

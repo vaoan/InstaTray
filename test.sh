@@ -4,8 +4,8 @@
 #   for macOS and for Windows, then the tests, measured by cargo-llvm-cov against a floor of covered lines.
 #   Java: the engine library (core/, published for Unichat) with its plain-main tests (no JUnit: the build has no
 #   dependencies), the parity table the Rust engine is checked against (back/engine/tests/java_parity.tsv,
-#   regenerated from the Java library and compared), and test/LangTest.java (the English tables in lang/en against
-#   every Spanish literal of the Rust sources and .slint files).
+#   regenerated from the Java library and compared). The English tables (lang/en) are checked against every Spanish
+#   literal of the Rust sources and .slint files by a Rust test (back/shared/src/lang_check.rs).
 #   Dependencies: cargo-machete (declared but unused) and cargo-deny (licences, RustSec advisories, sources).
 # A missing tool prints SKIP and the rest still runs (cargo, slint-lsp, cargo-llvm-cov, the Windows target,
 # cargo-machete, cargo-deny, a JDK 21).
@@ -13,7 +13,7 @@ set -uo pipefail
 cd "$(dirname "$0")"
 
 # Lines of Rust the tests must run (cargo llvm-cov, examples / previews / binaries' main / test files left out).
-# 80.27 % reached on 2026-12-27: raise it with the tests, never lower it to make a change pass.
+# Raise it with the tests, never lower it to make a change pass.
 COVERAGE_FLOOR=84
 COVERAGE_IGNORE='(examples/|/bin/|src/main\.rs|src/preview\.rs|ui_tests\.rs|fetch_test\.rs|lang_check\.rs|/tests/)'
 
@@ -40,7 +40,7 @@ results() {
     grep -E '^(test result|error|failures|---- )|FAILED|panicked|TOTAL'
 }
 
-. back/cargo-env.sh # CARGO, PATH, windows_target
+. back/cargo-env.sh # CARGO (only to know there is one), PATH, windows_target
 if [ -n "$CARGO" ]; then
     step rustfmt in_back cargo fmt --all --check
 
@@ -128,11 +128,8 @@ if [ -x "$JDK/bin/javac" ]; then
                  return 1; }
     }
     step "java parity" parity_same
-
-    # every Spanish literal has its English line (one source file, run without a separate javac)
-    step LangTest "$JDK/bin/java" test/LangTest.java
 else
-    echo "SKIP Java (core/ tests, java parity, LangTest): no JDK at $JDK (brew install openjdk, or set JAVA_HOME)"
+    echo "SKIP Java (core/ tests, java parity): no JDK at $JDK (brew install openjdk, or set JAVA_HOME)"
 fi
 
 [ $failed -eq 0 ] && echo "ALL OK" || echo "SOMETHING FAILED"

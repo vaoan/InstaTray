@@ -1,13 +1,9 @@
 [package]
 name = "instatray"
-version = "2.0.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-
-[lib]
-name = "instatray"
-path = "src/lib.rs"
 
 [[bin]]
 # not "instatray": next to the launcher Contents/MacOS/InstaTray on a case-insensitive disk
@@ -15,11 +11,11 @@ name = "instatray-back"
 path = "src/main.rs"
 
 [dependencies]
-instatray-engine = { path = "../engine" }
-instatray-shared = { path = "../shared" }
+instatray-engine.workspace = true
+instatray-shared.workspace = true
+instatray-icon.workspace = true
 serde_json.workspace = true
 regex.workspace = true
-instatray-icon = { path = "../icon" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

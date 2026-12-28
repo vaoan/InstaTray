@@ -15,6 +15,7 @@ use crate::residues::{self, Context};
 use crate::time::now_ms;
 use crate::toolsetup::{self, ToolSetup};
 use instatray_engine::Site;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub struct Setup {
@@ -72,13 +73,12 @@ impl SetupHost for Setup {
         );
     }
 
-    fn delete_residue(&self, residue: Residue, to: Once<Freed>) {
+    fn delete_residue(&self, files: Vec<PathBuf>, to: Once<Freed>) {
         let (p, q) = (self.prefs.clone(), self.queue.clone());
         answer(
             move || {
                 // checked again file by file: one may have become the running download's since the search
-                let (count, bytes) =
-                    residues::delete(&residue.files, &residue_context(&p, &q), &|l| crate::log::write(l));
+                let (count, bytes) = residues::delete(&files, &residue_context(&p, &q), &|l| crate::log::write(l));
                 Freed { count, bytes }
             },
             to,

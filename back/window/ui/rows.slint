@@ -1,9 +1,15 @@
-// One painted row per download: the site's tile, title, grey status line, progress bar, and the
+// One painted row per download: the site's tile and/or the video's picture (Ajustes → Miniaturas), title, grey status line, progress bar, and the
 // buttons in a fixed column (Grid) so every row fills the same grid.
 
-import { Theme, Glass, Fonts, Grid } from "theme.slint";
+import { Theme, Glass, Fonts, Grid, Pictures } from "theme.slint";
 import { Glyph, GlyphKind } from "glyph.slint";
-import { PillButton, IconButton, ProgressBar, SiteTile } from "widgets.slint";
+import {
+    PillButton,
+    IconButton,
+    ProgressBar,
+    SiteTile,
+    Edge,
+} from "widgets.slint";
 
 // The grey line's colour: green when done, red when it failed or the file is gone, grey otherwise.
 export enum Tone { normal, ok, bad, muted }
@@ -17,10 +23,13 @@ export enum RowButton { primary, secondary, dismiss, actions }
 export struct RowData {
     title: string,
     subtitle: string,
-    // a mark drawn before the subtitle (✕ of failures: not in every system font)
+    // a mark drawn before the subtitle (✓ done, ✕ failed: not every system font has them), in its colour
     mark: GlyphKind,
     tone: Tone,
     tile: image,
+    // the video's picture (asked of the back while the window shows; only finished rows with their file have one)
+    picture: image,
+    has-picture: bool,
     bar: Bar,
     fraction: float,
     primary-label: string,
@@ -35,6 +44,7 @@ export struct RowData {
 
 export component JobRow inherits Rectangle {
     in property <RowData> data;
+    in property <Pictures> pictures;
     in property <string> actions-tip;
     in property <int> index;
     in property <int> count;
@@ -56,18 +66,23 @@ export component JobRow inherits Rectangle {
     accessible-item-index: index;
     accessible-item-count: count;
 
-    property <length> second-x: self.width - Grid.right-inset - Grid.button-w;
+    property <length> second-x: self.width - Grid.inset - Grid.button-w;
     property <length> first-x: second-x - Grid.gap - Grid.button-w;
     property <length> trash-x: first-x - Grid.gap - Grid.trash-w;
     property <length> actions-x: trash-x - Grid.gap - Grid.trash-w;
-    property <length> button-y: (self.height - Grid.button-h) / 2;
-    property <length> text-x: Grid.inset + Grid.tile + 12px;
+    property <length> button-y: (self.height - Grid.target) / 2;
+    property <length> text-x: Grid.row-text-x(pictures);
+    property <length> picture-x: Grid.picture-x(pictures);
+    property <length> picture-y: (self.height - Grid.picture-h) / 2;
+    // with Miniaturas "on" a row without a picture shows its tile where the picture would be
+    property <bool> tile-alone: pictures != Pictures.on || !data.has-picture;
     // text and progress bar end before the ⋯ button, the leftmost column
     property <length> text-w: actions-x - 12px - text-x;
     property <bool> with-bar: data.bar != Bar.none;
     // the grey line: higher with a bar under it; after its mark (10 px + 3 px) when it has one
     property <length> subtitle-y: with-bar ? 23px : 27px;
     property <length> mark-w: data.mark != GlyphKind.none ? 13px : 0px;
+    property <color> subtitle-color: data.tone == Tone.ok ? Theme.c.ok : data.tone == Tone.bad ? Theme.c.bad : Theme.c.secondary;
 
     if data.selected: Rectangle {
         x: 6.5px;
@@ -80,11 +95,10 @@ export component JobRow inherits Rectangle {
         border-color: Glass.selection-rim;
     }
     // inset under the text, like macOS lists
-    if !data.selected: Rectangle {
+    if !data.selected: Edge {
         x: text-x;
         y: parent.height - 1px;
         width: parent.width - text-x - Grid.inset;
-        height: 1px;
         background: Theme.c.separator;
     }
 
@@ -101,9 +115,34 @@ export component JobRow inherits Rectangle {
         double-clicked => { root.double-clicked(); }
     }
 
-    SiteTile {
-        x: Grid.inset;
+    // the video's picture, rounded (rows without one leave its place empty: the text column stays put)
+    if pictures != Pictures.off && data.has-picture: Rectangle {
+        x: picture-x;
+        y: picture-y;
+        width: Grid.picture-w;
+        height: Grid.picture-h;
+        border-radius: 6px;
+        clip: true;
+
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: data.picture;
+            image-fit: cover;
+            image-rendering: smooth;
+        }
+    }
+    if tile-alone: SiteTile {
+        x: pictures == Pictures.on ? picture-x + (Grid.picture-w - self.width) / 2 : Grid.inset;
         y: (parent.height - self.height) / 2;
+        source: data.tile;
+    }
+    // the site, small, on the picture's corner
+    if !tile-alone: SiteTile {
+        x: picture-x + Grid.picture-w - self.width + 4px;
+        y: picture-y + Grid.picture-h - self.height + 4px;
+        width: Grid.badge;
+        height: Grid.badge;
         source: data.tile;
     }
 
@@ -124,7 +163,7 @@ export component JobRow inherits Rectangle {
         width: 10px;
         height: 10px;
         kind: data.mark;
-        ink: data.tone == Tone.bad ? Theme.c.bad : Theme.c.secondary;
+        ink: subtitle-color;
     }
     Text {
         x: text-x + mark-w;
@@ -132,7 +171,7 @@ export component JobRow inherits Rectangle {
         width: text-w - mark-w;
         text: data.subtitle;
         font-size: Fonts.small;
-        color: data.tone == Tone.ok ? Theme.c.ok : data.tone == Tone.bad ? Theme.c.bad : Theme.c.secondary;
+        color: subtitle-color;
         overflow: elide;
     }
 
@@ -167,10 +206,12 @@ export component JobRow inherits Rectangle {
         x: first-x;
         y: button-y;
         width: Grid.button-w;
-        height: Grid.button-h;
+        height: Grid.target;
         text: data.primary-label;
         glyph: data.primary-glyph;
-        primary: true;
+        // one solid blue per window: the selected row's (Enter presses it); the others' are tinted
+        primary: data.selected;
+        tinted: !data.selected;
         tab-stop: false;
         clicked => { root.button(RowButton.primary); }
     }
@@ -178,7 +219,7 @@ export component JobRow inherits Rectangle {
         x: second-x;
         y: button-y;
         width: Grid.button-w;
-        height: Grid.button-h;
+        height: Grid.target;
         text: data.secondary-label;
         glyph: data.secondary-glyph;
         tab-stop: false;

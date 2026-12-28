@@ -15,6 +15,7 @@ use crate::link::Link;
 use crate::links;
 use crate::processes;
 use crate::site::Site;
+use crate::tools;
 
 /// gallery-dl categories handled by `OTHER_GALLERY`: platforms where creators post their own work. Aggregators,
 /// boorus, manga/doujin sites and file hosts that re-host others' work stay out on purpose.
@@ -139,7 +140,7 @@ impl Probe {
 
     /// Caches what yt-dlp takes; returns whether it answered, and the URLs it doesn't take (for gallery-dl).
     fn ask_yt_dlp(&self, todo: &[String], cancel: &Cancel) -> (bool, Vec<String>) {
-        let ytdl = self.run("yt-dlp", YT_DLP_PROBE, &[], todo, cancel);
+        let ytdl = self.run(tools::YT_DLP, YT_DLP_PROBE, &[], todo, cancel);
         let mut rest = Vec::new();
         for (i, url) in todo.iter().enumerate() {
             let r = ytdl.as_ref().map_or("-", |y| y[i].as_str());
@@ -166,7 +167,8 @@ impl Probe {
         if rest.is_empty() {
             return;
         }
-        let Some(gdl) = self.run("gallery-dl", GALLERY_DL_PROBE, &[CREATOR_PLATFORMS.join(",")], rest, cancel) else {
+        let Some(gdl) = self.run(tools::GALLERY_DL, GALLERY_DL_PROBE, &[CREATOR_PLATFORMS.join(",")], rest, cancel)
+        else {
             return;
         };
         let mut cache = lock(&self.cache);
