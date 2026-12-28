@@ -178,7 +178,7 @@ pub fn read_found(m: &Obj) -> bool {
 
 /// "thumbnail"'s answer: the video's picture, a PNG (`replies::THUMB_W` × `THUMB_H`), or none.
 pub fn thumbnail(png: Option<&[u8]>) -> Obj {
-    obj(json!({"png": png.map(crate::b64::encode).unwrap_or_default()}))
+    obj(json!({"png": png.map_or_else(String::new, crate::b64::encode)}))
 }
 
 /// None: no picture (none could be made, or the row has no file).
@@ -603,8 +603,7 @@ fn boolean(m: &Obj, key: &str, fallback: bool) -> bool {
 fn strings(m: &Obj, key: &str) -> Vec<String> {
     m.get(key)
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-        .unwrap_or_default()
+        .map_or_else(Vec::new, |a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
 }
 
 /// The "site" field as a `Site` (None: absent or unknown).

@@ -107,9 +107,11 @@ impl Remote {
         let mut reader = BufReader::new(s.try_clone().ok()?);
         let hello = wire::line(&wire::hello(wire::FRONT, None));
         (&s).write_all(hello.as_bytes()).ok()?;
-        s.set_read_timeout(Some(TIMEOUT)).ok()?;
+        // on the half that reads (Windows keeps a time limit per clone of the socket), and off again for good
+        reader.get_ref().set_read_timeout(Some(TIMEOUT)).ok()?;
         let mut line = String::new();
         reader.read_line(&mut line).ok()?;
+        reader.get_ref().set_read_timeout(None).ok()?;
         s.set_read_timeout(None).ok()?;
         let version = wire::read_hello(&line, wire::BACK)?;
         if version != wire::VERSION {

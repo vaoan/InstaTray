@@ -60,7 +60,7 @@ fn ops(calls: &Calls) -> Vec<String> {
 }
 
 fn last(calls: &Calls, op: &str) -> Obj {
-    calls.lock().unwrap().iter().rev().find(|(o, _)| o == op).map(|(_, m)| m.clone()).unwrap_or_default()
+    calls.lock().unwrap().iter().rev().find(|(o, _)| o == op).map_or_else(Obj::new, |(_, m)| m.clone())
 }
 
 /// The sample rows of the previews: downloading yt:1, waiting ig:2, done tt:3, failed ytdl:Generic:4 and ig:5.

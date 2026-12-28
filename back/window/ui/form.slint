@@ -241,6 +241,8 @@ export component Tab inherits PillButton {
     accessible-label: self.text;
     accessible-item-selectable: true;
     accessible-item-selected: on;
+    // a screen reader selecting the tab (not only pressing the button inside it) shows its page
+    accessible-action-default => { root.clicked(); }
 }
 
 // A tab's page (or Acciones' only one): the sections one under the other, inside the side margins, scrolling

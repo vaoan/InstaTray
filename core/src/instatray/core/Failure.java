@@ -34,7 +34,7 @@ final class Failure {
             reason = Fetch.PAGE_ONLY; // the server refuses anything but its own player: no workaround
         } else if (site == Site.EMBED && (tail.contains("Unsupported URL") || all.contains("404"))) {
             reason = Fetch.NO_VIDEO_ON_PAGE;
-        } else if (anyIn(all, "404", "NotFound", "not found")) {
+        } else if (anyIn(all, "404", "NotFound", "not found") || anyIn(all, GONE)) {
             reason = Fetch.NOT_FOUND;
         } else if (exit == 0 || tail.contains("is_live")) {
             reason = Fetch.LIVE;
@@ -53,6 +53,13 @@ final class Failure {
 
     /** How yt-dlp starts an error line. */
     private static final String ERROR = "ERROR: ";
+
+    /**
+     * What a site says of a video that isn't there (never was, or taken down): asking again gets the same answer.
+     * YouTube's sentences; "unavailable" alone would also take "Service Unavailable" and blocks that do pass.
+     */
+    private static final String[] GONE = {"This video is unavailable", "This video has been removed",
+            "This video is no longer available"};
 
     private static boolean anyIn(String text, String... words) {
         for (String w : words) {

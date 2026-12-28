@@ -163,7 +163,7 @@ impl BackLink {
                 self.reply(id, wire::state(&s));
             }
             Op::Output => {
-                let text = self.job(req).map(|j| queue.output(&j)).unwrap_or_default();
+                let text = self.job(req).map_or_else(String::new, |j| queue.output(&j));
                 self.reply(id, wire::text(&text));
             }
             Op::Submit => {

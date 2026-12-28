@@ -237,7 +237,7 @@ pub fn question(headline: String, subject: &str, detail: String) -> crate::Quest
 
 /// The name of a job's (first) file, "" without one.
 fn file_name(j: &Row) -> String {
-    j.files.first().map(|f| names::file_name(std::path::Path::new(f))).unwrap_or_default()
+    j.files.first().map_or_else(String::new, |f| names::file_name(std::path::Path::new(f)))
 }
 
 /// "Delete the file for good?" naming it; asked with No by default.

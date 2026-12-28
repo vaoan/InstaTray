@@ -188,6 +188,10 @@ public class FetchTest {
                 Map.of("FAKE_MSG", "ERROR: [youtube] x: HTTP Error 404: Not Found")), new Recorder());
         Check.eq("notFoundPermanent", Fetch.Outcome.FAILED_PERMANENT, notFound.outcome());
         Check.eq("notFoundReason", Fetch.NOT_FOUND, notFound.reason());
+        // YouTube's answer for a video that isn't there: asking again gets the same, so it is not retried
+        Fetch.Result gone = Fetch.run(new Fetch.Request(YT, dir, null, null, null), new FakeTools(tool.toString(), null, null,
+                Map.of("FAKE_MSG", "ERROR: [youtube] x: This video is unavailable")), new Recorder());
+        Check.eq("gone", new Fetch.Result(Fetch.Outcome.FAILED_PERMANENT, Fetch.NOT_FOUND, List.of(), ""), gone);
         Fetch.Result transientError = Fetch.run(new Fetch.Request(YT, dir, null, null, null), new FakeTools(tool.toString(),
                 null, null, Map.of("FAKE_MSG", "ERROR: HTTP Error 503: Service Unavailable")), new Recorder());
         Check.eq("transient", new Fetch.Result(Fetch.Outcome.FAILED, "HTTP Error 503: Service Unavailable", List.of(), ""),

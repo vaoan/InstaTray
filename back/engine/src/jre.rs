@@ -564,7 +564,7 @@ fn authority(s: &[char], p: usize, q: usize) -> Option<String> {
 fn resolve_path(base: &str, child: &str, absolute: bool) -> String {
     let i = base.rfind('/');
     let path = if child.is_empty() {
-        i.map(|i| base[..=i].to_string()).unwrap_or_default()
+        i.map_or_else(String::new, |i| base[..=i].to_string())
     } else if i.is_some() || !absolute {
         format!("{}{}", i.map_or("", |i| &base[..=i]), child)
     } else {

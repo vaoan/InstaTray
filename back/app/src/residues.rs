@@ -56,9 +56,14 @@ impl Context {
         site_folders: HashSet<String>,
         tmp_dir: &Path,
         play_dir: &Path,
-        running: Running,
+        mut running: Running,
         now: i64,
     ) -> Context {
+        // written like the paths they are compared with: on Windows a tool may announce "C:/Videos\a.mp4", and
+        // with another separator the running download's own partial files counted as leftovers
+        for d in &mut running.destinations {
+            *d = normalize(Path::new(d.as_str())).to_string_lossy().into_owned();
+        }
         Context {
             videos_dir: normalize(videos_dir),
             home: normalize(home),

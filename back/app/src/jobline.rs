@@ -43,7 +43,7 @@ pub fn from_line(line: &str) -> Option<JobRef> {
         s.status = if st == Status::DOWNLOADING { Status::QUEUED } else { st };
         s.message = if s.is_finished() { read_message_cell(f[5]) } else { Message::default() };
         s.files = if f[6].is_empty() { Vec::new() } else { f[6].split('|').map(String::from).collect() };
-        let optional = |i: usize| f.get(i).map(|v| (*v).to_string()).unwrap_or_default();
+        let optional = |i: usize| f.get(i).map_or_else(String::new, |v| (*v).to_string());
         s.page = optional(7);
         s.title = optional(8);
         s.published = optional(9);

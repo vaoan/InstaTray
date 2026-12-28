@@ -22,6 +22,7 @@ $app = Join-Path $env:LOCALAPPDATA 'InstaTray'
 $backExe = 'InstaTray.exe'
 $windowExe = 'InstaTrayWindow.exe'
 $iconFile = 'InstaTray.ico'
+$uninstaller = 'Uninstall InstaTray.cmd'
 $menuShortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'InstaTray.lnk'
 $startupShortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'InstaTray.lnk'
 

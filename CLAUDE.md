@@ -115,7 +115,7 @@ java parity). Keep the channel language-neutral and documented.
   400 ms later visible + focus again + Normal level (the very first ordering-in right after launch can be lost).
 - Pickers (folder, cookie file) run in the front (`pickers.rs`) and set the pref.
 - Windows: same design (`InstaTray.exe` = the back, `InstaTrayWindow.exe` = the front, both GUI subsystem);
-  untested on a real Windows.
+  tried on a real Windows 11 (2026-12-28, see "Windows").
 
 ## Engine in two languages (user: "Mantener ambos iguales", 2026-12-26)
 The engine exists twice and must stay identical: Java `core/` (published for Unichat, below) and Rust `back/engine`
@@ -125,7 +125,7 @@ The engine exists twice and must stay identical: Java `core/` (published for Uni
   Java's interrupt; `Listener` is `&mut dyn`; tool trees are killed as a group (Unix) / `taskkill /T` (Windows).
 - Java regex features the `regex` crate lacks (look-around) are hand-written; `jre.rs` translates the rest to Java's
   ASCII `\s \d \w \b`. `java.net.URI` resolution is ported.
-- Parity: `back/engine/tests/java_parity.tsv` (1,161 cases: links, candidates, hosts, keys, page scans, URL
+- Parity: `back/engine/tests/java_parity.tsv` (1,164 cases: links, candidates, hosts, keys, page scans, URL
   resolution, qualities, progress, cookie names, leftovers, dates, the `Site` table, command lines, failure
   reasons, the tools environment) is generated from the Java library by `JavaParity.java` next to it and checked by
   `back/engine/src/java_parity.rs` (a test module: it reaches private `failure::classify`); test.sh's "java parity" step regenerates it from
@@ -380,7 +380,7 @@ reason constants mapped in `queue.rs` `reason_text`).
   Zip layout: only `Install InstaTray.cmd` at the top (obvious what to click; it says to unzip first when run from
   inside the zip), `files/` = `InstaTray.exe` (the back) + `InstaTrayWindow.exe` (the front, cargo's
   `instatray-window.exe` renamed), both cross-built with `x86_64-pc-windows-gnu` + Homebrew mingw-w64,
-  `InstaTray.ico` (`instatray-icon ico`), `Uninstall InstaTray.cmd`. No Java: install.ps1 no longer installs it, and
+  `InstaTray.ico` (`instatray-icon ico`), `Uninstall InstaTray.cmd` (install.ps1 copies it next to the app too; opened from there it goes on from a copy in %TEMP%, since it deletes that folder). No Java: install.ps1 no longer installs it, and
   removes an older version's `InstaTray.jar`/`java.txt` (and stops its javaw); shortcuts start the back's exe. File names and script comments in English (user asked); the messages follow the app's language. The scripts are never run as
   .ps1 files. install.ps1 checks every program it runs (`Check-Native`: winget, venv, pip; winget's "already installed" codes pass). Result: `dist/InstaTray-Windows.zip` (git-ignored). Parse-check: `pwsh` is installed via Homebrew.
 - `src/launcher.sh` → `Contents/MacOS/InstaTray`: only checks for Homebrew, then starts `instatray-back` detached;
@@ -466,9 +466,31 @@ reason constants mapped in `queue.rs` `reason_text`).
   with `embeds` off (`links_in(text, embeds || force)`).
 
 ## Windows
-- Windows support added 2026-10-26, never tested on a real Windows (no Windows VM available): keep the logic in
-  `platform.rs` with unit tests (OS as an argument); the window crate cross-builds and passes clippy for
-  `x86_64-pc-windows-gnu` but has never been run there.
+- Windows support added 2026-10-26; keep the logic in `platform.rs` with unit tests (OS as an argument).
+- **Tried on a real Windows 11, 2026-12-28** (2.0.0, 2560×1440, taskbar at the bottom, system language English):
+  installer over the Java version and from scratch, uninstaller, tray icon + menu, second launch, every op of the
+  channel against real downloads (YouTube: download, cancel, retry, re-download, delete file, sound, thumbnail,
+  inspect, residue), clipboard watcher, login entry on/off, the three windows through UI Automation (chips, search,
+  menus, tabs, Acciones), Spanish + light, the hidden front. Idle: back 14 MB working set (4.5 MB private), window
+  30 MB more. `cargo test --workspace`, fmt and clippy also pass natively (host `x86_64-pc-windows-gnu`; needs
+  binutils' `dlltool` + `as` on PATH, e.g. from WinLibs). Not tried there: gallery-dl sites, catch-all/embeds,
+  Pixiv's console, the cookie-file picker, "Instalar o actualizar" with something missing, the balloon seen on
+  screen, keyboard-only use, several monitors / other scales. What it found (keep it so):
+  - **A cloned socket keeps its own read timeout on Windows**: clearing it on one half left the reading half with
+    the 2 s first-line limit, so a front silent that long (a picker open, the window hidden with `frontAtStart`)
+    lost its connection and ended. Set/clear time limits on the half that reads (`channel.rs` `connection`,
+    `remote.rs` `connect`; test `the_front_may_stay_silent_longer_than_the_first_line_may_take`).
+  - **Explorer's `/select,"path"` can't be an argument of `Command`** (Rust quotes all of it and escapes the quotes:
+    Explorer opened Documents). `platform::reveal` = `ShellExecuteW("explorer.exe", explorer_select(file))`.
+  - **`WScript.Shell.CreateShortcut` opens a shortcut that exists**: set every field, `Arguments = ''` too
+    (install.ps1 `Make-Shortcut`, `autostart.rs`): the Java version's `-jar …InstaTray.jar` stayed and Ajustes
+    said the login entry opened another copy. `autostart::target` reads `…InstaTray.exe <anything>` as that exe.
+  - **winit gives no work area**: Ajustes went under the taskbar. `placement.rs` asks `GetMonitorInfoW` on
+    Windows (`room_of_work_area`: usable area minus the window's own title bar and borders); macOS keeps the
+    fixed margin (`room_of_screen`).
+  - Paths a tool announces may mix `/` and `\`: compare them normalized (`residues.rs` `Context::new`).
+  - A Windows checkout has CR-LF files (`core.autocrlf`): tests that read a repo file split on `\n` only after
+    folding CR-LF (`ops.rs`); `cargo fmt --check` there reports "Incorrect newline style" for every file (noise).
 - Tools: Python/ffmpeg/deno via winget (no Java since the Rust window); yt-dlp + gallery-dl in the app's venv
   `%LOCALAPPDATA%\InstaTray\tools` (pip), because the catch-all probes import their Python packages — the standalone
   .exe builds can't run them. `library_python` = the venv's python.exe on Windows. Never use the python.exe under
@@ -639,6 +661,9 @@ it replaced: 64 MB, 21 threads) + the Swift helper ~10 MB. Keep it so:
   file into `~/Movies/.InstaTray-play/` (same inode, no space; emptied on each use) and opens that. Other volumes /
   link failure → the original path.
 - `Failure.classify` reads every kept line (the last 400), not just the last one: an Instagram carousel of photos fails item by item ("No video formats found!") and ends with "[download] Finished downloading playlist", which alone read as a failure worth retrying (Unichat tried one for days). Every `ERROR:` saying no video formats = `NO_VIDEO_IN_POST` (`FetchTest` "photosOnly").
+- YouTube's "This video is unavailable" / "has been removed" / "is no longer available" = `NOT_FOUND` (`Failure` `GONE`, both
+  engines; it was retried as a network failure, 2026-12-28). Only those whole sentences: "unavailable" alone also
+  reads "Service Unavailable" and blocks that pass.
 
 ## Verifying without screen-recording/accessibility permissions
 `screencapture` works since 2026-10-26 (permission granted): `screencapture -x -R X,0,W,30 out.png` with X/W of the

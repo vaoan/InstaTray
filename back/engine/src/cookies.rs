@@ -144,7 +144,7 @@ fn cookie_files(dir: &Path) -> Option<Vec<PathBuf>> {
 }
 
 fn lower_name(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default()
+    p.file_name().map_or_else(String::new, |n| n.to_string_lossy().to_lowercase())
 }
 
 /// Milliseconds since the epoch (Java compares `toMillis()`), 0 when unknown.

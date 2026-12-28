@@ -261,13 +261,29 @@ pub fn venv_python(venv: &Path) -> PathBuf {
 
 // ---------------------------------------------------------------- opening things
 
-/// Shows the file selected in Finder / Explorer. Explorer wants only the path in quotes after "/select,".
-pub fn reveal_command(windows: bool, file: &str) -> Vec<String> {
-    if windows {
-        vec!["explorer.exe".into(), "/select,".into(), format!("\"{}\"", file.replace('/', "\\"))]
-    } else {
-        strings(&["open", "-R", file])
-    }
+/// Shows the file selected in Finder (macOS).
+pub fn reveal_command(file: &str) -> Vec<String> {
+    strings(&["open", "-R", file])
+}
+
+/// What Explorer is told to show a file selected: `/select,"C:\My Videos\a.mp4"` — the path alone in quotes,
+/// backslashes only. It has to reach Explorer exactly so: as an argument of a started program Rust quotes all of
+/// it and escapes the quotes inside, which Explorer doesn't understand (it opened Documents instead), so it goes
+/// as `ShellExecute`'s parameters, which are passed on as they are (`reveal`).
+pub fn explorer_select(file: &str) -> String {
+    format!("/select,\"{}\"", file.replace('/', "\\"))
+}
+
+/// Shows the file selected in Finder / Explorer.
+#[cfg(not(windows))]
+pub fn reveal(file: &str) {
+    crate::proc::start(&reveal_command(file), &[]);
+}
+
+/// Shows the file selected in Finder / Explorer.
+#[cfg(windows)]
+pub fn reveal(file: &str) {
+    shell_execute("explorer.exe", Some(&explorer_select(file)));
 }
 
 /// The system's own thumbnail of a file, as Finder shows it (macOS Quick Look: `<out_dir>/<file name>.png`, `size`
@@ -307,15 +323,22 @@ pub fn shell_open(target: &str) {
 /// "cmd /c start" would read & in a web address as a command separator).
 #[cfg(windows)]
 pub fn shell_open(target: &str) {
+    shell_execute(target, None);
+}
+
+/// `ShellExecute`'s "open" of a file, folder, address or program; `parameters` reach a program as they are.
+#[cfg(windows)]
+fn shell_execute(target: &str, parameters: Option<&str>) {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let (verb, file) = (wide("open"), wide(target));
+    let parameters = parameters.map(wide);
     let r = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
             verb.as_ptr(),
             file.as_ptr(),
-            std::ptr::null(),
+            parameters.as_ref().map_or(std::ptr::null(), Vec::as_ptr),
             std::ptr::null(),
             SW_SHOWNORMAL,
         )
@@ -502,8 +525,8 @@ mod tests {
 
     #[test]
     fn commands() {
-        assert_eq!(reveal_command(true, "C:/My Videos/a.mp4")[2], "\"C:\\My Videos\\a.mp4\"");
-        assert_eq!(reveal_command(false, "/a b.mp4"), strings(&["open", "-R", "/a b.mp4"]));
+        assert_eq!(explorer_select("C:/My Videos/a.mp4"), "/select,\"C:\\My Videos\\a.mp4\"");
+        assert_eq!(reveal_command("/a b.mp4"), strings(&["open", "-R", "/a b.mp4"]));
         assert_eq!(quick_look_command(true, Path::new("C:/a.mp4"), Path::new("C:/t"), 256), None);
         assert_eq!(
             quick_look_command(false, Path::new("/v/a b.mp4"), Path::new("/t"), 256),

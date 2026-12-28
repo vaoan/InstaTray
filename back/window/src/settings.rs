@@ -330,7 +330,7 @@ impl Settings {
             .map(|r| CookieLine {
                 name: names::display(r.site).into(),
                 file: sv::cookie_file_text(r).into(),
-                tip: r.file.as_ref().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default().into(),
+                tip: r.file.as_ref().map_or_else(String::new, |f| f.to_string_lossy().into_owned()).into(),
                 chosen: r.chosen,
                 on: r.on,
             })

@@ -177,7 +177,7 @@ fn sound_codec(probe: &Path, video: &Path, env: &[(String, String)]) -> Option<S
         "csv=p=0",
     ]);
     cmd.push(video.to_string_lossy().into_owned());
-    let codec = proc::run(&cmd, env).map(|o| o.text.trim().to_string()).unwrap_or_default();
+    let codec = proc::run(&cmd, env).map_or_else(|_| String::new(), |o| o.text.trim().to_string());
     let one_word = !codec.is_empty() && !codec.contains(' ') && !codec.contains('\n');
     one_word.then_some(codec)
 }

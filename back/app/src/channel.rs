@@ -71,7 +71,11 @@ fn connection(s: TcpStream, command: &dyn Fn(&str) -> String, front: &dyn Handof
     }
     let line = line.trim_end_matches(['\r', '\n']).to_string();
     if line.starts_with('{') {
+        // both halves: on Windows a cloned socket keeps the time limit it was cloned with, so clearing it on one
+        // left the reading half with FIRST_LINE for good, and a front silent that long (a file picker open, its
+        // window hidden) lost its connection
         let _ = s.set_read_timeout(None);
+        let _ = input.get_ref().set_read_timeout(None);
         if !front.take(s, input, &line) {
             crate::log::write(format!(
                 "Channel: a JSON line that isn't the front's hello: {}",
@@ -83,4 +87,40 @@ fn connection(s: TcpStream, command: &dyn Fn(&str) -> String, front: &dyn Handof
     let reply = command(line.trim());
     let mut s = s;
     let _ = s.write_all(format!("{reply}\n").as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Takes any "{" line and then echoes every line it reads, as long as the connection lasts.
+    struct Echo;
+
+    impl Handoff for Echo {
+        fn take(&self, mut socket: TcpStream, mut input: BufReader<TcpStream>, _: &str) -> bool {
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                while input.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let _ = socket.write_all(line.as_bytes());
+                    line.clear();
+                }
+            });
+            true
+        }
+    }
+
+    #[test]
+    fn the_front_may_stay_silent_longer_than_the_first_line_may_take() {
+        let listener = bind(0).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        serve(listener, |_| String::new(), Echo);
+        let mut s = TcpStream::connect(loopback(port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(b"{\"hello\":\"front\"}\n").unwrap();
+        std::thread::sleep(FIRST_LINE + Duration::from_millis(600));
+        s.write_all(b"still here\n").unwrap();
+        let mut answer = String::new();
+        BufReader::new(s).read_line(&mut answer).unwrap();
+        assert_eq!(answer, "still here\n", "the connection was dropped while the front said nothing");
+    }
 }

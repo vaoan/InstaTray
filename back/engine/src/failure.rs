@@ -30,7 +30,7 @@ pub(crate) fn classify(site: Site, exit: i32, tail: &str, all: &str, title: &str
         fetch::PAGE_ONLY // the server refuses anything but its own player: no workaround
     } else if site == Site::EMBED && (tail.contains("Unsupported URL") || all.contains("404")) {
         fetch::NO_VIDEO_ON_PAGE
-    } else if any_in(all, &["404", "NotFound", "not found"]) {
+    } else if any_in(all, &["404", "NotFound", "not found"]) || any_in(all, GONE) {
         fetch::NOT_FOUND
     } else if exit == 0 || tail.contains("is_live") {
         fetch::LIVE
@@ -47,6 +47,11 @@ pub(crate) fn classify(site: Site, exit: i32, tail: &str, all: &str, title: &str
     };
     FetchResult::new(Outcome::FAILED_PERMANENT, reason.to_string(), Vec::new(), title.to_string())
 }
+
+/// What a site says of a video that isn't there (never was, or taken down): asking again gets the same answer.
+/// YouTube's sentences; "unavailable" alone would also take "Service Unavailable" and blocks that do pass.
+const GONE: &[&str] =
+    &["This video is unavailable", "This video has been removed", "This video is no longer available"];
 
 fn any_in(text: &str, words: &[&str]) -> bool {
     words.iter().any(|w| text.contains(w))

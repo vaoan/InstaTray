@@ -66,7 +66,7 @@ pub fn english_for(c: Choice, system_language: &str) -> bool {
 
 /// The system's first preferred language, "es", "en"… (macOS: AppleLanguages; Windows: the UI language).
 fn system_language() -> String {
-    sys_locale::get_locale().map(|l| l.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase()).unwrap_or_default()
+    sys_locale::get_locale().map_or_else(String::new, |l| l.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase())
 }
 
 /// Whether the Ajustes choice means English here: the system's language is read once per process (both sides

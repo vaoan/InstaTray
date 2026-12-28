@@ -54,7 +54,7 @@ impl LinkIntake {
     }
 
     fn read(&self) -> (String, String) {
-        self.clipboard.get().map(|c| c.read()).unwrap_or_default()
+        self.clipboard.get().map_or_else(<(String, String)>::default, |c| c.read())
     }
 
     // ---------------------------------------------------------------- clipboard
@@ -133,7 +133,7 @@ impl LinkIntake {
         let mut found_links = self.links_in(plain, with_embeds);
         let html = if source { text } else { rich_html };
         let pv = if html.is_empty() { None } else { Some(links::page_videos(html)) };
-        let from_page = pv.as_ref().map(|p| self.page_links(p, with_embeds)).unwrap_or_default();
+        let from_page = pv.as_ref().map_or_else(Vec::new, |p| self.page_links(p, with_embeds));
         found_links.extend(from_page.iter().cloned());
         let mut found = false;
         let mut ignored = Vec::new();

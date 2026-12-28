@@ -161,7 +161,7 @@ fn java_max(a: f64, b: f64) -> f64 {
 /// A gallery-dl progress line, or None if it isn't one. The percentage stays below 100 until the file is saved.
 pub fn gallery_dl(line: &str) -> Option<Update> {
     let gp = GALLERY_DL_PERCENT.captures(line)?;
-    let speed = gp.get(2).map(|s| s.as_str().replace("kB/s", " KB/s").replace("MB/s", " MB/s")).unwrap_or_default();
+    let speed = gp.get(2).map_or_else(String::new, |s| s.as_str().replace("kB/s", " KB/s").replace("MB/s", " MB/s"));
     let pct = gp[1].parse::<u32>().unwrap_or(0).min(99);
     Some(Update::new(f64::from(pct) / 100.0, speed, String::new()))
 }

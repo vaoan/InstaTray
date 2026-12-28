@@ -464,7 +464,7 @@ impl Ui for TrayUi {
         };
         let step = if pct < 0 { -1 } else { pct / FILL_STEP * FILL_STEP };
         let key = format!("{}:{}:{}", palette.name(), badge.as_deref().unwrap_or("-"), step);
-        let level = (step >= 0).then(|| step as f32 / 100.0);
+        let level = (step >= 0).then_some(step as f32 / 100.0);
         // the macOS item is tinted to suit the bar when idle; Windows shows the aqua tile (a fixed arrow would
         // vanish on a light taskbar)
         let template = idle && !crate::platform::WINDOWS;

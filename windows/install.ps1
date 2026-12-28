@@ -93,8 +93,9 @@ foreach ($tool in @(@{ name = 'ffmpeg'; id = 'Gyan.FFmpeg' }, @{ name = 'deno'; 
 # ---- the app and its shortcut
 Say (Msg 'Copiando InstaTray…' 'Copying InstaTray…')
 Stop-InstaTray
-# the back starts the window next to itself
-foreach ($file in @($backExe, $windowExe, $iconFile)) {
+# the back starts the window next to itself; the uninstaller stays with them (the zip is usually gone by the day
+# it is wanted)
+foreach ($file in @($backExe, $windowExe, $iconFile, $uninstaller)) {
     Copy-Item (Join-Path $here $file) $app -Force
 }
 # One-time cleanup from 2026-12-26: what older versions left, the Java window and the Java the back started it with
@@ -108,6 +109,9 @@ $shell = New-Object -ComObject WScript.Shell
 function Make-Shortcut($path) {
     $s = $shell.CreateShortcut($path)
     $s.TargetPath = $exe
+    # CreateShortcut opens a shortcut that is already there: the Java version's had "-jar …InstaTray.jar", which
+    # stayed and made Ajustes say the login entry opened another copy
+    $s.Arguments = ''
     $s.WorkingDirectory = $app
     $s.IconLocation = Join-Path $app $iconFile
     $s.Description = Msg 'InstaTray: descarga los videos que copias' 'InstaTray: downloads the videos you copy'

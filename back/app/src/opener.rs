@@ -2,7 +2,6 @@
 //! (Port of Opener.java.)
 
 use crate::platform::{self, shell_open};
-use crate::proc;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -20,7 +19,7 @@ pub fn forget_playable(video: &Path) {
 
 /// Shows the file selected in Finder / Explorer.
 pub fn reveal(file: &Path) {
-    proc::start(&platform::reveal_command(platform::WINDOWS, &file.to_string_lossy()), &[]);
+    platform::reveal(&file.to_string_lossy());
 }
 
 /// A file path or a web address. On macOS a file goes through `playable_path`, off the calling thread.

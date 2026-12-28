@@ -785,7 +785,7 @@ impl Downloads {
         if ids.is_empty() {
             return;
         }
-        let q = view::question(lang::f(question, &[&ids.len()]), "", detail.map(t).unwrap_or_default());
+        let q = view::question(lang::f(question, &[&ids.len()]), "", detail.map_or_else(String::new, t));
         self.sheet.ask(&self.ui, q, true, on_yes(move |d: &Downloads| d.remote.remove_finished(&ids)));
     }
 
@@ -863,7 +863,7 @@ fn row_data(
         picture: picture.unwrap_or_default(),
         bar: view::bar_mode(j),
         fraction: j.percent.max(0) as f32 / 100.0,
-        primary_label: primary.map(Action::text).unwrap_or_default().into(),
+        primary_label: primary.map_or_else(String::new, Action::text).into(),
         primary_glyph: primary.map_or(GlyphKind::None, Action::glyph),
         has_primary: primary.is_some(),
         secondary_label: secondary.text().into(),
@@ -904,7 +904,7 @@ fn count_menu<T: PartialEq + Clone>(
 
 fn site_menu(chosen: Option<Site>, found: &[(Site, usize)]) -> (Vec<Option<Site>>, Vec<MenuEntry>, String) {
     let found: Vec<(Option<Site>, usize)> = found.iter().map(|(s, n)| (Some(*s), *n)).collect();
-    count_menu(&None, &t("Todos los sitios"), &chosen, &found, |s| s.map(names::display).unwrap_or_default())
+    count_menu(&None, &t("Todos los sitios"), &chosen, &found, |s| s.map_or_else(String::new, names::display))
 }
 
 fn author_menu(chosen: &str, found: &[(String, usize)]) -> (Vec<String>, Vec<MenuEntry>, String) {

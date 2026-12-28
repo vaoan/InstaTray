@@ -76,7 +76,7 @@ impl Mirror {
 
     /// The rows the back's filter keeps, in its order (nothing until it answered one).
     pub fn shown(&self) -> Vec<&Row> {
-        self.filtered.as_ref().map(|f| f.shown.iter().filter_map(|id| self.jobs.get(id)).collect()).unwrap_or_default()
+        self.filtered.as_ref().map_or_else(Vec::new, |f| f.shown.iter().filter_map(|id| self.jobs.get(id)).collect())
     }
 }
 

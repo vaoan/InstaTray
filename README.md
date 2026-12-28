@@ -60,8 +60,9 @@ para instalar). El instalador:
   se abra **al iniciar Windows**; al final la abre. Si había una versión anterior, borra lo que esta ya no usa
   (`InstaTray.jar`, `java.txt`).
 
-Volver a abrir el instalador actualiza todo. **`files\Uninstall InstaTray.cmd`** quita la app, sus herramientas y los
-accesos directos; no toca tus videos.
+Volver a abrir el instalador actualiza todo. **`Uninstall InstaTray.cmd`** quita la app, sus herramientas y los
+accesos directos; no toca tus videos. Está en la carpeta `files` del zip y el instalador deja otra copia junto a la
+app, en `%LOCALAPPDATA%\InstaTray`, por si ya borraste el zip.
 
 **Diferencias con macOS:**
 | | macOS | Windows |
@@ -75,8 +76,14 @@ accesos directos; no toca tus videos.
 | Conectar Pixiv | Terminal | una ventana de consola |
 | Modo oscuro | el de macOS | el de Windows (*Modo de aplicación*) |
 
-La versión de Windows **no se ha probado todavía en un Windows real** (se hizo desde un Mac): las rutas, los
-comandos y los scripts tienen pruebas automáticas, pero si algo falla, mira `%APPDATA%\InstaTray\instatray.log`.
+La versión de Windows **se probó en un Windows 11 real** (28/12/2026): instalar sobre una versión anterior y desde
+cero, desinstalar, el ícono y su menú, la ventana con Ajustes y Acciones, descargas reales de YouTube (bajar,
+cancelar, reintentar, extraer el sonido, borrar), el portapapeles y abrir al iniciar sesión. Esa prueba encontró y
+corrigió cuatro fallos: la interfaz se cerraba sola a los 2 s de abrir el selector de carpeta, *Mostrar en carpeta*
+abría Documentos en vez de la carpeta del video, Ajustes quedaba por debajo de la barra de tareas y, al actualizar
+desde una versión con Java, Ajustes decía que el inicio automático abría "otra copia". Quedan sin probar en Windows:
+los sitios de gallery-dl, *cualquier sitio*, Pixiv y el uso con varias pantallas. Si algo falla, mira
+`%APPDATA%\InstaTray\instatray.log`.
 
 ## Ícono
 

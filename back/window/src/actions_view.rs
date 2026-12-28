@@ -117,7 +117,7 @@ pub fn redownload_reason(i: Option<&Inspection>, finished: bool) -> String {
 /// The grey line under "Extraer sonido": what it does, then what it did.
 pub fn sound_text(r: Option<&AudioResult>) -> String {
     let Some(r) = r else { return t("Guarda solo el sonido junto al video, con la calidad con que se bajó.") };
-    let name = names::keep_end(&r.file.as_deref().map(names::file_name).unwrap_or_default(), SOUND_NAME_CHARS);
+    let name = names::keep_end(&r.file.as_deref().map_or_else(String::new, names::file_name), SOUND_NAME_CHARS);
     match r.outcome {
         AudioOutcome::SAVED if r.encoder == "copy" => {
             lang::f("Guardado %s: %s tal como se bajó, sin recomprimir.", &[&name, &r.codec.to_uppercase()])

@@ -72,7 +72,7 @@ fn windows_list_command() -> Vec<String> {
 fn windows_create_command() -> Vec<String> {
     powershell(
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path \
-         ([Environment]::GetFolderPath('Startup')) 'InstaTray.lnk')); $s.TargetPath = $env:IT_EXE; \
+         ([Environment]::GetFolderPath('Startup')) 'InstaTray.lnk')); $s.TargetPath = $env:IT_EXE; $s.Arguments = ''; \
          $s.WorkingDirectory = (Split-Path $env:IT_EXE); \
          if (Test-Path $env:IT_ICO) { $s.IconLocation = $env:IT_ICO }; $s.Save()",
     )
@@ -140,7 +140,13 @@ fn app_of(file: &Path) -> Option<PathBuf> {
 
 /// What to show of an entry: the exe, jar (or .app) it opens.
 fn target(command: &str) -> String {
+    const EXE: &str = "instatray.exe";
     static R: OnceLock<Regex> = OnceLock::new();
+    // the program is InstaTray itself: what follows are only arguments (2.0.0's installer left the Java version's
+    // "-jar …InstaTray.jar" in the shortcut it rewrote, and the entry was read as another copy's)
+    if let Some(i) = command.to_ascii_lowercase().find(EXE) {
+        return command[..i + EXE.len()].trim_start_matches('"').trim().to_string();
+    }
     let r = R.get_or_init(|| Regex::new(r#"(?i)([^"]*instatray\.(?:jar|exe))"#).unwrap());
     let Some(found) = r.captures_iter(command).last().map(|c| c[1].trim().to_string()) else {
         return command.to_string();
@@ -193,7 +199,7 @@ fn agent_file() -> PathBuf {
 
 fn entries() -> Vec<Entry> {
     if platform::WINDOWS {
-        return proc::run(&windows_list_command(), &[]).map(|o| parse_windows(&o.text)).unwrap_or_default();
+        return proc::run(&windows_list_command(), &[]).map_or_else(|_| Vec::new(), |o| parse_windows(&o.text));
     }
     let agent = agent_file();
     let Ok(text) = std::fs::read_to_string(&agent) else { return Vec::new() };
@@ -249,6 +255,11 @@ mod tests {
         assert_eq!(status(&e, Some("c:/new/InstaTray.exe"), true).state, State::OTHER);
         assert_eq!(status(&e[1..], Some("c:/new/InstaTray.exe"), true).state, State::ON);
         assert_eq!(status(&[], Some("x"), true).state, State::OFF);
+        // a shortcut to this copy that kept an older one's arguments is still this copy's
+        let kept =
+            parse_windows("lnk\tC:\\S\\InstaTray.lnk\tC:\\New\\InstaTray.exe -jar \"C:\\New\\InstaTray.jar\"\r\n");
+        assert_eq!(target(&kept[0].command), "C:\\New\\InstaTray.exe");
+        assert_eq!(status(&kept, Some("C:\\New\\InstaTray.exe"), true).state, State::ON);
         assert_eq!(status(&e, None, true).state, State::UNAVAILABLE);
         assert!(windows_create_command().last().unwrap().len() > 100);
         let encoded = crate::b64::decode(windows_list_command().last().unwrap());

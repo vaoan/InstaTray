@@ -227,7 +227,7 @@ impl Actions {
         let (name, id) = {
             let st = self.st.borrow();
             let Some(i) = st.shown.as_ref().filter(|i| av::can_redownload(i)) else { return };
-            (i.file.as_deref().map(names::file_name).unwrap_or_default(), st.job.id)
+            (i.file.as_deref().map_or_else(String::new, names::file_name), st.job.id)
         };
         let question = view::question(
             t("¿Borrar el archivo y volver a bajarlo?"),

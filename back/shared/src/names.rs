@@ -60,7 +60,7 @@ pub fn keep_end(s: &str, max: usize) -> String {
 
 /// A path's file name as text, "" without one.
 pub fn file_name(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
 /// "~/Documents/Videos" -> "Documentos/Videos" (Finder's name for Documents in the current language).

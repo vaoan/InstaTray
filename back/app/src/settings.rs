@@ -31,7 +31,7 @@ pub fn load() -> Props {
 }
 
 fn load_from(path: &Path) -> Props {
-    std::fs::read(path).map(|b| parse(&String::from_utf8_lossy(&b))).unwrap_or_default()
+    std::fs::read(path).map_or_else(|_| Props::default(), |b| parse(&String::from_utf8_lossy(&b)))
 }
 
 /// value None: the setting is removed.

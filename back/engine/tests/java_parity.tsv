@@ -1137,6 +1137,9 @@ classify	RVJST1I6IEhUVFAgRXJyb3IgNDA0	RU1CRUQgMQ==	=	outcome=FAILED_PERMANENT re
 classify	RVJST1I6IFt5b3V0dWJlXSB4OiBIVFRQIEVycm9yIDQwNDogTm90IEZvdW5k	WU9VVFVCRSAx	=	outcome=FAILED_PERMANENT reason=Not found, removed or private
 classify	RVJST1I6IE5vdEZvdW5k	WCAx	=	outcome=FAILED_PERMANENT reason=Not found, removed or private
 classify	RVJST1I6IHRoaW5nIG5vdCBmb3VuZA==	T1RIRVIgMQ==	=	outcome=FAILED_PERMANENT reason=Not found, removed or private
+classify	RVJST1I6IFt5b3V0dWJlXSB4OiBUaGlzIHZpZGVvIGlzIHVuYXZhaWxhYmxl	WU9VVFVCRSAx	=	outcome=FAILED_PERMANENT reason=Not found, removed or private
+classify	RVJST1I6IFt5b3V0dWJlXSB4OiBWaWRlbyB1bmF2YWlsYWJsZS4gVGhpcyB2aWRlbyBoYXMgYmVlbiByZW1vdmVkIGJ5IHRoZSB1cGxvYWRlcg==	WU9VVFVCRSAx	=	outcome=FAILED_PERMANENT reason=Not found, removed or private
+classify	RVJST1I6IFt5b3V0dWJlXSB4OiBUaGlzIHZpZGVvIGlzIG5vIGxvbmdlciBhdmFpbGFibGUgYmVjYXVzZSB0aGUgYWNjb3VudCB3YXMgY2xvc2Vk	WU9VVFVCRSAx	=	outcome=FAILED_PERMANENT reason=Not found, removed or private
 classify	W2Rvd25sb2FkXSBkb25l	WU9VVFVCRSAw	=	outcome=FAILED_PERMANENT reason=It is a live stream: not recorded
 classify	RVJST1I6IGlzX2xpdmU=	VFdJVENIIDE=	=	outcome=FAILED_PERMANENT reason=It is a live stream: not recorded
 classify	RVJST1I6IFRoZXJlIGlzIG5vIHZpZGVvIGluIHRoaXMgcG9zdA==	WCAx	=	outcome=FAILED_PERMANENT reason=The post has no video

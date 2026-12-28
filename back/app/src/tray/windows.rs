@@ -1,7 +1,7 @@
 //! Windows: the notification-area icon (`Shell_NotifyIconW`) on a hidden top-level window, its popup menu, the
 //! balloon notifications and the clipboard. The message loop runs on the main thread; other threads post work to
-//! it (`WM_APP_RUN`), since icons and menus belong to the thread that made the window. Untested on a real Windows,
-//! like the rest of the Windows half.
+//! it (`WM_APP_RUN`), since icons and menus belong to the thread that made the window. Tried on a real Windows 11
+//! (2026-12-28): icon, tooltip, menu, double-click, clipboard.
 
 use super::{Backend, Clipboard, Events, Line};
 use crate::platform::{wide, APP_NAME};
@@ -333,15 +333,13 @@ impl Clipboard for WinClipboard {
             return (String::new(), String::new());
         }
         unsafe {
-            let text = read_format(CF_UNICODETEXT)
-                .map(|b| {
-                    let w: Vec<u16> =
-                        b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|&c| c != 0).collect();
-                    String::from_utf16_lossy(&w)
-                })
-                .unwrap_or_default();
+            let text = read_format(CF_UNICODETEXT).map_or_else(String::new, |b| {
+                let w: Vec<u16> =
+                    b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|&c| c != 0).collect();
+                String::from_utf16_lossy(&w)
+            });
             let fmt = RegisterClipboardFormatW(wide("HTML Format").as_ptr());
-            let html = read_format(fmt).map(|b| html_of(&String::from_utf8_lossy(&b))).unwrap_or_default();
+            let html = read_format(fmt).map_or_else(String::new, |b| html_of(&String::from_utf8_lossy(&b)));
             CloseClipboard();
             (text, html)
         }

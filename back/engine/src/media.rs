@@ -96,7 +96,7 @@ pub(crate) fn video_height(file: &Path, ffmpeg: Option<&str>, cancel: &Cancel) -
 
 /// See `fetch::ffprobe_for`.
 pub(crate) fn ffprobe_for(ffmpeg: &Path) -> PathBuf {
-    let name = ffmpeg.file_name().map(|n| n.to_string_lossy().replace("ffmpeg", "ffprobe")).unwrap_or_default();
+    let name = ffmpeg.file_name().map_or_else(String::new, |n| n.to_string_lossy().replace("ffmpeg", "ffprobe"));
     ffmpeg.with_file_name(name)
 }
 

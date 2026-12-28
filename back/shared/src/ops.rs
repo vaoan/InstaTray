@@ -58,7 +58,8 @@ mod tests {
 
     /// The ops PROTOCOL.md's table names: the backquoted names in the first column of each row.
     fn documented() -> BTreeSet<String> {
-        let doc = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../PROTOCOL.md"));
+        // a Windows checkout may hold it with CR-LF line ends
+        let doc = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../PROTOCOL.md")).replace("\r\n", "\n");
         let table = &doc[doc.find("| op |").unwrap()..];
         let table = &table[..table.find("\n\n").unwrap()];
         table

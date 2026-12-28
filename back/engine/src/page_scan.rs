@@ -144,7 +144,7 @@ pub(crate) fn of(html: &str) -> PageVideos {
     let json = text.replace("&quot;", "\"").replace("&#34;", "\"");
     let mut scan = PageScan::default();
     each(&HTML_TAG, &text, |m| {
-        let tag = m.get(1).map(|g| g.as_str().to_lowercase()).unwrap_or_default();
+        let tag = m.get(1).map_or_else(String::new, |g| g.as_str().to_lowercase());
         let attrs = attributes(m.get(2).map_or("", |g| g.as_str()));
         scan.tag(&tag, &attrs);
     });
@@ -210,7 +210,7 @@ impl PageScan {
         let Some(content) = a.get("content").cloned() else {
             return;
         };
-        let prop = a.get("property").or_else(|| a.get("name")).map(|p| p.to_lowercase()).unwrap_or_default();
+        let prop = a.get("property").or_else(|| a.get("name")).map_or_else(String::new, |p| p.to_lowercase());
         if prop == "og:url" && self.page.is_none() {
             self.page = Some(content);
         } else if OG_VIDEO.is_match(&prop) {
@@ -225,7 +225,7 @@ impl PageScan {
             self.quality_lists.push(Vec::new());
             self.video_sources = Some(self.quality_lists.len() - 1);
         }
-        let kind = a.get("type").map(|t| t.to_lowercase()).unwrap_or_default();
+        let kind = a.get("type").map_or_else(String::new, |t| t.to_lowercase());
         if kind.starts_with("audio/") || kind.starts_with("image/") {
             return;
         }
@@ -245,7 +245,7 @@ impl PageScan {
         for pa in PLYR_ATTRS.captures_iter(element) {
             a.insert(pa[1].to_lowercase(), pa[2].to_string());
         }
-        let provider = a.get("provider").map(|p| p.to_lowercase()).unwrap_or_default();
+        let provider = a.get("provider").map_or_else(String::new, |p| p.to_lowercase());
         let Some(id) = a.get("embed-id").cloned() else { return };
         if FULL_URL.is_match(&id) {
             self.player(id);
