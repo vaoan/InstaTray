@@ -10,6 +10,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /** Questions about a video that need a tool but download nothing, and the conversion to mp4. */
 final class Media {
@@ -17,13 +20,20 @@ final class Media {
     }
 
     /** How long {@link #plannedHeight} waits when the request has no limit. */
-    static final Duration PLANNED_HEIGHT_LIMIT = Duration.ofSeconds(60);
+    private static final Duration PLANNED_HEIGHT_LIMIT = Duration.ofSeconds(60);
     /** How long {@link #details} and {@link #publishedDate} wait when the request has no limit. */
-    static final Duration DETAILS_LIMIT = Duration.ofSeconds(45);
+    private static final Duration DETAILS_LIMIT = Duration.ofSeconds(45);
     /** How long ffprobe may take to read a file's height. */
-    static final Duration FFPROBE_LIMIT = Duration.ofSeconds(20);
-    /** How long a finished command's output may still take to be read to its end. */
+    private static final Duration FFPROBE_LIMIT = Duration.ofSeconds(20);
+    /**
+     * How long a finished command's output may still take to be read to its end: a child it left running may hold the
+     * pipe open long after it exited (Rust: media.rs OUTPUT_DRAIN, the same).
+     */
     private static final long OUTPUT_DRAIN_MS = 2000;
+    /** A line that is a whole number ("720"). */
+    private static final Pattern NUMBER = Pattern.compile("\\d{1,5}");
+    /** A file name's extension, with its dot. */
+    private static final Pattern EXTENSION = Pattern.compile("\\.[A-Za-z0-9]+$");
 
     /** See {@link Fetch#plannedHeight}. */
     static int plannedHeight(Fetch.Request r, Tools tools) throws InterruptedException {
@@ -48,12 +58,13 @@ final class Media {
         int tab = line.indexOf('\t');
         if (tab < 0) return null;
         String date = line.substring(0, tab).strip();
-        if (Fetch.uploadDate(date) == null && !date.equals("NA")) return null;
-        return new Fetch.Details(Fetch.uploadDate(date), Fetch.author(line.substring(tab + 1)));
+        String published = Fetch.uploadDate(date);
+        if (published == null && !date.equals("NA")) return null;
+        return new Fetch.Details(published, Fetch.author(line.substring(tab + 1)));
     }
 
     /** The answer read from the last line that gives one (null for the others), or null when none does. */
-    private static <T> T lastAnswer(String output, java.util.function.Function<String, T> read) {
+    private static <T> T lastAnswer(String output, Function<String, T> read) {
         T found = null;
         for (String line : output.split("\\R")) {
             T t = read.apply(line);
@@ -75,7 +86,7 @@ final class Media {
             throws InterruptedException {
         if (r.link().site().engine() == Engine.GALLERY_DL || tools.ytDlp() == null) return null;
         try (CookieCopy cookies = CookieCopy.of(r)) {
-            ProcessBuilder pb = new ProcessBuilder(question.command(r, tools, cookies.file())).redirectErrorStream(true);
+            ProcessBuilder pb = Processes.builder(question.command(r, tools, cookies.file())).redirectErrorStream(true);
             pb.environment().putAll(tools.environment());
             return runQuietly(pb, r.limit() == null ? defaultLimit : r.limit());
         } catch (IOException e) {
@@ -89,9 +100,9 @@ final class Media {
         Path ffprobe = ffprobeFor(Path.of(ffmpeg));
         if (!Files.isExecutable(ffprobe)) return 0;
         try {
-            return lastNumber(runQuietly(new ProcessBuilder(ffprobe.toString(), "-v", "error", "-select_streams", "v:0",
-                    "-show_entries", "stream=height", "-of", "csv=p=0", file.toString()).redirectErrorStream(true),
-                    FFPROBE_LIMIT));
+            List<String> cmd = List.of(ffprobe.toString(), "-v", "error", "-select_streams", "v:0",
+                    "-show_entries", "stream=height", "-of", "csv=p=0", file.toString());
+            return lastNumber(runQuietly(Processes.builder(cmd).redirectErrorStream(true), FFPROBE_LIMIT));
         } catch (IOException e) {
             return 0;
         }
@@ -108,7 +119,8 @@ final class Media {
         Process p = pb.start();
         StringBuilder out = new StringBuilder();
         Thread reader = new Thread(() -> {
-            try (BufferedReader in = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+            try (BufferedReader in =
+                         new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = in.readLine()) != null) {
                     synchronized (out) {
@@ -121,7 +133,7 @@ final class Media {
         reader.setDaemon(true);
         reader.start();
         try {
-            if (!p.waitFor(limit.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            if (!p.waitFor(limit.toMillis(), TimeUnit.MILLISECONDS)) {
                 Processes.killAndWait(p);
                 return "";
             }
@@ -137,7 +149,8 @@ final class Media {
 
     /** The last line that is a whole number ("720"), 0 when none ("NA", errors). */
     static int lastNumber(String output) {
-        Integer n = lastAnswer(output, line -> line.trim().matches("\\d{1,5}") ? Integer.valueOf(line.trim()) : null);
+        Integer n = lastAnswer(output,
+                line -> NUMBER.matcher(line.trim()).matches() ? Integer.valueOf(line.trim()) : null);
         return n == null ? 0 : n;
     }
 
@@ -145,11 +158,11 @@ final class Media {
     static Path toPlayableMp4(Path file, String ffmpeg) throws IOException {
         String name = file.toString();
         if (name.toLowerCase(Locale.ROOT).endsWith(".mp4") || ffmpeg == null) return file;
-        Path out = Path.of(name.replaceFirst("\\.[A-Za-z0-9]+$", "") + ".mp4");
+        Path out = Path.of(EXTENSION.matcher(name).replaceFirst("") + ".mp4");
         List<String> cmd = List.of(ffmpeg, "-y", "-loglevel", "error", "-i", name,
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
                 "-c:a", "aac", "-movflags", "+faststart", out.toString());
-        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        Process p = Processes.builder(cmd).redirectErrorStream(true).start();
         // read on its own thread, so that this one waits where an interrupt (the cancel) reaches it
         byte[][] output = {new byte[0]};
         Thread reader = new Thread(() -> {

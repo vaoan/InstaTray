@@ -15,11 +15,11 @@
 
 use instatray::backlink::{Back, BackLink};
 use instatray::channel::{self, Handoff};
-use instatray::hosts::{ActionsHost, IntakeHost, Many, Once, QueueHost, SetupHost};
+use instatray::hosts::{ActionsHost, IntakeHost, Many, QueueHost, QueueStatus, Reply, SetupHost};
 use instatray::job::{Job, JobRef, Notice, Status};
 use instatray::ops::Event;
 use instatray::prefs::{key, Prefs};
-use instatray::queue::reason_text;
+use instatray::queue::reason_message;
 use instatray::replies::{
     AudioOutcome, AudioResult, AutostartState, AutostartStatus, CookieRow, Freed, Inspection, Residue, THUMB_H, THUMB_W,
 };
@@ -28,6 +28,7 @@ use instatray_engine::{fetch, Link, Quality, Site};
 use std::io::BufReader;
 use std::net::TcpStream;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -35,7 +36,7 @@ struct Fake {
     queue: Mutex<Vec<JobRef>>,
     finished: Mutex<Vec<JobRef>>,
     calls: Mutex<Vec<String>>,
-    paused: Mutex<bool>,
+    paused: AtomicBool,
     /// What "Descargar" finds on the clipboard (`clip TEXT`).
     clip: Mutex<String>,
 }
@@ -56,15 +57,21 @@ fn job(site: Site, key: &str, at: i64, status: Status, title: &str) -> JobRef {
     j
 }
 
+impl QueueStatus for Fake {
+    fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+    fn tools_busy(&self) -> bool {
+        false
+    }
+}
+
 impl QueueHost for Fake {
     fn queue_snapshot(&self) -> Vec<JobRef> {
         self.queue.lock().unwrap().clone()
     }
     fn finished_snapshot(&self) -> Vec<JobRef> {
         self.finished.lock().unwrap().clone()
-    }
-    fn tools_busy(&self) -> bool {
-        false
     }
     fn to_top(&self, job: &JobRef) {
         self.call(format!("top {}", job.link.key));
@@ -82,11 +89,8 @@ impl QueueHost for Fake {
             }
         }
     }
-    fn is_paused(&self) -> bool {
-        *self.paused.lock().unwrap()
-    }
     fn set_paused(&self, on: bool) {
-        *self.paused.lock().unwrap() = on;
+        self.paused.store(on, Ordering::Relaxed);
         self.call(format!("paused {on}"));
     }
     fn check_files(&self) {}
@@ -131,7 +135,7 @@ impl ActionsHost for Fake {
             original: false,
         });
     }
-    fn extract_audio(&self, _: &JobRef, answer: Once<AudioResult>) {
+    fn extract_audio(&self, _: &JobRef, answer: Reply<AudioResult>) {
         answer(AudioResult {
             outcome: AudioOutcome::SAVED,
             file: Some("/tmp/a.m4a".into()),
@@ -141,7 +145,7 @@ impl ActionsHost for Fake {
         });
     }
     /// A finished row's picture: its site's tile, cut to a thumbnail; nothing for the others.
-    fn thumbnail(&self, job: &JobRef, answer: Once<Option<Vec<u8>>>) {
+    fn thumbnail(&self, job: &JobRef, answer: Reply<Option<Vec<u8>>>) {
         self.call(format!("thumbnail {}", job.link.key));
         let done = job.status() == Status::DONE;
         let tile = instatray_icon::render(
@@ -155,7 +159,7 @@ impl ActionsHost for Fake {
 }
 
 impl SetupHost for Fake {
-    fn cookie_rows(&self, answer: Once<Vec<CookieRow>>) {
+    fn cookie_rows(&self, answer: Reply<Vec<CookieRow>>) {
         let row = |site, file: Option<&str>, chosen, on| CookieRow { site, file: file.map(PathBuf::from), chosen, on };
         answer(vec![
             row(Site::INSTAGRAM, Some("/tmp/www.instagram.com_cookies.txt"), false, true),
@@ -164,20 +168,24 @@ impl SetupHost for Fake {
             row(Site::X, None, false, true),
         ]);
     }
-    fn find_residue(&self, answer: Once<Residue>) {
+    fn find_residue(&self, answer: Reply<Residue>) {
         answer(Residue { files: vec![], bytes: 0, folder_unreadable: false });
     }
-    fn delete_residue(&self, _: Vec<PathBuf>, _: Once<Freed>) {}
-    fn autostart(&self, answer: Once<AutostartStatus>) {
+    /// Nothing is deleted: the files count as freed (none were listed anyway).
+    fn delete_residue(&self, files: Vec<PathBuf>, answer: Reply<Freed>) {
+        self.call(format!("deleteResidue {}", files.len()));
+        answer(Freed { count: files.len() as u64, bytes: 0 });
+    }
+    fn autostart(&self, answer: Reply<AutostartStatus>) {
         answer(AutostartStatus::of(AutostartState::ON));
     }
-    fn set_autostart(&self, _: bool, answer: Once<AutostartStatus>) {
+    fn set_autostart(&self, _: bool, answer: Reply<AutostartStatus>) {
         answer(AutostartStatus::of(AutostartState::ON));
     }
-    fn missing_tools(&self) -> Vec<String> {
-        vec![]
+    fn missing_tools(&self, answer: Reply<Vec<String>>) {
+        answer(vec![]);
     }
-    fn install_tools(&self, _: Many<instatray::message::Message>, done: Once<()>) {
+    fn install_tools(&self, _: Many<instatray::message::Message>, done: Reply<()>) {
         done(());
     }
 }
@@ -200,7 +208,6 @@ impl Handoff for Handle {
 }
 
 fn main() {
-    instatray::log::to(None);
     let port: u16 = std::env::args().nth(1).and_then(|p| p.parse().ok()).unwrap_or(0);
     let fake = Arc::new(Fake::default());
     let now = time::now_ms();
@@ -220,14 +227,14 @@ fn main() {
         s.files = vec!["/tmp/baile.mp4".into()];
         s.bytes = 12_582_912;
     }
-    // the failures say what the real back says (queue::reason_text), so they follow the language too
+    // the failures say what the real back says (queue::reason_message), so they follow the language too
     let f1 = job(Site::EMBED, "embed:ejemplo.com:4", now - 20 * 60_000, Status::FAILED, "");
-    f1.state().message = reason_text(fetch::PAGE_ONLY, &f1.link);
+    f1.state().message = reason_message(fetch::PAGE_ONLY, &f1.link);
     f1.state().author = "bailarina_23".into();
     f1.add_output("[generic] Extracting URL: https://embed.ejemplo.com/video/123");
     f1.add_output("ERROR: HTTP Error 403: Forbidden");
     let f2 = job(Site::INSTAGRAM, "ig:5", now - 60 * 60_000, Status::FAILED, &"Un título larguísimo ".repeat(15));
-    f2.state().message = reason_text(fetch::LOGIN_NEEDED, &f2.link);
+    f2.state().message = reason_message(fetch::LOGIN_NEEDED, &f2.link);
     *fake.finished.lock().unwrap() = vec![done, f1, f2];
 
     let mut start = instatray::prefs::Props::new();

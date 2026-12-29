@@ -1,11 +1,12 @@
 //! What a download is made of, for both sides: its status, the state that changes while it lives (`JobState`), the
 //! row the channel carries (`Row`); plus what the window's list is made of: Filter (the chips), Notice (links the
-//! watcher skipped), `ALREADY_THERE`. (Port of Job.java and JobView.java.) The back's live job (its worker's
-//! part, the tool output) is the app's job.rs; jobs.tsv, the saved list, its jobline.rs.
+//! watcher skipped), the messages both read (`ALREADY_THERE`, `COOKIES_NEEDED`), `keeps_originals`, `NOT_SAID`.
+//! The back's live job (its worker's part, the tool output) is the app's job.rs; jobs.tsv, the saved list, its
+//! jobline.rs.
 
 use crate::lang::{self, t};
 use crate::message::Message;
-use instatray_engine::Link;
+use instatray_engine::{Engine, Link, Site};
 use std::ops::{Deref, DerefMut};
 
 channel_enum! {
@@ -63,13 +64,25 @@ pub const ALREADY_THERE: &str = lang::key("Ya estaba en la carpeta");
 /// Job.message (its template) of a failure the site's cookies would fix: the window's blue button opens Ajustes →
 /// Cookies for it.
 pub const COOKIES_NEEDED: &str = lang::key("%s pide sesión: exporta cookies nuevas de %s a Descargas");
+/// A failure only the user can fix, said by the back, read by the window (its "what to do" and the alert over the
+/// list): a tool is missing (`%s`: its name).
+pub const TOOL_MISSING: &str = lang::key("Falta %s: pulsa «Instalar o actualizar» en Ajustes y reintenta");
+/// yt-dlp lacks its YouTube component.
+pub const YOUTUBE_PART_MISSING: &str =
+    lang::key("A yt-dlp le falta su componente para YouTube: pulsa «Instalar o actualizar» en Ajustes y reintenta");
+/// Pixiv wants the account connected once.
+pub const PIXIV_CONNECT: &str =
+    lang::key("Pixiv pide conectar tu cuenta (solo una vez): sigue los pasos en la Terminal y reintenta");
+pub const DISK_FULL: &str = lang::key("El disco está lleno: libera espacio y reintenta");
 
-impl JobState {
-    /// Failed because the site wants a session: new cookies, then a retry.
-    pub fn needs_cookies(&self) -> bool {
-        self.status == Status::FAILED && self.message.template == COOKIES_NEEDED
-    }
+/// gallery-dl sites save the site's original files: no quality cap (Ajustes → Calidad leaves them out), nothing to
+/// ask the site before downloading (planned height, date, author).
+pub fn keeps_originals(site: Site) -> bool {
+    site.engine() == Engine::GALLERY_DL
 }
+
+/// Job.published / Job.author when the site doesn't say (or can't be asked: gallery-dl); "" = not known yet.
+pub const NOT_SAID: &str = "-";
 
 /// What changes while a job lives (the window's copy of a row holds one too, read from the channel).
 #[derive(Clone, Debug, PartialEq)]
@@ -86,9 +99,9 @@ pub struct JobState {
     pub attempt: u32,
     /// Video title (or file name): tray tooltip while downloading, and the row title in the window.
     pub title: String,
-    /// When the site published the video, "YYYYMMDD"; "" not known yet, "-" the site doesn't say.
+    /// When the site published the video, "YYYYMMDD"; "" not known yet, [`NOT_SAID`] the site doesn't say.
     pub published: String,
-    /// Who posted the video; "" not known yet, "-" the site doesn't say (or it can't be asked: gallery-dl).
+    /// Who posted the video; "" not known yet, [`NOT_SAID`] the site doesn't say.
     pub author: String,
     pub speed: String,
     pub eta: String,
@@ -127,13 +140,13 @@ impl JobState {
         matches!(self.status, Status::DONE | Status::FAILED | Status::CANCELLED)
     }
 
-    /// A real publication date (not "" nor "-").
+    /// A real publication date (not "" nor [`NOT_SAID`]).
     pub fn has_published(&self) -> bool {
         crate::time::parse_yyyymmdd(&self.published).is_some()
     }
 
     pub fn has_author(&self) -> bool {
-        !self.author.is_empty() && self.author != "-"
+        !self.author.is_empty() && self.author != NOT_SAID
     }
 
     /// "45% · 2.1 MB/s · quedan 0:12" ("preparando…" before the first percentage): a download's progress in the

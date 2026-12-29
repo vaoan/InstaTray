@@ -8,12 +8,13 @@ use crate::downloads::{self, Downloads};
 use crate::frame::Frame;
 use crate::remote::Remote;
 use crate::settings::{self, Settings};
+use crate::SettingsTab;
 use instatray_engine::{Link, Quality, Site};
 use instatray_shared::job::{Filter, JobState, Notice, NoticeKind, Row, Status, COOKIES_NEEDED};
 use instatray_shared::lang;
 use instatray_shared::message::Message;
 use instatray_shared::ops::Op;
-use instatray_shared::prefs::Thumbnails;
+use instatray_shared::prefs::{Appearance, Thumbnails};
 use instatray_shared::query::{self, Request};
 use instatray_shared::replies::{AudioOutcome, AudioResult, CookieRow, Inspection, Residue};
 use instatray_shared::replies::{AutostartState, AutostartStatus};
@@ -93,7 +94,7 @@ fn sample(f: &Fixture, now: i64) -> (Vec<Row>, Vec<Row>, HashMap<u64, String>) {
         "[generic] Extracting URL: https://embed.ejemplo.com/video/123\nERROR: HTTP Error 403: Forbidden".to_string();
     let outputs = HashMap::from([(f1.id, output)]);
     let mut f2 = job(Site::INSTAGRAM, "ig:5", now - 60 * 60_000, Status::FAILED, &"Un título larguísimo ".repeat(15));
-    // the back's own reason (queue::reason_text): the row's blue button is then "Ver cookies"
+    // the back's own reason (queue::reason_message): the row's blue button is then "Ver cookies"
     f2.message = Message::new(COOKIES_NEEDED).arg("Instagram").arg("Instagram");
     (vec![dl, waiting], vec![done, f1, f2], outputs)
 }
@@ -120,9 +121,9 @@ pub fn fixture(q: &Request, f: &Fixture) -> (Obj, HashMap<u64, String>) {
         (key::of(key::QUALITY, Site::YOUTUBE), Quality::P720.name().into()),
         (key::WATCHING.into(), f.watching.to_string()),
         (key::DETAILS.into(), f.details.to_string()),
-        (key::APPEARANCE.into(), if f.dark { "dark" } else { "light" }.into()),
+        (key::APPEARANCE.into(), if f.dark { Appearance::Dark } else { Appearance::Light }.name().into()),
         (key::THUMBNAILS.into(), f.thumbnails.name().into()),
-        (key::LANGUAGE.into(), if f.dark { "en" } else { "es" }.into()),
+        (key::LANGUAGE.into(), if f.dark { lang::Choice::En } else { lang::Choice::Es }.name().into()),
         (key::SORT.into(), q.sort.name().into()),
         (key::VIDEOS_DIR.into(), "/Users/me/Documents/Videos".into()),
     ]
@@ -436,7 +437,7 @@ pub fn run(dir: &Path) -> Result<(), String> {
 
 fn render(window: &Rc<MinimalSoftwareWindow>, s: &Shot, out: &Path) -> Result<(), String> {
     let q = Request { status: s.filter, text: s.search.into(), ..Request::default() };
-    crate::look::set_english(s.fixture.dark); // the back writes the summary in its language: the same one
+    crate::look::set_english(s.fixture.dark);
     let (state, outputs) = fixture(&q, &s.fixture);
     let remote = Remote::offline(
         &state,
@@ -452,9 +453,9 @@ fn render(window: &Rc<MinimalSoftwareWindow>, s: &Shot, out: &Path) -> Result<()
     d.ui.set_search_text(s.search.into());
     d.preview(s.filter, s.select);
     // what the back would send for the rows with a file
-    for j in remote.with_mirror(|m| {
-        m.shown().into_iter().filter(|j| crate::view::has_picture(j)).map(|j| j.id).collect::<Vec<_>>()
-    }) {
+    for j in remote
+        .with_mirror(|m| m.shown().into_iter().filter(|j| crate::view::file_there(j)).map(|j| j.id).collect::<Vec<_>>())
+    {
         d.set_picture(j, Some(sample_picture()));
     }
     d.reload();
@@ -470,10 +471,7 @@ fn render(window: &Rc<MinimalSoftwareWindow>, s: &Shot, out: &Path) -> Result<()
         d.ui.open_sheet(crate::view::remove_question(&[&j]), true);
     }
     if let Some((text, nothing)) = s.link {
-        d.ui.set_link_text(text.into());
-        let message = if nothing { lang::t("Ese enlace no tiene un video compatible") } else { String::new() };
-        d.ui.set_link_message(message.into());
-        d.ui.set_link_sheet_open(true);
+        d.show_link_sheet(text, nothing);
     }
     // a moment of the bars' animation, so the shimmer and the sweep show
     d.ui.global::<crate::Anim>().set_shimmer(0.55);
@@ -544,20 +542,58 @@ fn setup_answer(op: Op, leftovers: bool) -> Option<Obj> {
     }
 }
 
-/// (name, page, height cap, the leftovers' question, keys pressed)
-type SettingsShot<'a> = (&'a str, i32, Option<f32>, bool, &'a [Step]);
+/// The height Ajustes and Acciones are laid out in before they are measured (taller than any of them).
+const FORM_LAYOUT_H: u32 = 800;
+
+/// Ajustes or Acciones as `fit()` leaves them: as wide as they ask, as tall as their content (at most `cap`), after
+/// `before` (what the shot presses) and `keys`.
+fn draw_form<C: Frame>(
+    window: &Rc<MinimalSoftwareWindow>,
+    ui: &C,
+    cap: Option<f32>,
+    before: impl FnOnce(),
+    keys: &[Step],
+    out: &Path,
+) -> Result<(), String> {
+    let w = ui.state().get_fit_width() as u32;
+    window.set_size(PhysicalSize::new(w * 2, FORM_LAYOUT_H * 2));
+    if let Some(cap) = cap {
+        ui.state().set_height_cap(cap);
+    }
+    before();
+    let h = ui.state().get_fit_height().min(cap.unwrap_or(f32::MAX)).ceil() as u32;
+    window.set_size(PhysicalSize::new(w * 2, h * 2));
+    play(window, keys);
+    draw(window, w, h, out)
+}
+
+/// One picture of Ajustes.
+struct SettingsShot {
+    name: &'static str,
+    tab: SettingsTab,
+    /// The window's height cap (the screen's), None for none.
+    cap: Option<f32>,
+    /// "Limpiar residuos" pressed: its question shows.
+    leftovers: bool,
+    keys: &'static [Step],
+}
 
 fn settings_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> Result<(), String> {
-    let shots: [SettingsShot; 7] = [
-        ("settings", 0, None, false, &[]),
-        ("settings-short", 0, Some(480.0), false, &[]),
-        ("settings-quality", 1, None, false, &[]),
-        ("settings-cookies", 2, None, false, &[]),
-        ("settings-confirm", 0, Some(560.0), true, &[]),
-        ("settings-keys", 0, Some(480.0), false, &[Step::Key(TAB, 3), Step::Key(' ', 1), Step::Key(DOWN, 1)]),
-        ("settings-keys-scrolled", 0, Some(480.0), false, &[Step::Key(TAB, 9)]),
+    let shot = |name, tab, cap| SettingsShot { name, tab, cap, leftovers: false, keys: &[] };
+    let general = SettingsTab::General;
+    let shots = [
+        shot("settings", general, None),
+        shot("settings-short", general, Some(480.0)),
+        shot("settings-quality", SettingsTab::Quality, None),
+        shot("settings-cookies", SettingsTab::Cookies, None),
+        SettingsShot { leftovers: true, ..shot("settings-confirm", general, Some(560.0)) },
+        SettingsShot {
+            keys: &[Step::Key(TAB, 3), Step::Key(' ', 1), Step::Key(DOWN, 1)],
+            ..shot("settings-keys", general, Some(480.0))
+        },
+        SettingsShot { keys: &[Step::Key(TAB, 9)], ..shot("settings-keys-scrolled", general, Some(480.0)) },
     ];
-    for (name, page, cap, leftovers, keys) in shots {
+    for SettingsShot { name, tab, cap, leftovers, keys } in shots {
         let file = format!("{name}-{}.png", theme_name(dark));
         if !wanted(&file) {
             continue;
@@ -569,25 +605,32 @@ fn settings_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) ->
         let sites = vec![Site::INSTAGRAM, Site::YOUTUBE, Site::TIKTOK, Site::TWITCH];
         let s = Settings::new(&remote, sites, Rc::new(|| {})).map_err(|e| e.to_string())?;
         s.open();
-        s.ui.set_page(page);
-        let w = s.ui.state().get_fit_width() as u32;
-        window.set_size(PhysicalSize::new(w * 2, 800 * 2));
-        if let Some(cap) = cap {
-            s.ui.state().set_height_cap(cap);
-        }
-        if leftovers {
-            s.ui.invoke_clean();
-        }
-        // the window as fit() leaves it: the General tab's height, capped
-        let h = s.ui.state().get_fit_height().min(cap.unwrap_or(f32::MAX)).ceil() as u32;
-        window.set_size(PhysicalSize::new(w * 2, h * 2));
-        play(window, keys);
-        draw(window, w, h, &dir.join(file))?;
+        s.show_tab(Some(tab));
+        // fit() sizes it by the General tab's height
+        let press = || {
+            if leftovers {
+                s.ui.invoke_clean();
+            }
+        };
+        draw_form(window, &s.ui, cap, press, keys, &dir.join(file))?;
         let _ = s.ui.hide();
         drop(s);
         settings::forget();
     }
     Ok(())
+}
+
+/// One picture of Acciones: its file name, what "inspect" answers, and what happens before it is drawn.
+struct ActionsShot {
+    name: &'static str,
+    answer: Inspection,
+    /// "Extraer" pressed first.
+    extract: bool,
+    /// "Borrar archivo" pressed first (its question shows).
+    delete: bool,
+    /// The download failed for want of a session (the "Problema" card).
+    login: bool,
+    keys: &'static [Step],
 }
 
 /// A downloaded Twitch video, and what "inspect" answers about it.
@@ -609,15 +652,16 @@ fn actions_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> 
         encoder: "copy".into(),
         tried: 1,
     };
-    // (name, the answer, extract first, ask about deleting the file)
-    let shots: [(&str, Inspection, bool, bool, &[Step]); 5] = [
-        ("actions", ins(true, 1080, 720), false, false, &[]),
-        ("actions-same", ins(true, 720, 720), true, false, &[]),
-        ("actions-missing", ins(false, 1080, 720), false, false, &[]),
-        ("actions-confirm", ins(true, 1080, 720), false, true, &[]),
-        ("actions-keys", ins(true, 1080, 720), false, false, &[Step::Key(TAB, 3)]),
+    let shot = |name, answer| ActionsShot { name, answer, extract: false, delete: false, login: false, keys: &[] };
+    let shots = [
+        shot("actions", ins(true, 1080, 720)),
+        ActionsShot { extract: true, ..shot("actions-same", ins(true, 720, 720)) },
+        shot("actions-missing", ins(false, 1080, 720)),
+        ActionsShot { delete: true, ..shot("actions-confirm", ins(true, 1080, 720)) },
+        ActionsShot { keys: &[Step::Key(TAB, 3)], ..shot("actions-keys", ins(true, 1080, 720)) },
+        ActionsShot { login: true, ..shot("actions-login", ins(false, 0, 720)) },
     ];
-    for (name, answer, extract, delete, keys) in shots {
+    for ActionsShot { name, answer, extract, delete, login, keys } in shots {
         let picture = format!("{name}-{}.png", theme_name(dark));
         if !wanted(&picture) {
             continue;
@@ -631,6 +675,11 @@ fn actions_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> 
             "New beta patch - fool and necrobinder changes",
         );
         j.files = vec![file.into()];
+        if login {
+            j.status = Status::FAILED;
+            j.files.clear();
+            j.message = Message::new(COOKIES_NEEDED).arg("Twitch").arg("Twitch");
+        }
         let mut s =
             wire::read_state(&fixture_state(&Request::default(), &Fixture { jobs: false, dark, ..Fixture::default() }));
         s.jobs = vec![wire::job(&j)];
@@ -646,22 +695,19 @@ fn actions_shots(window: &Rc<MinimalSoftwareWindow>, dir: &Path, dark: bool) -> 
                 _ => None,
             }),
         );
-        let a = Actions::new(&remote, j.id, Rc::new(|| {}))
+        let a = Actions::new(&remote, j.id, Rc::new(|| {}), Rc::new(|_| {}))
             .map_err(|e| e.to_string())?
             .ok_or("the sample row is not in the state")?;
         a.open();
-        let w = a.ui.state().get_fit_width() as u32;
-        window.set_size(PhysicalSize::new(w * 2, 800 * 2));
-        if extract {
-            a.ui.invoke_extract();
-        }
-        if delete {
-            a.ui.invoke_delete_file();
-        }
-        let h = a.ui.state().get_fit_height().ceil() as u32;
-        window.set_size(PhysicalSize::new(w * 2, h * 2));
-        play(window, keys);
-        draw(window, w, h, &dir.join(picture))?;
+        let press = || {
+            if extract {
+                a.ui.invoke_extract();
+            }
+            if delete {
+                a.ui.invoke_delete_file();
+            }
+        };
+        draw_form(window, &a.ui, None, press, keys, &dir.join(picture))?;
         let _ = a.ui.hide();
         drop(a);
         actions::forget();

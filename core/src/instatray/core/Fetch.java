@@ -3,8 +3,10 @@ package instatray.core;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.io.InterruptedIOException;
 import java.time.Duration;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Downloads one link with yt-dlp or gallery-dl ({@link Site#engine()}) and reports progress while it runs. Blocking;
@@ -19,7 +21,9 @@ public final class Fetch {
     private Fetch() {
     }
 
-    /** gallery-dl file names; "{num:?_//}" adds "_N" only for multi-file posts, so single files don't end in "_None". */
+    /**
+     * gallery-dl file names; "{num:?_//}" adds "_N" only for multi-file posts, so single files don't end in "_None".
+     */
     public static final String GALLERY_DL_FILENAME = "{category}_{id}{num:?_//}.{extension}";
     /** Video/animation files kept from gallery-dl posts ("zip" = Pixiv ugoira, converted to mp4 by gallery-dl). */
     public static final String GALLERY_DL_FILTER = "extension in ('mp4', 'webm', 'mov', 'm4v', 'mkv', 'gif', 'zip')";
@@ -44,8 +48,12 @@ public final class Fetch {
     public static final String PIXIV_LOGIN = "Pixiv needs a one-time login: gallery-dl oauth:pixiv";
     public static final String LOGIN_NEEDED = "The site asks for a login: export fresh cookies";
     public static final String ANTI_BOT = "The site blocks automated downloads (anti-bot challenge)";
-    /** yt-dlp could not solve YouTube's JS challenges: its solver scripts (yt-dlp-ejs) or the JS runtime (deno) are missing. */
-    public static final String JS_SOLVER = "yt-dlp cannot solve YouTube's challenges: install yt-dlp[default] (yt-dlp-ejs) and deno";
+    /**
+     * yt-dlp could not solve YouTube's JS challenges: its solver scripts (yt-dlp-ejs) or the JS runtime (deno) are
+     * missing.
+     */
+    public static final String JS_SOLVER =
+            "yt-dlp cannot solve YouTube's challenges: install yt-dlp[default] (yt-dlp-ejs) and deno";
     public static final String PAGE_ONLY = "The site only plays this video on its own page (HTTP 403)";
     /** EMBED only: most likely the page was copied for its text, so callers may stay silent. */
     public static final String NO_VIDEO_ON_PAGE = "No video found on the page";
@@ -139,6 +147,11 @@ public final class Fetch {
         }
     }
 
+    /** A result without files (every outcome but DONE). */
+    static Result result(Outcome outcome, String reason, String title) {
+        return new Result(outcome, reason, List.of(), title);
+    }
+
     /**
      * Downloads the link (see the class comment for cancelling). Returns DONE when the tool ended well and saved (or
      * already had) at least one file; otherwise a failure whose reason says why. Missing tool → FAILED_PERMANENT.
@@ -147,21 +160,21 @@ public final class Fetch {
      *                              so callers handle cancellation where they call it
      */
     public static Result run(Request r, Tools tools, Listener l) throws InterruptedException {
-        if (Thread.interrupted()) return new Result(Outcome.CANCELLED, CANCELLED, List.of(), "");
+        if (Thread.interrupted()) return result(Outcome.CANCELLED, CANCELLED, "");
         boolean gallery = r.link().site().engine() == Engine.GALLERY_DL;
         String tool = gallery ? Tools.GALLERY_DL : Tools.YT_DLP;
         if ((gallery ? tools.galleryDl() : tools.ytDlp()) == null) {
-            return new Result(Outcome.FAILED_PERMANENT, tool + NOT_INSTALLED, List.of(), "");
+            return result(Outcome.FAILED_PERMANENT, tool + NOT_INSTALLED, "");
         }
         try (CookieCopy cookies = CookieCopy.of(r)) {
             Files.createDirectories(r.outDir());
-            ProcessBuilder pb = new ProcessBuilder(command(r, tools, cookies.file())).redirectErrorStream(true);
+            ProcessBuilder pb = Processes.builder(command(r, tools, cookies.file())).redirectErrorStream(true);
             pb.environment().putAll(tools.environment());
             return follow(pb.start(), r, l, gallery);
         } catch (IOException e) {
             // the system's words: they differ from Rust's ("… (os error 2)"), as each runtime says it
             l.line("ERROR " + e.getMessage());
-            return new Result(Outcome.FAILED, String.valueOf(e.getMessage()), List.of(), "");
+            return result(Outcome.FAILED, String.valueOf(e.getMessage()), "");
         }
     }
 
@@ -177,12 +190,12 @@ public final class Fetch {
             else finished = reader.join(r.limit());
             if (!finished) {
                 stop(p, reader, out, l);
-                return new Result(Outcome.FAILED, TIMED_OUT, List.of(), out.title);
+                return result(Outcome.FAILED, TIMED_OUT, out.title);
             }
             int exit = p.waitFor();
             if (out.error != null) {
                 l.line("ERROR " + out.error.getMessage());
-                return new Result(Outcome.FAILED, String.valueOf(out.error.getMessage()), List.of(), out.title);
+                return result(Outcome.FAILED, String.valueOf(out.error.getMessage()), out.title);
             }
             if (exit == 0 && !out.files.isEmpty()) {
                 return new Result(Outcome.DONE, "", out.files.stream().map(Path::of).toList(), out.title);
@@ -190,7 +203,7 @@ public final class Fetch {
             return failure(r, exit, out, l);
         } catch (InterruptedException e) {
             stop(p, reader, out, l);
-            return new Result(Outcome.CANCELLED, CANCELLED, List.of(), out.title);
+            return result(Outcome.CANCELLED, CANCELLED, out.title);
         }
     }
 
@@ -199,12 +212,12 @@ public final class Fetch {
         Result failed = Failure.classify(r.link().site(), exit, out.tail, String.join("\n", out.all), out.title);
         // X shows a sensitive post's video only to a logged-in account: to a guest the post has "no video"
         if (r.link().site() == Site.X && r.cookies() == null && NO_VIDEO.equals(failed.reason())) {
-            return new Result(Outcome.FAILED_PERMANENT, LOGIN_NEEDED, List.of(), out.title);
+            return result(Outcome.FAILED_PERMANENT, LOGIN_NEEDED, out.title);
         }
         // a failure worth retrying, with the disk (nearly) full: retrying would only fill it again
         if (failed.outcome() == Outcome.FAILED && Leftovers.lowOnSpace(r.outDir(), out.workedOn())) {
             l.log("Little free space in " + r.outDir() + ": the failure counts as a full disk");
-            return new Result(Outcome.FAILED_PERMANENT, DISK_FULL, List.of(), out.title);
+            return result(Outcome.FAILED_PERMANENT, DISK_FULL, out.title);
         }
         return failed;
     }
@@ -229,10 +242,11 @@ public final class Fetch {
         if (s == null || s.isEmpty()) return false;
         if (s.startsWith("/")) return true;
         if (s.startsWith("\\\\")) return true;
-        return s.length() > 2 && Character.isLetter(s.charAt(0)) && s.charAt(1) == ':' && (s.charAt(2) == '\\' || s.charAt(2) == '/');
+        return s.length() > 2 && Character.isLetter(s.charAt(0)) && s.charAt(1) == ':'
+                && (s.charAt(2) == '\\' || s.charAt(2) == '/');
     }
 
-    // ---------------------------------------------------------------- the rest of the public API, kept by other classes
+    // ----------------------------------------------------------- the rest of the public API, kept by other classes
 
     /** The command line of a download: tool, options, cookie copy (nullable), URL. */
     public static List<String> command(Request r, Tools tools, Path cookiesCopy) {
@@ -286,10 +300,12 @@ public final class Fetch {
         return t.isEmpty() || t.equals("NA") ? null : t;
     }
 
+    private static final Pattern UPLOAD_DATE = Pattern.compile("(19|20)\\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])");
+
     /** "20261220" when the text is a plausible yt-dlp upload_date, else null ("NA", empty, noise). */
     public static String uploadDate(String text) {
         String t = text == null ? "" : text.strip();
-        return t.matches("(19|20)\\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])") ? t : null;
+        return UPLOAD_DATE.matcher(t).matches() ? t : null;
     }
 
     /** The command line of {@link #plannedHeight}: the download's format choice, printing only the height. */
@@ -309,9 +325,10 @@ public final class Fetch {
      * Converts a file to mp4 H.264 + AAC with ffmpeg unless it already is mp4 (or ffmpeg is null): GIFs and webm
      * become mp4 and the original is removed. Returns the final path (the same one when nothing was done). Interrupting
      * the calling thread cancels it: ffmpeg is killed, its half-written output deleted, and an
-     * {@link java.io.InterruptedIOException} thrown (with the interrupt status set again).
+     * {@link InterruptedIOException} thrown (with the interrupt status set again).
      *
-     * @throws IOException with ffmpeg's error output when the conversion failed, or the system's when ffmpeg can't start
+     * @throws IOException with ffmpeg's error output when the conversion failed, or the system's when ffmpeg can't
+     *                     start
      */
     public static Path toPlayableMp4(Path file, String ffmpeg) throws IOException {
         return Media.toPlayableMp4(file, ffmpeg);

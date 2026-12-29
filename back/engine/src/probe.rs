@@ -9,13 +9,14 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use crate::cancel::{lock, Cancel};
+use crate::cancel::Cancel;
 use crate::jre;
 use crate::link::Link;
 use crate::links;
 use crate::processes;
 use crate::site::Site;
 use crate::tools;
+use crate::util::lock;
 
 /// gallery-dl categories handled by `OTHER_GALLERY`: platforms where creators post their own work. Aggregators,
 /// boorus, manga/doujin sites and file hosts that re-host others' work stay out on purpose.
@@ -60,7 +61,8 @@ for url in sys.argv[1:]:
           and (ie._RETURN_TYPE == 'video'
                or ie._RETURN_TYPE == 'any' and not any(w in ie.ie_key().lower() for w in lists)))
     generic = ie is not None and ie.ie_key() == 'Generic'
-    print(ie.ie_key() + '\\t' + str(ie.get_temp_id(url) or '') if ok else '*' if generic else '-', flush=True)
+    print(ie.ie_key() + '\\t' + str(ie.get_temp_id(url) or '') if ok else '*' if generic else '-',
+          flush=True)
 ";
 
 /// Asks gallery-dl whether each URL is a single post on one of the platforms in argv[1]. Prints category or "-".

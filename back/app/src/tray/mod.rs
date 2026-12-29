@@ -1,14 +1,16 @@
-//! The menu-bar / notification-area item: icon, menu, status line, badge, tooltip, notifications. (Port of
-//! TrayUi.java.) The menu is a plain model here; a backend shows it: macOS = the native helper InstaTrayBar
-//! (Swift), Windows = `Shell_NotifyIcon`. Both also give the clipboard.
+//! The menu-bar / notification-area item: icon, menu, status line, badge, tooltip, notifications.
+//! The menu is a plain model here; a backend shows it: macOS = the native helper InstaTrayBar (Swift),
+//! Windows = `Shell_NotifyIcon`. Both also give the clipboard.
 
 #[cfg(not(windows))]
 mod mac;
 #[cfg(windows)]
 mod windows;
 
+use crate::hosts::QueueStatus;
 use crate::job::JobRef;
 use crate::lang::{self, t};
+use crate::message::Message;
 use crate::names;
 use crate::prefs::{key, Prefs};
 use instatray_engine::Site;
@@ -16,12 +18,12 @@ use instatray_icon::{Mark, Palette, TRAY_PX};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// How background work reaches the user: the status line, icon, tooltip and notifications.
 pub trait Ui: Send + Sync {
-    /// The status line. es: Spanish key, formatted with args in the current language.
-    fn status(&self, es: &str, args: &[String]);
+    /// The status line, worded in the current language (again when it changes).
+    fn status(&self, m: &Message);
     /// Back to "nothing happening".
     fn status_idle(&self);
     /// A system notification, unless the user muted them.
@@ -33,10 +35,7 @@ pub trait Ui: Send + Sync {
 }
 
 /// What the icon and the tooltip show of the queue.
-pub trait Source: Send + Sync {
-    fn is_paused(&self) -> bool;
-    /// Tools are being installed or upgraded: the queue waits.
-    fn tools_busy(&self) -> bool;
+pub trait Source: QueueStatus {
     fn pending_count(&self) -> usize;
     fn active_site(&self) -> Option<Site>;
     /// Progress of the current download, 0..100, or -1 when unknown.
@@ -97,7 +96,7 @@ enum Entry {
 }
 
 /// The actions of the menu that belong to other parts.
-pub struct Actions {
+pub struct MenuActions {
     pub show_window: Action,
     pub download_copied: Action,
     pub close_front: Action,
@@ -106,8 +105,7 @@ pub struct Actions {
 
 struct State {
     entries: Vec<Entry>,
-    status_key: String,
-    status_args: Vec<String>,
+    status: Message,
     last_icon_key: String,
     last_tooltip: String,
     last_tooltip_at: Option<Instant>,
@@ -134,10 +132,13 @@ const CLOSE_FRONT: &str = lang::key("Cerrar interfaz");
 const TITLE_CHARS: usize = 50;
 /// Badge: past this many pending downloads it says "9+".
 const BADGE_MAX: usize = 9;
-/// The tile's fill moves in steps of this many percent (keeps the icon cache small).
+/// The tile's fill moves in steps of this many percent: with several downloads pending (the badge is their count)
+/// the icon is redrawn every 5 %, not every 1 %. (One download's badge is its exact percentage anyway.)
 const FILL_STEP: i32 = 5;
+/// Drawn icons kept for reuse; past this many the cache starts over (one download's badge alone draws ~100).
+const ICON_CACHE_MAX: usize = 32;
 /// Speed and time left change the tooltip at most this often.
-const TOOLTIP_EVERY_MS: u128 = 900;
+const TOOLTIP_EVERY: Duration = Duration::from_millis(900);
 /// The cache key of the idle arrow (macOS: a template image).
 const ARROW_ICON: &str = "ARROW";
 
@@ -151,13 +152,17 @@ impl Entry {
 }
 
 /// The menu, top to bottom.
-fn menu_entries(prefs: &Arc<Prefs>, actions: Actions) -> Vec<Entry> {
-    let (p1, p2, p3) = (prefs.clone(), prefs.clone(), prefs.clone());
+fn menu_entries(prefs: &Arc<Prefs>, actions: MenuActions) -> Vec<Entry> {
+    let (watch_prefs, notify_prefs, folder_prefs) = (prefs.clone(), prefs.clone(), prefs.clone());
     vec![
         Entry::Status,
         Entry::Separator,
-        Entry::Check { key: WATCH, on: prefs.is_watching(), toggle: Arc::new(move |on| p1.set_watching(on)) },
-        Entry::Check { key: NOTIFY, on: prefs.notifications(), toggle: Arc::new(move |on| p2.set_notifications(on)) },
+        Entry::Check { key: WATCH, on: prefs.is_watching(), toggle: Arc::new(move |on| watch_prefs.set_watching(on)) },
+        Entry::Check {
+            key: NOTIFY,
+            on: prefs.notifications(),
+            toggle: Arc::new(move |on| notify_prefs.set_notifications(on)),
+        },
         Entry::Item {
             key: lang::key("Descargar enlace copiado ahora"),
             action: actions.download_copied,
@@ -168,7 +173,7 @@ fn menu_entries(prefs: &Arc<Prefs>, actions: Actions) -> Vec<Entry> {
         Entry::Separator,
         Entry::Item {
             key: lang::key("Abrir carpeta de videos"),
-            action: Arc::new(move || crate::opener::open_path(&p3.videos_dir())),
+            action: Arc::new(move || crate::opener::open_path(&folder_prefs.videos_dir())),
             enabled: true,
         },
         Entry::Item {
@@ -186,7 +191,7 @@ fn menu_entries(prefs: &Arc<Prefs>, actions: Actions) -> Vec<Entry> {
 }
 
 impl TrayUi {
-    pub fn new(prefs: Arc<Prefs>, actions: Actions) -> Arc<TrayUi> {
+    pub fn new(prefs: Arc<Prefs>, actions: MenuActions) -> Arc<TrayUi> {
         let show_window = actions.show_window.clone();
         let entries = menu_entries(&prefs, actions);
         Arc::new(TrayUi {
@@ -196,8 +201,7 @@ impl TrayUi {
             source: OnceLock::new(),
             st: Mutex::new(State {
                 entries,
-                status_key: IDLE_WATCHING.into(),
-                status_args: Vec::new(),
+                status: Message::new(IDLE_WATCHING),
                 last_icon_key: String::new(),
                 last_tooltip: String::new(),
                 last_tooltip_at: None,
@@ -220,11 +224,7 @@ impl TrayUi {
         let me = self.clone();
         lang::add_listener(move || {
             // language changed: labels from their keys, the status line and tooltip anew
-            let (key, args) = {
-                let s = me.st.lock().unwrap();
-                (s.status_key.clone(), s.status_args.clone())
-            };
-            me.status(&key, &args);
+            me.sync_menu();
             me.refresh();
         });
         let me = self.clone();
@@ -252,7 +252,8 @@ impl TrayUi {
     }
 
     fn install(&self, backend: Arc<dyn Backend>) {
-        backend.set_icon(&self.arrow(), !crate::platform::WINDOWS);
+        let (png, template) = self.idle_icon();
+        backend.set_icon(&png, template);
         backend.set_tooltip(crate::platform::APP_NAME);
         let _ = self.backend.set(backend);
         self.sync_menu();
@@ -334,10 +335,7 @@ impl TrayUi {
         let Some(b) = self.backend.get() else { return };
         let lines = {
             let mut s = self.st.lock().unwrap();
-            let status = lang::format(
-                &t(&s.status_key),
-                &s.status_args.iter().map(|a| a as &dyn std::fmt::Display).collect::<Vec<_>>(),
-            );
+            let status = s.status.text();
             let lines: Vec<Line> = s
                 .entries
                 .iter()
@@ -367,12 +365,28 @@ impl TrayUi {
     }
 
     fn icon(&self, key: &str, make: impl FnOnce() -> Vec<u8>) -> Arc<Vec<u8>> {
-        self.icons.lock().unwrap().entry(key.to_string()).or_insert_with(|| Arc::new(make())).clone()
+        let mut icons = self.icons.lock().unwrap();
+        if icons.len() >= ICON_CACHE_MAX && !icons.contains_key(key) {
+            icons.clear();
+        }
+        icons.entry(key.to_string()).or_insert_with(|| Arc::new(make())).clone()
     }
 
-    /// The idle download arrow.
-    fn arrow(&self) -> Arc<Vec<u8>> {
-        self.icon(ARROW_ICON, || instatray_icon::render_tray_arrow(TRAY_PX))
+    /// Nothing pending: macOS shows the download arrow as a template image (tinted to suit the bar); Windows the
+    /// aqua tile with its arrow (a fixed white arrow would vanish on a light taskbar). The PNG, and whether it is a
+    /// template.
+    fn idle_icon(&self) -> (Arc<Vec<u8>>, bool) {
+        if crate::platform::WINDOWS {
+            (self.icon(&icon_key(Palette::IDLE, None, -1), || Self::tile(Palette::IDLE, None, -1)), false)
+        } else {
+            (self.icon(ARROW_ICON, || instatray_icon::render_tray_arrow(TRAY_PX)), true)
+        }
+    }
+
+    /// A site-colored (or aqua) tile: the badge, else the arrow; filled to `step` percent (-1: not at all).
+    fn tile(palette: Palette, badge: Option<&str>, step: i32) -> Vec<u8> {
+        let level = (step >= 0).then_some(step as f32 / 100.0);
+        instatray_icon::render(TRAY_PX, palette, badge.map_or(Mark::Arrow, Mark::Badge), level)
     }
 
     /// "YouTube · Me at the zoo — 45% · 2.1 MB/s · quedan 0:12 · +2 en cola"
@@ -412,19 +426,20 @@ impl TrayUi {
     }
 }
 
+/// The icon cache's key, also logged: "PALETTE:badge:fill step".
+fn icon_key(palette: Palette, badge: Option<&str>, step: i32) -> String {
+    format!("{}:{}:{}", palette.name(), badge.unwrap_or("-"), step)
+}
+
 impl Ui for TrayUi {
-    fn status(&self, es: &str, args: &[String]) {
-        {
-            let mut s = self.st.lock().unwrap();
-            s.status_key = es.to_string();
-            s.status_args = args.to_vec();
-        }
+    fn status(&self, m: &Message) {
+        self.st.lock().unwrap().status.clone_from(m);
         self.sync_menu();
     }
 
     /// Nothing happening: what to do next (the clipboard switch itself is the menu's next line).
     fn status_idle(&self) {
-        self.status(if self.prefs.is_watching() { IDLE_WATCHING } else { IDLE_NOT_WATCHING }, &[]);
+        self.status(&Message::new(if self.prefs.is_watching() { IDLE_WATCHING } else { IDLE_NOT_WATCHING }));
     }
 
     fn notify(&self, title: &str, text: &str) {
@@ -463,38 +478,35 @@ impl Ui for TrayUi {
             Some(pending.to_string())
         };
         let step = if pct < 0 { -1 } else { pct / FILL_STEP * FILL_STEP };
-        let key = format!("{}:{}:{}", palette.name(), badge.as_deref().unwrap_or("-"), step);
-        let level = (step >= 0).then_some(step as f32 / 100.0);
-        // the macOS item is tinted to suit the bar when idle; Windows shows the aqua tile (a fixed arrow would
-        // vanish on a light taskbar)
-        let template = idle && !crate::platform::WINDOWS;
-        let png = if template {
-            self.arrow()
-        } else {
-            let mark = badge.as_deref().map_or(Mark::Arrow, Mark::Badge);
-            self.icon(&key, || instatray_icon::render(TRAY_PX, palette, mark, level))
-        };
+        let key = icon_key(palette, badge.as_deref(), step);
         let tip = Self::tooltip(src.as_ref(), pending);
-        let changed = {
+        let (icon_changed, tip_changed) = {
             let mut s = self.st.lock().unwrap();
-            let changed = s.last_icon_key != key;
+            let changed = (s.last_icon_key != key, s.last_tooltip != tip);
             s.last_icon_key.clone_from(&key);
             s.last_tooltip.clone_from(&tip);
             s.last_tooltip_at = Some(Instant::now());
             changed
         };
-        if changed {
+        if icon_changed {
             crate::log::write(format!("Tray icon -> {key}"));
+            let (png, template) = if idle {
+                self.idle_icon()
+            } else {
+                (self.icon(&key, || Self::tile(palette, badge.as_deref(), step)), false)
+            };
             b.set_icon(&png, template);
         }
-        b.set_tooltip(&tip);
+        if tip_changed {
+            b.set_tooltip(&tip);
+        }
     }
 
     fn refresh_tooltip(&self) {
         let (Some(src), Some(b)) = (self.source.get(), self.backend.get()) else { return };
         {
             let s = self.st.lock().unwrap();
-            if s.last_tooltip_at.is_some_and(|at| at.elapsed().as_millis() < TOOLTIP_EVERY_MS) {
+            if s.last_tooltip_at.is_some_and(|at| at.elapsed() < TOOLTIP_EVERY) {
                 return;
             }
         }
@@ -520,15 +532,16 @@ mod tests {
     /// A backend that remembers what it was given.
     #[derive(Default)]
     struct Recorder {
-        icons: Mutex<Vec<bool>>,
+        /// Each icon: its PNG, and whether it went as a template.
+        icons: Mutex<Vec<(Vec<u8>, bool)>>,
         tips: Mutex<Vec<String>>,
         menus: Mutex<Vec<Vec<Line>>>,
         notes: Mutex<Vec<String>>,
     }
 
     impl Backend for Recorder {
-        fn set_icon(&self, _: &[u8], template: bool) {
-            self.icons.lock().unwrap().push(template);
+        fn set_icon(&self, png: &[u8], template: bool) {
+            self.icons.lock().unwrap().push((png.to_vec(), template));
         }
         fn set_tooltip(&self, text: &str) {
             self.tips.lock().unwrap().push(text.into());
@@ -555,13 +568,16 @@ mod tests {
         busy: bool,
     }
 
-    impl Source for Queue {
+    impl QueueStatus for Queue {
         fn is_paused(&self) -> bool {
             self.paused
         }
         fn tools_busy(&self) -> bool {
             self.busy
         }
+    }
+
+    impl Source for Queue {
         fn pending_count(&self) -> usize {
             self.pending
         }
@@ -585,7 +601,7 @@ mod tests {
             let d = done.clone();
             Arc::new(move || d.lock().unwrap().push(name))
         };
-        let actions = Actions {
+        let actions = MenuActions {
             show_window: act("show"),
             download_copied: act("copied"),
             close_front: act("close"),
@@ -623,7 +639,7 @@ mod tests {
             if f() {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(5));
         }
         panic!("timed out waiting for {what}");
     }
@@ -631,7 +647,8 @@ mod tests {
     #[test]
     fn the_menu_and_what_it_does() {
         let (tray, b, done) = tray();
-        assert_eq!(b.icons.lock().unwrap().as_slice(), [!crate::platform::WINDOWS], "the arrow, tinted on macOS");
+        let templates: Vec<bool> = b.icons.lock().unwrap().iter().map(|i| i.1).collect();
+        assert_eq!(templates, [!crate::platform::WINDOWS], "the arrow, tinted on macOS");
         assert_eq!(
             last_menu(&b),
             [
@@ -669,7 +686,7 @@ mod tests {
         tray.prefs.set_notifications(false);
         assert_eq!(b.menus.lock().unwrap().len(), menus, "an unchanged menu is not sent again");
 
-        tray.status("Ya descargado: %s", &["YouTube abc".into()]);
+        tray.status(&Message::new("Ya descargado: %s").arg("YouTube abc"));
         assert_eq!(last_menu(&b)[0], "Ya descargado: YouTube abc (off)");
         assert!(tray.toggle_menu());
     }
@@ -729,12 +746,33 @@ mod tests {
         let _ = tray.source.set(Arc::new(Queue { pending: 1, current: Some(j), ..Queue::default() }));
         tray.refresh();
         assert_eq!(tray.st.lock().unwrap().last_icon_key, "YOUTUBE:47%:45", "one download: its percentage");
-        assert_eq!(b.icons.lock().unwrap().last(), Some(&false), "a site tile is never tinted");
+        assert_eq!(b.icons.lock().unwrap().last().map(|i| i.1), Some(false), "a site tile is never tinted");
         assert!(tray.last_tooltip().contains("47%"));
-        let icons = b.icons.lock().unwrap().len();
+        let (icons, tips) = (b.icons.lock().unwrap().len(), b.tips.lock().unwrap().len());
         tray.refresh();
         assert_eq!(b.icons.lock().unwrap().len(), icons, "the same icon is not sent again");
+        assert_eq!(b.tips.lock().unwrap().len(), tips, "nor the same tooltip");
         tray.refresh_tooltip(); // within the second: nothing new
-        assert_eq!(b.tips.lock().unwrap().len(), 3);
+        assert_eq!(b.tips.lock().unwrap().len(), tips);
+    }
+
+    #[test]
+    fn the_idle_icon_is_the_same_at_start_and_after_work() {
+        let (tray, b, _) = tray();
+        let _ = tray.source.set(Arc::new(Queue::default()));
+        tray.st.lock().unwrap().last_icon_key = "YOUTUBE:2:-1".into(); // as after a download
+        tray.refresh();
+        let icons = b.icons.lock().unwrap();
+        assert_eq!(icons.len(), 2);
+        assert_eq!(icons[1], icons[0], "idle again: the icon it started with");
+    }
+
+    #[test]
+    fn the_icon_cache_stays_small() {
+        let (tray, _, _) = tray();
+        for pct in 0..100 {
+            let _ = tray.icon(&icon_key(Palette::IDLE, Some(&format!("{pct}%")), -1), || vec![0]);
+        }
+        assert!(tray.icons.lock().unwrap().len() <= ICON_CACHE_MAX);
     }
 }

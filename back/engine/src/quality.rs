@@ -21,17 +21,10 @@ impl Quality {
         Self::from_name(name).unwrap_or(Quality::BEST)
     }
 
-    /// Maximum height in pixels; 0 for BEST (no cap).
+    /// Maximum height in pixels; 0 for BEST (no cap). Read from the name ("P720" → 720), so the list of values is
+    /// the only place a height is written.
     pub fn height(&self) -> u32 {
-        match self {
-            Quality::BEST => 0,
-            Quality::P2160 => 2160,
-            Quality::P1440 => 1440,
-            Quality::P1080 => 1080,
-            Quality::P720 => 720,
-            Quality::P480 => 480,
-            Quality::P360 => 360,
-        }
+        self.name().strip_prefix('P').and_then(|h| h.parse().ok()).unwrap_or(0)
     }
 
     /// "Best" or "720p", "2160p"…

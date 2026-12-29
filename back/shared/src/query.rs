@@ -16,6 +16,7 @@ use crate::names;
 use crate::time;
 use instatray_engine::Site;
 use regex::Regex;
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -143,15 +144,21 @@ fn run_in(req: &Request, ordered: &[Row], now: i64, zone: &time::Zone) -> QueryR
     }
     let shown = sorted(shown, req.sort);
     sites.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.label().cmp(b.0.label())));
-    authors.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| fold(&a.0).cmp(&fold(&b.0))));
-    let chosen = authors.iter().position(|(a, _)| *a == menus.author);
-    if let Some(i) = chosen.filter(|i| *i >= MAX_AUTHORS) {
+    let authors = top_authors(authors, &menus.author);
+    QueryResult { shown, counts, sites, authors }
+}
+
+/// The author menu's entries: the most frequent first (then by name), at most [`MAX_AUTHORS`], the one chosen kept
+/// even when it isn't among them.
+fn top_authors(mut authors: Vec<(String, usize)>, chosen: &str) -> Vec<(String, usize)> {
+    authors.sort_by_cached_key(|(name, n)| (Reverse(*n), fold(name)));
+    if let Some(i) = authors.iter().position(|(a, _)| a == chosen).filter(|i| *i >= MAX_AUTHORS) {
         let keep = authors.remove(i);
         authors.truncate(MAX_AUTHORS - 1);
         authors.push(keep);
     }
     authors.truncate(MAX_AUTHORS);
-    QueryResult { shown, counts, sites, authors }
+    authors
 }
 
 /// One more row for `item` in a menu's (item, count) list.
@@ -165,28 +172,19 @@ fn tally<T: PartialEq>(list: &mut Vec<(T, usize)>, item: T) {
 /// The unfinished rows first as they came (queue order), then the finished ones in the chosen order.
 fn sorted(rows: Vec<&Row>, sort: Sort) -> Vec<u64> {
     let (mut finished, open): (Vec<&Row>, Vec<&Row>) = rows.into_iter().partition(|r| r.is_finished());
-    let newest = |a: &&Row, b: &&Row| b.created.cmp(&a.created);
-    finished.sort_by(|a, b| match sort {
-        Sort::NEWEST => newest(a, b),
-        Sort::OLDEST => a.created.cmp(&b.created),
-        // unknown publication dates last either way, newest download first among them
-        Sort::PUBLISHED_NEWEST => (!a.has_published())
-            .cmp(&!b.has_published())
-            .then_with(|| b.published.cmp(&a.published))
-            .then_with(|| newest(a, b)),
-        Sort::PUBLISHED_OLDEST => (!a.has_published())
-            .cmp(&!b.has_published())
-            .then_with(|| a.published.cmp(&b.published))
-            .then_with(|| newest(a, b)),
-        Sort::TITLE => a
-            .title
-            .trim()
-            .is_empty()
-            .cmp(&b.title.trim().is_empty())
-            .then_with(|| fold(a.title.trim()).cmp(&fold(b.title.trim())))
-            .then_with(|| newest(a, b)),
-        Sort::SIZE => b.bytes.cmp(&a.bytes).then_with(|| newest(a, b)),
-    });
+    // newest download first, then (stable sorts) by the chosen order: a tie keeps it
+    finished.sort_by_key(|r| Reverse(r.created));
+    // a real publication date, else nothing: unknown dates ("" and NOT_SAID alike) last either way
+    let published = |r: &Row| r.has_published().then(|| r.published.clone());
+    match sort {
+        Sort::NEWEST => {}
+        Sort::OLDEST => finished.sort_by_key(|r| r.created),
+        Sort::PUBLISHED_NEWEST => finished.sort_by_cached_key(|r| (!r.has_published(), Reverse(published(r)))),
+        Sort::PUBLISHED_OLDEST => finished.sort_by_cached_key(|r| (!r.has_published(), published(r))),
+        // untitled rows last
+        Sort::TITLE => finished.sort_by_cached_key(|r| (r.title.trim().is_empty(), fold(r.title.trim()))),
+        Sort::SIZE => finished.sort_by_key(|r| Reverse(r.bytes)),
+    }
     open.into_iter().chain(finished).map(|r| r.id).collect()
 }
 
@@ -336,7 +334,7 @@ fn compact(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::job::{JobState, Status};
+    use crate::job::{JobState, Status, NOT_SAID};
     use crate::time::{fixed_zone, local_ms, Zone};
     use instatray_engine::Link;
 
@@ -456,6 +454,12 @@ mod tests {
         assert_eq!(sort(Sort::OLDEST, &all), ["twvod:9", "yt:q", "x:3", "ig:2", "tt:1", "yt:pan"]);
         assert_eq!(sort(Sort::PUBLISHED_NEWEST, &all), ["twvod:9", "yt:q", "yt:pan", "tt:1", "ig:2", "x:3"]);
         assert_eq!(sort(Sort::PUBLISHED_OLDEST, &all), ["twvod:9", "yt:q", "tt:1", "yt:pan", "ig:2", "x:3"]);
+        // a date the site doesn't give ("-") is as unknown as one not asked for yet (""): newest download first
+        let mut said = all.clone();
+        said.iter_mut().find(|r| r.link.key == "ig:2").unwrap().published = NOT_SAID.into();
+        for s in [Sort::PUBLISHED_NEWEST, Sort::PUBLISHED_OLDEST] {
+            assert_eq!(sort(s, &said)[4..], ["ig:2", "x:3"], "{s:?}");
+        }
         assert_eq!(sort(Sort::TITLE, &all), ["twvod:9", "yt:q", "tt:1", "yt:pan", "ig:2", "x:3"]);
         assert_eq!(sort(Sort::SIZE, &all), ["twvod:9", "yt:q", "tt:1", "yt:pan", "ig:2", "x:3"]);
         assert_eq!(Sort::parse("TITLE"), Some(Sort::TITLE));

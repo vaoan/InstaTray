@@ -3,7 +3,7 @@
 
 use super::DownloadQueue;
 use crate::hosts::QueueHost;
-use crate::job::{self, JobRef, Status};
+use crate::job::{self, JobRef, Status, NOT_SAID};
 use instatray_engine::fetch;
 use instatray_engine::{Cancel, Quality};
 use std::sync::atomic::Ordering;
@@ -15,7 +15,6 @@ const DETAILS_FIRST: Duration = Duration::from_secs(20);
 /// … then one video at a time, this far apart (longer after no answer), each given this long.
 const DETAILS_GAP: Duration = Duration::from_secs(3);
 const DETAILS_GAP_NO_ANSWER: Duration = Duration::from_secs(5);
-const DETAILS_TIMEOUT: Duration = Duration::from_secs(45);
 
 impl DownloadQueue {
     /// At start: finished downloads saved before dates and authors were recorded get them (see `look_up_details`).
@@ -32,7 +31,7 @@ impl DownloadQueue {
 
     /// Finished downloads without a date or an author (saved before they were recorded, or the site didn't say
     /// during the download): asks the site for both, one video at a time, only while nothing downloads and the
-    /// tools aren't being installed, a few seconds apart. What the site answered without is "-" (never asked
+    /// tools aren't being installed, a few seconds apart. What the site answered without is `NOT_SAID` (never asked
     /// again), and so is everything on gallery-dl sites (it can't be asked); no answer is retried at the next
     /// start, since it may just be the network. One thread, started after `first` when there is something to ask
     /// and ended when there is nothing left (or the queue got busy: it is started again when it goes idle), so an
@@ -65,7 +64,7 @@ impl DownloadQueue {
     /// While idle (nothing downloading or waiting, no tools being installed): the first finished row without a
     /// date or an author that wasn't asked about yet this session.
     fn next_without_details(&self) -> Option<JobRef> {
-        let idle = !self.downloading() && !self.tools_busy.load(Ordering::Relaxed) && self.queue_snapshot().is_empty();
+        let idle = !self.downloading() && !self.tools_busy.load(Ordering::SeqCst) && self.queue_snapshot().is_empty();
         if !idle {
             return None;
         }
@@ -76,13 +75,14 @@ impl DownloadQueue {
         })
     }
 
-    /// Asks the site for the job's date and author and saves them ("-" for what it answered without). False when
-    /// no answer came (left empty: asked again at the next start).
+    /// Asks the site for the job's date and author and saves them (`NOT_SAID` for what it answered without), within
+    /// the engine's time limit for the question. False when no answer came (left empty: asked again at the next
+    /// start).
     fn fill_details(&self, job: &JobRef) -> bool {
         let found = if job::keeps_originals(job.link.site) {
             Some(fetch::Details { published: None, author: None })
         } else {
-            let req = self.cookies.probe_request(&job.link, DETAILS_TIMEOUT, Quality::BEST);
+            let req = self.cookies.probe_request(&job.link, Quality::BEST);
             fetch::details(&req, &self.locate(), &Cancel::new()).ok().flatten()
         };
         let Some(found) = found else {
@@ -92,10 +92,10 @@ impl DownloadQueue {
         {
             let mut s = job.state();
             if s.published.is_empty() {
-                s.published = found.published.unwrap_or_else(|| "-".into());
+                s.published = found.published.unwrap_or_else(|| NOT_SAID.into());
             }
             if s.author.is_empty() {
-                s.author = found.author.unwrap_or_else(|| "-".into());
+                s.author = found.author.unwrap_or_else(|| NOT_SAID.into());
             }
             crate::log::write(format!("Details of {}: {} · {}", job.link.key, s.published, s.author));
         }

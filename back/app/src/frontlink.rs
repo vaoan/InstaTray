@@ -1,7 +1,6 @@
 //! The back's side of the interface process (the front: window, Ajustes, Acciones; `instatray-window`, the
 //! crate back/window; PROTOCOL.md). Starts it, takes its connection from the control channel, tells it to show or quit, and says
 //! when it comes and goes (the tray's "Cerrar interfaz"). The back works the same with no front at all.
-//! (Port of FrontLink.java.)
 
 use crate::backlink::{Back, BackLink};
 use crate::channel::Handoff;
@@ -150,10 +149,10 @@ impl Handoff for Arc<FrontLink> {
             .spawn(move || {
                 crate::log::write(format!("Interface connected (protocol {version})"));
                 (me.on_change)(true);
-                let l2 = link.clone();
+                let shown = link.clone();
                 link.serve(input, move || {
                     if show {
-                        l2.event(Event::Show);
+                        shown.event(Event::Show);
                     }
                 });
                 {
@@ -173,7 +172,7 @@ impl Handoff for Arc<FrontLink> {
 
 /// "instatray-window [--show]" from `dir`; None when the program is not there. The back always listens on the
 /// default port (`channel::PORT`), which is also the front's default: no --port.
-pub fn command_in(dir: &Path, windows: bool, show: bool) -> Option<Vec<String>> {
+fn command_in(dir: &Path, windows: bool, show: bool) -> Option<Vec<String>> {
     let exe = platform::window_exes(dir, windows).into_iter().find(|p| p.is_file())?;
     let mut cmd = vec![exe.to_string_lossy().into_owned()];
     if show {
@@ -183,7 +182,7 @@ pub fn command_in(dir: &Path, windows: bool, show: bool) -> Option<Vec<String>> 
 }
 
 /// The front's command line, from this program's folder.
-pub fn command(show: bool) -> Option<Vec<String>> {
+fn command(show: bool) -> Option<Vec<String>> {
     let exe = std::env::current_exe().ok()?;
     command_in(exe.parent()?, platform::WINDOWS, show)
 }
@@ -211,8 +210,8 @@ mod tests {
         std::fs::write(d.join("instatray-window.exe"), "").unwrap();
         let cargo = d.join("instatray-window.exe").to_string_lossy().into_owned();
         assert_eq!(command_in(&d, true, false), Some(vec![cargo]));
-        std::fs::write(d.join("InstaTrayWindow.exe"), "").unwrap();
-        let installed = d.join("InstaTrayWindow.exe").to_string_lossy().into_owned();
+        std::fs::write(d.join(platform::WINDOW_EXE), "").unwrap();
+        let installed = d.join(platform::WINDOW_EXE).to_string_lossy().into_owned();
         assert_eq!(command_in(&d, true, true), Some(vec![installed, "--show".into()]));
         std::fs::remove_dir_all(&d).unwrap();
     }

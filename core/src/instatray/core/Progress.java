@@ -18,6 +18,9 @@ public final class Progress {
     static final String DESTINATION = "[download] Destination:";
     /** Shares of the bar for the two files of a "video+audio" format: the video is by far the larger one. */
     private static final double VIDEO_SHARE = 0.9, AUDIO_SHARE = 0.1;
+    /** Bytes in a kibibyte and a mebibyte (what "KB/s" and "MB/s" count). */
+    private static final double KIB = 1024, MIB = KIB * KIB;
+    private static final Pattern WHITE_SPACE = Pattern.compile("\\s+");
 
     /** One reading: fraction 0..1 or -1 while unknown; speed and eta formatted for people, "" when unknown. */
     public record Update(double fraction, String speed, String eta) {}
@@ -92,19 +95,20 @@ public final class Progress {
     }
 
     public static String formatSpeed(double bytesPerSec) {
-        if (bytesPerSec >= 1024 * 1024) return String.format(Locale.ROOT, "%.1f MB/s", bytesPerSec / (1024 * 1024));
-        if (bytesPerSec >= 1024) return String.format(Locale.ROOT, "%.0f KB/s", bytesPerSec / 1024);
+        if (bytesPerSec >= MIB) return String.format(Locale.ROOT, "%.1f MB/s", bytesPerSec / MIB);
+        if (bytesPerSec >= KIB) return String.format(Locale.ROOT, "%.0f KB/s", bytesPerSec / KIB);
         return String.format(Locale.ROOT, "%.0f B/s", bytesPerSec);
     }
 
     public static String formatEta(long seconds) {
         long h = seconds / 3600, m = seconds % 3600 / 60, sec = seconds % 60;
-        return h > 0 ? String.format(Locale.ROOT, "%d:%02d:%02d", h, m, sec) : String.format(Locale.ROOT, "%d:%02d", m, sec);
+        return h > 0 ? String.format(Locale.ROOT, "%d:%02d:%02d", h, m, sec)
+                : String.format(Locale.ROOT, "%d:%02d", m, sec);
     }
 
     /** "downloaded total speed eta" split into its fields. */
     private static String[] fields(String data) {
-        return data.trim().split("\\s+");
+        return WHITE_SPACE.split(data.trim());
     }
 
     private static double parseOr(String s, double fallback) {

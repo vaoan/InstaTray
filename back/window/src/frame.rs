@@ -78,7 +78,7 @@ pub fn show(ui: &impl Frame, name: &str) -> bool {
     match ui.show() {
         Ok(()) => true,
         Err(e) => {
-            eprintln!("InstaTray front: can't show {name}: {e}");
+            crate::log!("can't show {name}: {e}");
             false
         }
     }

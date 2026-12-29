@@ -1,10 +1,22 @@
 //! InstaTray's download engine: the Rust twin of the Java library in `core/` (package `instatray.core`), the same
 //! behaviour module for module. Finds video links in text (`links`), picks cookie files (`cookies`), asks the tools'
 //! libraries about other URLs (`probe`) and downloads with yt-dlp or gallery-dl (`fetch`).
+//!
+//! The public surface mirrors the Java library's public API (Unichat's contract): an item is `pub` because its Java
+//! twin is public, even where InstaTray itself uses only part of it. Keep it so (add, don't narrow or rename).
+//!
+//! One path per item: the types that are a module of their own (`Cancel`, `Engine`, `Link`, `Quality`, `Site`) and
+//! the two process helpers (`is_executable`, `no_window`) are reached from the crate root; the modules of functions
+//! and constants (`cookies`, `fetch`, `links`, `probe`, `progress`, `tools`) by their path, their types too
+//! (`fetch::Request`, `probe::Probe`). One exception: `Tools` is also at the root, where the app imports it from.
 
 /// An enum of Java-style constants: the variants, `values()` (every one, in declaration order: Java's `values()`),
 /// `name()` (the constant's name, as saved in jobs and settings) and `from_name` (Java's `valueOf`, None for an
 /// unknown name), all from one list.
+///
+/// Its two cousins stay apart on purpose: the icon crate's `palettes!` carries each variant's colours, and the shared
+/// crate's `channel_enum!` gives variants wire names other than their own. Each crate is independent of the others
+/// (the engine depends on nothing of ours), so a common macro would need a crate of its own for a dozen lines.
 macro_rules! named_enum {
     ($(#[$attr:meta])* pub enum $name:ident { $($(#[$vattr:meta])* $variant:ident,)+ }) => {
         $(#[$attr])*
@@ -33,11 +45,11 @@ macro_rules! named_enum {
     };
 }
 
-pub mod cancel;
+mod cancel;
 mod commands;
 mod cookie_copy;
 pub mod cookies;
-pub mod engine;
+mod engine;
 mod failure;
 pub mod fetch;
 mod fetch_output;
@@ -47,25 +59,22 @@ mod fetch_test;
 mod java_parity;
 mod jre;
 mod leftovers;
-pub mod link;
+mod link;
 pub mod links;
 mod media;
 mod page_scan;
 pub mod probe;
 mod processes;
 pub mod progress;
-pub mod quality;
-pub mod site;
+mod quality;
+mod site;
 pub mod tools;
+mod util;
 
 pub use cancel::{Cancel, Cancelled};
 pub use engine::Engine;
-pub use fetch::{FetchResult, Listener, Outcome, Request};
 pub use link::Link;
-pub use links::PageVideos;
-pub use probe::Probe;
 pub use processes::{is_executable, no_window};
-pub use progress::Progress;
 pub use quality::Quality;
 pub use site::Site;
 pub use tools::Tools;

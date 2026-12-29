@@ -1,23 +1,17 @@
 //! The back's live download: what was asked (`link`), its state behind one mutex (taken briefly), and the worker's
-//! own part: the cancel flag, the files the tool announced, its output for "Detalles". Shared (Arc) between the
+//! own part: the files the tool announced, its output for "Detalles". Shared (Arc) between the
 //! queue's worker, the channel and the tray. What both sides read of a job (its status, `JobState`, the channel's
 //! `Row`, the chips) is the shared crate's job.rs, re-exported here. jobs.tsv, the saved list, is jobline.rs.
 
 pub use instatray_shared::job::*;
 
-use instatray_engine::{Engine, Link, Site};
+use instatray_engine::Link;
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub type JobRef = Arc<Job>;
-
-/// gallery-dl sites save the site's original files: no quality cap, nothing to ask the site before downloading
-/// (planned height, date, author).
-pub fn keeps_originals(site: Site) -> bool {
-    site.engine() == Engine::GALLERY_DL
-}
 
 const MAX_OUTPUT_LINES: usize = 400;
 static IDS: AtomicU64 = AtomicU64::new(0);
@@ -28,7 +22,6 @@ pub struct Job {
     pub link: Link,
     pub created_at: i64,
     state: Mutex<JobState>,
-    pub cancel_requested: AtomicBool,
     /// Files the tool announced ("[download] Destination: …"), so a cancel can delete exactly those.
     pub destinations: Mutex<Vec<String>>,
     output: Mutex<VecDeque<String>>,
@@ -41,7 +34,6 @@ impl Job {
             link,
             created_at,
             state: Mutex::new(JobState::default()),
-            cancel_requested: AtomicBool::new(false),
             destinations: Mutex::new(Vec::new()),
             output: Mutex::new(VecDeque::new()),
         })

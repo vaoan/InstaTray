@@ -1,20 +1,23 @@
 package instatray.core;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Fetch: the command lines (name tag) and runs of fake tools (shell scripts in a temp folder). */
-public class FetchTest {
+final class FetchTest {
 
     /** A record with these components implements Tools; {@code environment} overrides the default. */
     record FakeTools(String ytDlp, String galleryDl, String ffmpeg, Map<String, String> environment) implements Tools {}
@@ -97,13 +100,16 @@ public class FetchTest {
         Check.eq("qualityNullIsBest", Quality.BEST, new Fetch.Request(YT, dir, null, null, null, null).quality());
         Check.eq("qualityParse", Quality.P1080, Quality.parse("P1080"));
         Check.that("oneFragmentByDefault", !plain.contains("--concurrent-fragments"), plain.toString());
-        List<String> fast = Fetch.command(new Fetch.Request(YT, dir, null, null, null, null, Fetch.FAST_FRAGMENTS), tools, null);
+        List<String> fast =
+                Fetch.command(new Fetch.Request(YT, dir, null, null, null, null, Fetch.FAST_FRAGMENTS), tools, null);
         Check.eq("fastFragments", String.valueOf(Fetch.FAST_FRAGMENTS), after(fast, "--concurrent-fragments"));
-        Check.that("galleryNoFragments", !Fetch.command(new Fetch.Request(PIXIV, dir, null, null, null, null, 8), tools, null)
-                .contains("--concurrent-fragments"), "gallery-dl has no such option");
+        Check.that("galleryNoFragments",
+                !Fetch.command(new Fetch.Request(PIXIV, dir, null, null, null, null, 8), tools, null)
+                        .contains("--concurrent-fragments"), "gallery-dl has no such option");
         Check.eq("qualityParseUnknown", Quality.BEST, Quality.parse("8K"));
 
-        List<String> tagged = Fetch.command(new Fetch.Request(YT, dir, "chat 5%", null, null), tools, Path.of("/c.txt"));
+        List<String> tagged =
+                Fetch.command(new Fetch.Request(YT, dir, "chat 5%", null, null), tools, Path.of("/c.txt"));
         Check.eq("ytDlpNameTag", dir + "/%(title).80B_[%(id)s] [chat 5%%].%(ext)s", after(tagged, "-o"));
         Check.eq("cookieCopy", Path.of("/c.txt").toString(), after(tagged, "--cookies"));
 
@@ -116,8 +122,8 @@ public class FetchTest {
         Check.that("galleryNoFfmpeg", !gallery.contains("--ffmpeg-location"), gallery.toString());
         Check.eq("galleryOptionsEnd", "--", gallery.get(gallery.size() - 2));
         // A link can never pass for an option, whatever it says (an app may hand over text it didn't write).
-        List<String> sneaky = Fetch.command(new Fetch.Request(new Link(Site.OTHER, "other:x", "--exec=rm -rf ~"), dir, null, null, null),
-                tools, null);
+        Link sneakyLink = new Link(Site.OTHER, "other:x", "--exec=rm -rf ~");
+        List<String> sneaky = Fetch.command(new Fetch.Request(sneakyLink, dir, null, null, null), tools, null);
         Check.eq("sneakyAfterEnd", "--", sneaky.get(sneaky.size() - 2));
 
         List<String> embed = Fetch.command(new Fetch.Request(new Link(Site.EMBED, "embed:e.com:1", "https://e.com/v"),
@@ -134,7 +140,7 @@ public class FetchTest {
 
     static void done(Path dir) throws Exception {
         Path out = Files.createDirectories(dir.resolve("done"));
-        Path tool = script(dir, "yt-dlp-done", """
+        Path tool = Check.script(dir, "yt-dlp-done", """
                 f="$FAKE_OUT/clip [tag].mp4"
                 echo "TITLE Fake clip"
                 echo "AUTHOR  horse dentist "
@@ -153,13 +159,14 @@ public class FetchTest {
         Check.eq("doneProgress", List.of("50|2 KB/s|0:03"), rec.progress);
         Check.eq("doneDestination", List.of(file.toString()), rec.destinations);
         Check.eq("doneAuthor", List.of("horse dentist"), rec.authors);
-        Check.that("doneLines", rec.lines.contains(file.toString()) && rec.lines.stream().noneMatch(l -> l.startsWith("PROG")),
+        Check.that("doneLines",
+                rec.lines.contains(file.toString()) && rec.lines.stream().noneMatch(l -> l.startsWith("PROG")),
                 rec.lines.toString());
     }
 
     static void galleryDone(Path dir) throws Exception {
         Path out = Files.createDirectories(dir.resolve("gallery"));
-        Path tool = script(dir, "gallery-dl-done", """
+        Path tool = Check.script(dir, "gallery-dl-done", """
                 f="$FAKE_OUT/pixiv_1.mp4"
                 echo "  $f"
                 printf ' 45%%  1.20MB 300.00kB/s\\r'
@@ -176,35 +183,42 @@ public class FetchTest {
     }
 
     static void failures(Path dir) throws Exception {
-        Path tool = script(dir, "yt-dlp-fail", """
+        Path tool = Check.script(dir, "yt-dlp-fail", """
                 echo "$FAKE_MSG"
                 exit 1
                 """);
         Fetch.Result missing = Fetch.run(new Fetch.Request(YT, dir, null, null, null),
                 new FakeTools(null, null, null, Map.of()), new Recorder());
-        Check.eq("missingTool", new Fetch.Result(Fetch.Outcome.FAILED_PERMANENT, "yt-dlp" + Fetch.NOT_INSTALLED, List.of(), ""),
+        Check.eq("missingTool",
+                new Fetch.Result(Fetch.Outcome.FAILED_PERMANENT, "yt-dlp" + Fetch.NOT_INSTALLED, List.of(), ""),
                 missing);
-        Fetch.Result notFound = Fetch.run(new Fetch.Request(YT, dir, null, null, null), new FakeTools(tool.toString(), null, null,
-                Map.of("FAKE_MSG", "ERROR: [youtube] x: HTTP Error 404: Not Found")), new Recorder());
+        Fetch.Result notFound = Fetch.run(new Fetch.Request(YT, dir, null, null, null),
+                new FakeTools(tool.toString(), null, null,
+                        Map.of("FAKE_MSG", "ERROR: [youtube] x: HTTP Error 404: Not Found")), new Recorder());
         Check.eq("notFoundPermanent", Fetch.Outcome.FAILED_PERMANENT, notFound.outcome());
         Check.eq("notFoundReason", Fetch.NOT_FOUND, notFound.reason());
         // YouTube's answer for a video that isn't there: asking again gets the same, so it is not retried
-        Fetch.Result gone = Fetch.run(new Fetch.Request(YT, dir, null, null, null), new FakeTools(tool.toString(), null, null,
-                Map.of("FAKE_MSG", "ERROR: [youtube] x: This video is unavailable")), new Recorder());
+        Fetch.Result gone = Fetch.run(new Fetch.Request(YT, dir, null, null, null),
+                new FakeTools(tool.toString(), null, null,
+                        Map.of("FAKE_MSG", "ERROR: [youtube] x: This video is unavailable")), new Recorder());
         Check.eq("gone", new Fetch.Result(Fetch.Outcome.FAILED_PERMANENT, Fetch.NOT_FOUND, List.of(), ""), gone);
-        Fetch.Result transientError = Fetch.run(new Fetch.Request(YT, dir, null, null, null), new FakeTools(tool.toString(),
-                null, null, Map.of("FAKE_MSG", "ERROR: HTTP Error 503: Service Unavailable")), new Recorder());
-        Check.eq("transient", new Fetch.Result(Fetch.Outcome.FAILED, "HTTP Error 503: Service Unavailable", List.of(), ""),
+        Fetch.Result transientError = Fetch.run(new Fetch.Request(YT, dir, null, null, null),
+                new FakeTools(tool.toString(), null, null,
+                        Map.of("FAKE_MSG", "ERROR: HTTP Error 503: Service Unavailable")), new Recorder());
+        Check.eq("transient",
+                new Fetch.Result(Fetch.Outcome.FAILED, "HTTP Error 503: Service Unavailable", List.of(), ""),
                 transientError);
         // A post of photos only (an Instagram carousel): each item fails on its own and the last line is the playlist's
         // end, so the last line alone read as a failure worth retrying, tried again for days.
         Link carousel = new Link(Site.INSTAGRAM, "ig:DWFGzEJjko4", "https://www.instagram.com/p/DWFGzEJjko4/");
-        Fetch.Result photos = Fetch.run(new Fetch.Request(carousel, dir, null, null, null), new FakeTools(tool.toString(),
-                null, null, Map.of("FAKE_MSG", """
+        Fetch.Result photos = Fetch.run(new Fetch.Request(carousel, dir, null, null, null),
+                new FakeTools(tool.toString(), null, null, Map.of("FAKE_MSG", """
                         [download] Downloading item 1 of 2
-                        ERROR: [Instagram] DWE5R9ljl9R: No video formats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q=
+                        ERROR: [Instagram] DWE5R9ljl9R: No video formats found!; please report this issue on  https://\
+                        github.com/yt-dlp/yt-dlp/issues?q=
                         [download] Downloading item 2 of 2
-                        ERROR: [Instagram] DWE5R9lDrj5: No video formats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q=
+                        ERROR: [Instagram] DWE5R9lDrj5: No video formats found!; please report this issue on  https://\
+                        github.com/yt-dlp/yt-dlp/issues?q=
                         [download] Finished downloading playlist: Post by superherodex""")), new Recorder());
         Check.eq("photosOnlyPermanent", Fetch.Outcome.FAILED_PERMANENT, photos.outcome());
         Check.eq("photosOnlyReason", Fetch.NO_VIDEO_IN_POST, photos.reason());
@@ -213,7 +227,8 @@ public class FetchTest {
                 null, null, Map.of("FAKE_MSG", """
                         WARNING: [youtube] x: n challenge solving failed: Some formats may be missing.
                         WARNING: Only images are available for download. use --list-formats to see them
-                        ERROR: [youtube] x: Requested format is not available. Use --list-formats for a list of available formats""")),
+                        ERROR: [youtube] x: Requested format is not available. Use --list-formats for a list of \
+                        available formats""")),
                 new Recorder());
         Check.eq("jsSolver", new Fetch.Result(Fetch.Outcome.FAILED_PERMANENT, Fetch.JS_SOLVER, List.of(), ""), solver);
         // A full disk while yt-dlp saves its cookie jar: the path names "cookies", which read as "sign in again".
@@ -229,7 +244,7 @@ public class FetchTest {
     /** Interrupting the calling thread while the tool runs kills it (and its child) and deletes the partial file. */
     static void cancel(Path dir) throws Exception {
         Path out = Files.createDirectories(dir.resolve("cancel"));
-        Path tool = script(dir, "yt-dlp-sleep", """
+        Path tool = Check.script(dir, "yt-dlp-sleep", """
                 f="$FAKE_OUT/long.mp4"
                 echo "[hlsnative] Total fragments: 3"
                 echo "[download] Destination: $f"
@@ -275,13 +290,14 @@ public class FetchTest {
         Check.that("fragmentsDeleted", !Files.exists(out.resolve("long.mp4.part-Frag1"))
                 && !Files.exists(out.resolve("long.mp4.part-Frag3.part")), "");
         Check.eq("bothPidsSeen", 2, pids.size());
-        Check.that("toolAndChildKilled", pids.stream().noneMatch(pid -> ProcessHandle.of(pid).map(ProcessHandle::isAlive)
-                .orElse(false)), pids.toString());
+        Check.that("toolAndChildKilled",
+                pids.stream().noneMatch(pid -> ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)),
+                pids.toString());
     }
 
     /** A zero time limit stops a tool that would never end by itself. */
     static void timeout(Path dir) throws Exception {
-        Path tool = script(dir, "yt-dlp-forever", "exec sleep 1000\n");
+        Path tool = Check.script(dir, "yt-dlp-forever", "exec sleep 1000\n");
         Fetch.Result res = Fetch.run(new Fetch.Request(YT, dir, null, null, Duration.ZERO),
                 new FakeTools(tool.toString(), null, null, Map.of()), new Recorder());
         Check.eq("timeoutOutcome", Fetch.Outcome.FAILED, res.outcome());
@@ -295,14 +311,16 @@ public class FetchTest {
 
     /** X hides a sensitive post's video from guests: without cookies "no video" means "log in". */
     static void xGuest(Path dir) throws Exception {
-        Path tool = script(dir, "yt-dlp-x", "echo \"$FAKE_MSG\"\nexit 1\n");
+        Path tool = Check.script(dir, "yt-dlp-x", "echo \"$FAKE_MSG\"\nexit 1\n");
         Link x = new Link(Site.X, "x:1", "https://x.com/a/status/1");
         Tools t = new FakeTools(tool.toString(), null, null,
                 Map.of("FAKE_MSG", "ERROR: [twitter] 1: No video could be found in this tweet"));
-        Check.eq("xGuestNeedsLogin", Fetch.LOGIN_NEEDED, Fetch.run(new Fetch.Request(x, dir, null, null, null), t, new Recorder()).reason());
+        Check.eq("xGuestNeedsLogin", Fetch.LOGIN_NEEDED,
+                Fetch.run(new Fetch.Request(x, dir, null, null, null), t, new Recorder()).reason());
         Path cookies = dir.resolve("x.com_cookies.txt");
         Files.writeString(cookies, "# Netscape HTTP Cookie File\n.x.com\tTRUE\t/\tTRUE\t0\tauth_token\tabc\n");
-        Check.eq("xLoggedInNoVideo", Fetch.NO_VIDEO, Fetch.run(new Fetch.Request(x, dir, null, cookies, null), t, new Recorder()).reason());
+        Check.eq("xLoggedInNoVideo", Fetch.NO_VIDEO,
+                Fetch.run(new Fetch.Request(x, dir, null, cookies, null), t, new Recorder()).reason());
     }
 
     /** Publication dates and authors: what counts as one, and the command that asks for them. */
@@ -319,10 +337,11 @@ public class FetchTest {
         for (String no : new String[]{"NA", "", "  ", null}) Check.eq("noAuthor " + no, null, Fetch.author(no));
         List<String> details = Fetch.detailsCommand(r, ytDlp, null);
         Check.that("detailsCommand", details.contains("--skip-download") && !details.contains("--no-simulate")
-                && details.contains("%(upload_date)s\t" + Fetch.AUTHOR_FIELDS) && details.get(details.size() - 1).equals(l.url()),
-                String.valueOf(details));
+                && details.contains("%(upload_date)s\t" + Fetch.AUTHOR_FIELDS)
+                && details.get(details.size() - 1).equals(l.url()), String.valueOf(details));
         Check.that("publishedCommandSkipsDownload", cmd.contains("--skip-download") && cmd.contains("%(upload_date)s")
-                && cmd.get(cmd.size() - 1).equals(l.url()) && cmd.get(cmd.size() - 2).equals("--"), String.valueOf(cmd));
+                && cmd.get(cmd.size() - 1).equals(l.url()) && cmd.get(cmd.size() - 2).equals("--"),
+                String.valueOf(cmd));
     }
 
     /** What a cleanup may delete: only what the tools leave while working. */
@@ -335,7 +354,8 @@ public class FetchTest {
             Check.that("notLeftover " + no, !Fetch.isLeftover(no), "");
         }
         Check.that("cookieCopy", Fetch.isCookieCopy("instatray-cookies-9575153311296723921.txt"), "");
-        Check.that("notCookieCopy", !Fetch.isCookieCopy("instatray-cookies-test123") && !Fetch.isCookieCopy("x.com_cookies.txt"), "");
+        Check.that("notCookieCopy",
+                !Fetch.isCookieCopy("instatray-cookies-test123") && !Fetch.isCookieCopy("x.com_cookies.txt"), "");
     }
 
     /** A failure with the disk (nearly) full is DISK_FULL even when the tool doesn't say so. */
@@ -352,32 +372,38 @@ public class FetchTest {
         Check.eq("lastNumber", 720, Media.lastNumber("[youtube] x: Downloading\n1080\n720\n"));
         Check.eq("lastNumberNA", 0, Media.lastNumber("NA\nERROR: nope\n"));
         Tools fake = new FakeTools("/bin/yt-dlp", null, null, Map.of());
-        List<String> cmd = Fetch.plannedHeightCommand(new Fetch.Request(YT, dir, null, null, null, Quality.P480), fake, null);
+        List<String> cmd =
+                Fetch.plannedHeightCommand(new Fetch.Request(YT, dir, null, null, null, Quality.P480), fake, null);
         Check.eq("plannedFormat", Quality.P480.ytDlpFormat(), after(cmd, "-f"));
         Check.eq("plannedPrint", "%(height)s", after(cmd, "--print"));
         Check.that("plannedNoDownload", !cmd.contains("--no-simulate"), cmd.toString());
         Check.eq("plannedUrlLast", "--", cmd.get(cmd.size() - 2));
-        Path yt = script(dir, "yt-dlp-height", "echo 'WARNING: x'\necho 480\n");
+        Path yt = Check.script(dir, "yt-dlp-height", "echo 'WARNING: x'\necho 480\n");
         Check.eq("plannedHeight", 480, Fetch.plannedHeight(new Fetch.Request(YT, dir, null, null, null, Quality.P480),
                 new FakeTools(yt.toString(), null, null, Map.of())));
         Check.eq("plannedGallery", 0, Fetch.plannedHeight(new Fetch.Request(PIXIV, dir, null, null, null), fake));
-        Path info = script(dir, "yt-dlp-details", "echo 'WARNING: x\ty'\nprintf '20261220\\thorse dentist\\n'\n");
+        Path info = Check.script(dir, "yt-dlp-details", "echo 'WARNING: x\ty'\nprintf '20261220\\thorse dentist\\n'\n");
         Check.eq("details", new Fetch.Details("20261220", "horse dentist"),
-                Fetch.details(new Fetch.Request(YT, dir, null, null, null), new FakeTools(info.toString(), null, null, Map.of())));
-        Path none = script(dir, "yt-dlp-details-na", "printf 'NA\\tNA\\n'\n");
+                Fetch.details(new Fetch.Request(YT, dir, null, null, null),
+                        new FakeTools(info.toString(), null, null, Map.of())));
+        Path none = Check.script(dir, "yt-dlp-details-na", "printf 'NA\\tNA\\n'\n");
         Check.eq("detailsNone", new Fetch.Details(null, null),
-                Fetch.details(new Fetch.Request(YT, dir, null, null, null), new FakeTools(none.toString(), null, null, Map.of())));
-        Path silent = script(dir, "yt-dlp-details-err", "echo 'ERROR: gone'\nexit 1\n");
+                Fetch.details(new Fetch.Request(YT, dir, null, null, null),
+                        new FakeTools(none.toString(), null, null, Map.of())));
+        Path silent = Check.script(dir, "yt-dlp-details-err", "echo 'ERROR: gone'\nexit 1\n");
         Check.eq("detailsNoAnswer", null,
-                Fetch.details(new Fetch.Request(YT, dir, null, null, null), new FakeTools(silent.toString(), null, null, Map.of())));
+                Fetch.details(new Fetch.Request(YT, dir, null, null, null),
+                        new FakeTools(silent.toString(), null, null, Map.of())));
         Check.eq("detailsGallery", null, Fetch.details(new Fetch.Request(PIXIV, dir, null, null, null), fake));
-        Path date = script(dir, "yt-dlp-date", "echo NA\necho 20261220\n");
+        Path date = Check.script(dir, "yt-dlp-date", "echo NA\necho 20261220\n");
         Check.eq("publishedDate", "20261220",
-                Fetch.publishedDate(new Fetch.Request(YT, dir, null, null, null), new FakeTools(date.toString(), null, null, Map.of())));
-        Check.eq("publishedDateGallery", null, Fetch.publishedDate(new Fetch.Request(PIXIV, dir, null, null, null), fake));
+                Fetch.publishedDate(new Fetch.Request(YT, dir, null, null, null),
+                        new FakeTools(date.toString(), null, null, Map.of())));
+        Check.eq("publishedDateGallery", null,
+                Fetch.publishedDate(new Fetch.Request(PIXIV, dir, null, null, null), fake));
         // ffprobe is looked up next to ffmpeg
-        Path ffmpeg = script(dir, "ffmpeg", "exit 0\n");
-        script(dir, "ffprobe", "echo 1080\n");
+        Path ffmpeg = Check.script(dir, "ffmpeg", "exit 0\n");
+        Check.script(dir, "ffprobe", "echo 1080\n");
         Path video = dir.resolve("v.mp4");
         Files.writeString(video, "x");
         Check.eq("videoHeight", 1080, Fetch.videoHeight(video, ffmpeg.toString()));
@@ -389,7 +415,7 @@ public class FetchTest {
 
     /** Tools.environment: the tools' folders first on PATH, and Python told to speak UTF-8. */
     static void environment() {
-        String sep = java.io.File.pathSeparator;
+        String sep = File.pathSeparator;
         Path a = Path.of("a"), b = Path.of("b");
         Tools t = new Tools() {
             public String ytDlp() { return a.resolve("yt-dlp").toString(); }
@@ -405,29 +431,31 @@ public class FetchTest {
             public String galleryDl() { return null; }
             public String ffmpeg() { return null; }
         };
-        Check.eq("envBareName", java.util.Objects.requireNonNullElse(System.getenv("PATH"), ""), bare.environment().get("PATH"));
+        Check.eq("envBareName", Objects.requireNonNullElse(System.getenv("PATH"), ""), bare.environment().get("PATH"));
     }
 
     /** gallery-dl results become mp4 (ffmpeg); interrupting the conversion kills ffmpeg and deletes its output. */
     static void playableMp4(Path dir) throws Exception {
         Path in = Files.createDirectories(dir.resolve("mp4"));
-        Path ok = script(dir, "ffmpeg-ok", "for a; do last=$a; done\nprintf mp4 > \"$last\"\n");
+        Path ok = Check.script(dir, "ffmpeg-ok", "for a; do last=$a; done\nprintf mp4 > \"$last\"\n");
         Path gif = Files.writeString(in.resolve("a.gif"), "gif");
         Path made = Fetch.toPlayableMp4(gif, ok.toString());
-        Check.that("mp4Made", made.equals(in.resolve("a.mp4")) && Files.exists(made) && !Files.exists(gif), String.valueOf(made));
+        Check.that("mp4Made", made.equals(in.resolve("a.mp4")) && Files.exists(made) && !Files.exists(gif),
+                String.valueOf(made));
         Check.eq("mp4AlreadyMp4", made, Fetch.toPlayableMp4(made, ok.toString()));
-        Path bad = script(dir, "ffmpeg-bad", "echo 'Invalid data found when processing input'\nexit 1\n");
+        Path bad = Check.script(dir, "ffmpeg-bad", "echo 'Invalid data found when processing input'\nexit 1\n");
         Path webm = Files.writeString(in.resolve("b.webm"), "webm");
         try {
             Fetch.toPlayableMp4(webm, bad.toString());
             Check.that("mp4FailureThrows", false, "");
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             Check.that("mp4FailureSays", e.getMessage().contains("Invalid data"), e.getMessage());
         }
         Check.that("mp4FailureKeepsOriginal", Files.exists(webm) && !Files.exists(in.resolve("b.mp4")), "");
         Check.eq("mp4NoFfmpeg", webm, Fetch.toPlayableMp4(webm, null));
 
-        Path slow = script(dir, "ffmpeg-slow", "for a; do last=$a; done\nprintf half > \"$last\"\necho \"PID $$\"\nexec sleep 1000\n");
+        Path slow = Check.script(dir, "ffmpeg-slow",
+                "for a; do last=$a; done\nprintf half > \"$last\"\necho \"PID $$\"\nexec sleep 1000\n");
         Path c = Files.writeString(in.resolve("c.gif"), "gif");
         Path out = in.resolve("c.mp4");
         AtomicReference<Throwable> thrown = new AtomicReference<>();
@@ -445,15 +473,8 @@ public class FetchTest {
         while (!Files.exists(out) && System.nanoTime() < end) Thread.sleep(10);
         caller.interrupt();
         caller.join();
-        Check.that("mp4CancelThrows", thrown.get() instanceof java.io.InterruptedIOException, String.valueOf(thrown.get()));
+        Check.that("mp4CancelThrows", thrown.get() instanceof InterruptedIOException, String.valueOf(thrown.get()));
         Check.that("mp4CancelInterruptKept", stillInterrupted.get(), "");
         Check.that("mp4CancelDeletesOutput", !Files.exists(out) && Files.exists(c), "");
-    }
-
-    static Path script(Path dir, String name, String body) throws Exception {
-        Path p = dir.resolve(name);
-        Files.writeString(p, "#!/bin/sh\n" + body);
-        Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwx------"));
-        return p;
     }
 }

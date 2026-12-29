@@ -1,4 +1,4 @@
-# Acciones of one row (back/window: actions.rs, actions_view.rs, view.rs height_text; ui/actions.slint): spanish<TAB>english
+# Acciones of one row (back/window: actions.rs, actions_view.rs, words.rs height_text; ui/actions.slint): spanish<TAB>english
 Acciones	Actions
 Volver a bajar	Download again
 Video	Video
@@ -38,3 +38,4 @@ No se pudo extraer el sonido.	The sound could not be extracted.
 Extrayendo el sonido…	Extracting the sound…
 Copiado	Copied
 Enlace	Link
+Problema	Problem

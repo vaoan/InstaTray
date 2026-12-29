@@ -202,21 +202,13 @@ fn leftovers() {
 
 #[test]
 fn published_dates() {
-    assert_eq!(fetch::upload_date(Some(" 20261220\n")).as_deref(), Some("20261220"));
-    for no in [
-        Some("NA"),
-        Some(""),
-        Some("2026122"),
-        Some("20261320"),
-        Some("20261232"),
-        Some("18991231"),
-        Some("abc20261220"),
-        None,
-    ] {
+    assert_eq!(fetch::upload_date(" 20261220\n").as_deref(), Some("20261220"));
+    // "" stands for Java's null too
+    for no in ["NA", "", "2026122", "20261320", "20261232", "18991231", "abc20261220"] {
         assert_eq!(fetch::upload_date(no), None, "notUploadDate {no:?}");
     }
-    assert_eq!(fetch::author(Some(" horse dentist\n")).as_deref(), Some("horse dentist"));
-    for no in [Some("NA"), Some(""), Some("  "), None] {
+    assert_eq!(fetch::author(" horse dentist\n").as_deref(), Some("horse dentist"));
+    for no in ["NA", "", "  "] {
         assert_eq!(fetch::author(no), None, "noAuthor {no:?}");
     }
     let l = Link::new(Site::YOUTUBE, "yt:abc".into(), "https://youtu.be/abc".into());

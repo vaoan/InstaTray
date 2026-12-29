@@ -1,5 +1,5 @@
-// One painted row per download: the site's tile and/or the video's picture (Ajustes → Miniaturas), title, grey status line, progress bar, and the
-// buttons in a fixed column (Grid) so every row fills the same grid.
+// One painted row per download: the site's tile and/or the video's picture (Ajustes → Miniaturas), title, grey
+// status line, progress bar, and the buttons in a fixed column (Grid) so every row fills the same grid.
 
 import { Theme, Glass, Fonts, Grid, Pictures } from "theme.slint";
 import { Glyph, GlyphKind } from "glyph.slint";
@@ -13,7 +13,7 @@ import {
 } from "widgets.slint";
 
 // The grey line's colour: green when done, red when it failed or the file is gone, grey otherwise.
-export enum Tone { normal, ok, bad, muted }
+export enum Tone { normal, ok, bad }
 
 // The row's progress bar: none, a known percentage, or the block that sweeps until the tool reports one.
 export enum Bar { none, determinate, indeterminate }
@@ -27,6 +27,8 @@ export struct RowData {
     // a mark drawn before the subtitle (✓ done, ✕ failed: not every system font has them), in its colour
     mark: GlyphKind,
     tone: Tone,
+    // what to do about a failure (view.rs's Problem), shown with the whole text under the pointer; "" none
+    help: string,
     tile: image,
     // the video's picture (asked of the back while the window shows; only finished rows with their file have one)
     picture: image,
@@ -69,8 +71,8 @@ export component JobRow inherits Rectangle {
 
     property <length> second-x: self.width - Grid.inset - Grid.button-w;
     property <length> first-x: second-x - Grid.gap - Grid.button-w;
-    property <length> trash-x: first-x - Grid.gap - Grid.trash-w;
-    property <length> actions-x: trash-x - Grid.gap - Grid.trash-w;
+    property <length> trash-x: first-x - Grid.gap - Grid.icon-button-w;
+    property <length> actions-x: trash-x - Grid.gap - Grid.icon-button-w;
     property <length> button-y: (self.height - Grid.target) / 2;
     property <length> text-x: Grid.row-text-x(pictures);
     property <length> picture-x: Grid.picture-x(pictures);
@@ -78,18 +80,27 @@ export component JobRow inherits Rectangle {
     // with Miniaturas "on" a row without a picture shows its tile where the picture would be
     property <bool> tile-alone: pictures != Pictures.on || !data.has-picture;
     // text and progress bar end before the ⋯ button, the leftmost column
-    property <length> text-w: actions-x - 12px - text-x;
+    property <length> text-w: actions-x - Grid.tile-gap - text-x;
     property <bool> with-bar: data.bar != Bar.none;
-    // the grey line: higher with a bar under it; after its mark (10 px + 3 px) when it has one
+    // the lines from the top of the row: title, grey line, bar (title and grey line higher with a bar under them)
+    property <length> title-y: with-bar ? 5px : 9px;
     property <length> subtitle-y: with-bar ? 23px : 27px;
-    property <length> mark-w: data.mark != GlyphKind.none ? 13px : 0px;
+    property <length> bar-y: 42px;
+    // the grey line's mark and the room after it
+    property <length> mark-size: 10px;
+    property <length> mark-w: data.mark != GlyphKind.none ? mark-size + 3px : 0px;
+    // the selected row's plate: inside the row by these, rounded
+    property <length> plate-x: 6.5px;
+    property <length> plate-y: 2.5px;
+    // how far the site's small tile reaches out of the picture's corner
+    property <length> badge-out: 4px;
     property <color> subtitle-color: data.tone == Tone.ok ? Theme.c.ok : data.tone == Tone.bad ? Theme.c.bad : Theme.c.secondary;
 
     if data.selected: Rectangle {
-        x: 6.5px;
-        y: 2.5px;
-        width: parent.width - 13px;
-        height: parent.height - 5px;
+        x: plate-x;
+        y: plate-y;
+        width: parent.width - 2 * plate-x;
+        height: parent.height - 2 * plate-y;
         border-radius: 7px;
         background: Theme.c.selection;
         border-width: 1px;
@@ -140,8 +151,8 @@ export component JobRow inherits Rectangle {
     }
     // the site, small, on the picture's corner
     if !tile-alone: SiteTile {
-        x: picture-x + Grid.picture-w - self.width + 4px;
-        y: picture-y + Grid.picture-h - self.height + 4px;
+        x: picture-x + Grid.picture-w - self.width + badge-out;
+        y: picture-y + Grid.picture-h - self.height + badge-out;
         width: Grid.badge;
         height: Grid.badge;
         source: data.tile;
@@ -149,7 +160,7 @@ export component JobRow inherits Rectangle {
 
     title := Text {
         x: text-x;
-        y: with-bar ? 5px : 9px;
+        y: title-y;
         width: text-w;
         text: data.title;
         font-size: Fonts.base;
@@ -161,8 +172,8 @@ export component JobRow inherits Rectangle {
     if data.mark != GlyphKind.none: Glyph {
         x: text-x - 1px;
         y: subtitle-y + 2px;
-        width: 10px;
-        height: 10px;
+        width: mark-size;
+        height: mark-size;
         kind: data.mark;
         ink: subtitle-color;
     }
@@ -175,20 +186,19 @@ export component JobRow inherits Rectangle {
         color: subtitle-color;
         overflow: elide;
     }
-    // what "…" cut off, whole, under the pointer (a narrow window cuts the grey line's date and author)
-    Rectangle {
+    // what "…" cut off, whole, under the pointer (a narrow window cuts the grey line's date and author), and
+    // what to do about a failure
+    HoverTip {
         x: text-x;
         width: text-w;
-
-        HoverTip {
-            tip: title.preferred-width > title.width || subtitle.preferred-width > subtitle.width
-                ? data.title + "\n" + data.subtitle : "";
-        }
+        tip: data.help != "" ? data.title + "\n" + data.subtitle + "\n\n" + data.help
+            : title.preferred-width > title.width || subtitle.preferred-width > subtitle.width
+            ? data.title + "\n" + data.subtitle : "";
     }
 
     if with-bar: ProgressBar {
         x: text-x;
-        y: 42px;
+        y: bar-y;
         width: text-w;
         fraction: data.fraction;
         indeterminate: data.bar == Bar.indeterminate;

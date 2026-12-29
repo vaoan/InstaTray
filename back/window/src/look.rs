@@ -18,10 +18,10 @@ pub fn apply(choice: lang::Choice) {
 
 /// For the previews and tests: one language, whatever the system's.
 pub fn set_english(english: bool) {
+    lang::force(english); // process-wide: another thread may have switched it
     if APPLIED.with(Cell::get) == Some(english) {
         return;
     }
-    lang::force(english);
     // Spanish is the source language ("" = untranslated). Before the first window exists Slint refuses (and then
     // picks the system's language by itself when it makes one): not remembered, so the next call asks again.
     if slint::select_bundled_translation(if english { "en" } else { "" }).is_ok() {

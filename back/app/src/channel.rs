@@ -1,7 +1,6 @@
 //! The loopback port that makes the app single-instance, lets it be driven from a terminal (one line in, one
-//! line out) and carries the front's connection (PROTOCOL.md). (Port of ControlChannel.java.)
+//! line out) and carries the front's connection (PROTOCOL.md).
 
-use crate::names;
 pub use instatray_shared::channel::{loopback, PORT};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -13,16 +12,21 @@ pub fn bind(port: u16) -> std::io::Result<TcpListener> {
     TcpListener::bind(loopback(port))
 }
 
-/// The port, for the first copy to run. None when another copy has it: that one was asked to show its window.
+/// The port, for the first copy to run. None when another copy has it: that one was asked to show its window (or,
+/// when nothing answers there, the port is someone else's: logged, since the app can't run without it).
 pub fn claim() -> Option<TcpListener> {
-    if let Ok(l) = bind(PORT) {
-        Some(l)
-    } else {
-        if let Ok(mut s) = TcpStream::connect_timeout(&loopback(PORT), Duration::from_secs(2)) {
+    let busy = match bind(PORT) {
+        Ok(l) => return Some(l),
+        Err(e) => e,
+    };
+    match TcpStream::connect_timeout(&loopback(PORT), Duration::from_secs(2)) {
+        Ok(mut s) => {
             let _ = s.write_all(b"\n");
+            crate::log::write("Already running: asked that copy to show its window");
         }
-        None
+        Err(e) => crate::log::write(format!("ERROR port {PORT} is taken ({busy}) and nothing answers there ({e})")),
     }
+    None
 }
 
 /// A connection whose first line starts with "{": the front's hello. True = taken (it stays open, served on a
@@ -79,7 +83,7 @@ fn connection(s: TcpStream, command: &dyn Fn(&str) -> String, front: &dyn Handof
         if !front.take(s, input, &line) {
             crate::log::write(format!(
                 "Channel: a JSON line that isn't the front's hello: {}",
-                names::shorten(&line, 120)
+                crate::log::excerpt(&line)
             ));
         }
         return;

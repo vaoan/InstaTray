@@ -2,7 +2,6 @@ package instatray.core;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.regex.Pattern;
 
 /**
  * The supported sites: which engine downloads them, the yt-dlp file name template, how their cookie files are named
@@ -130,11 +129,19 @@ public enum Site {
         for (String k : cookieKeys) {
             // keys with a dot are whole domains ("x.com", "kick.com"): they must start the file name,
             // so "netflix.com_cookies.txt" is not taken for X
-            boolean hit = k.contains(".")
-                    ? lowerName.matches("(?:www\\.)?" + Pattern.quote(k) + ".*")
+            boolean hit = k.contains(".") ? startsWith(lowerName, "www." + k) || startsWith(lowerName, k)
                     : lowerName.contains(k);
             if (hit) return true;
         }
         return false;
+    }
+
+    /**
+     * {@code name.matches(quote(prefix) + ".*")} without a pattern per call: the name starts with the prefix and the
+     * rest holds no line terminator (which "." doesn't match).
+     */
+    private static boolean startsWith(String name, String prefix) {
+        return name.startsWith(prefix) && name.substring(prefix.length()).chars()
+                .noneMatch(c -> c == '\n' || c == '\r' || c == '\u0085' || c == '\u2028' || c == '\u2029');
     }
 }

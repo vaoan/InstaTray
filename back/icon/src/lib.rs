@@ -1,12 +1,15 @@
-//! InstaTray's menu-bar icons: Liquid Glass tiles (macOS 26 look: continuous-corner squircle, soft light, specular
-//! rim). This crate is the only source of the icons (it was first ported, pixel for pixel, from the app's earlier
-//! Java drawing code).
+//! InstaTray's pictures: Liquid Glass tiles (macOS 26 look: continuous-corner squircle, soft light, specular rim)
+//! for the menu-bar / notification-area icon, the window's site tiles and the app icon files, plus the rows'
+//! thumbnails cut to size (`cover_png`). This crate is the only source of the icons (it was first ported, pixel for
+//! pixel, from the app's earlier Java drawing code).
 //!
 //! Idle: aqua tile with a white download arrow (the project's own icon), or only the arrow as a template image.
 //! Busy: the tile takes the color of the site being downloaded, fills bottom→top with its saturated color over a
 //! washed-out version, and shows the percent ("45%", small superscript "%") or the pending count ("3", "9+").
+//! `Mark::Bare` = the window's site tiles; `sheet` = the README's pictures of every state and palette.
 //!
-//! `render*` return PNG bytes, `render_rgba` the pixels themselves (straight RGBA, what Slint and Windows icons take).
+//! `render*` return PNG bytes, `render_rgba` the pixels themselves (straight RGBA, what Slint and Windows icons take),
+//! `decode_rgba` turns a PNG back into them. The bin `instatray-icon` writes the app icon files (build.sh).
 //! The badge font is read from the system on each badge drawn (never kept in memory): Helvetica Neue Bold on macOS,
 //! Segoe UI Bold / Arial Bold on Windows. Without a font the badge is left out.
 
@@ -17,10 +20,12 @@ use tiny_skia::{
     RadialGradient, Rect, Shader, SpreadMode, Stroke, Transform,
 };
 
-/// Menu-bar icon: 22pt at 2x for Retina.
+/// Menu-bar icon: 22pt at 2x for Retina (src/InstaTrayBar.swift's `Bar.size` = 22 shows it at that size).
 pub const TRAY_PX: u32 = 44;
 
-/// Declares `Palette`: each variant with its colors, `values()` (in this order), `name()`, `colors()`.
+/// Declares `Palette`: each variant with its colors, `values()` (in this order), `name()`, `colors()`. Not the
+/// engine's `named_enum!` (nor the shared crate's `channel_enum!`): each variant carries its colours, and this crate
+/// depends on no other of ours (the engine only for a test).
 macro_rules! palettes {
     ($($variant:ident => $colors:expr,)+) => {
         /// Base colors of the tile, painted as a diagonal gradient (bottom-left → top-right). Same names as the

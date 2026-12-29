@@ -34,10 +34,10 @@ java parity). Keep the channel language-neutral and documented.
   `names`, `prefs`, `time` re-export the shared module and add the back-only parts (`bind`/`claim`/`serve`;
   `Job`/`JobRef`/`ordered`/`Job::row`; language listeners (the tray's); `job_name`, `cookie_source`, `one_line`;
   `BackPrefs` (`out_dir`, `quality_for`), `prefs::follow` (logs changes, applies the language), `on_off`,
-  `back_key::UPGRADED_AT` (`upgraded_at`/`set_upgraded_at`: not a choice, the window never reads it); `local_stamp`,
+  `back_key::UPGRADED_AT` (`upgraded_at`/`set_upgraded_at` over a `Store`: not a choice, the window never reads it); `local_stamp`,
   `properties_stamp`), so its code still says `crate::job`. `log`
   is the app's alone. The window depends on shared + engine + icon; the app only as a dev-dependency
-  (`window/tests/channel.rs`). Back-only parts stay in the app: `settings.rs` (`Disk` store + the .properties file),
+  (`window/tests/channel.rs`). Back-only parts stay in the app: `settings.rs` (`Disk::in_dir(state_dir)` store + the .properties file),
   `jobline.rs` (jobs.tsv lines), `channel.rs` (`claim`/`serve`/`Handoff`), `hosts.rs` (the host traits),
   `autostart.rs`, `platform.rs`. **The back sends data, never window texts**: the window words the search summary
   (`query_view::summary_line`), the folder label (`settings_view::videos_folder_label`), the cookie line
@@ -123,6 +123,13 @@ The engine exists twice and must stay identical: Java `core/` (published for Uni
 - Same names in snake_case (`links::find`, `cookies::for_link`, `fetch::run`, `probe`, `progress`…), same constants
   and reason strings. Cancel = `Cancel` token (mutex + condvar; `fetch::run` clears it on CANCELLED) instead of
   Java's interrupt; `Listener` is `&mut dyn`; tool trees are killed as a group (Unix) / `taskkill /T` (Windows).
+  Rust's `probe::links(urls, with_embeds, &Cancel)` takes a `Cancel` (answers received before it stay cached);
+  Java's has none. Both: the tools' stdin is empty (Java `Processes.builder`), `media`'s `run_quietly` stops
+  reading 2 s after the command ends.
+- The engine's public items mirror Java's (`lib.rs`: add, never narrow or rename). Paths: `Cancel`, `Engine`, `Link`,
+  `Quality`, `Site`, `is_executable`, `no_window` from the root; `fetch::{Request, FetchResult, Listener, Outcome}`,
+  `probe::Probe`, `progress::Progress`, `links::PageVideos` by module; `Tools` both. `util.rs` (`lock`),
+  `jre/uri.rs` (the URI port). `fetch::upload_date` / `author` take `&str` (`""` = Java's null).
 - Java regex features the `regex` crate lacks (look-around) are hand-written; `jre.rs` translates the rest to Java's
   ASCII `\s \d \w \b`. `java.net.URI` resolution is ported.
 - Parity: `back/engine/tests/java_parity.tsv` (1,164 cases: links, candidates, hosts, keys, page scans, URL
@@ -131,7 +138,8 @@ The engine exists twice and must stay identical: Java `core/` (published for Uni
   `back/engine/src/java_parity.rs` (a test module: it reaches private `failure::classify`); test.sh's "java parity" step regenerates it from
   the Java library and fails if it differs from the committed file (regenerate it after a Java engine change).
 - Enums: `named_enum!` (engine: `Site`, `Engine`, `Quality`, `Outcome`) and the icon's `palettes!` generate the
-  variants, `values()` and `name()` from one list. One byte reader: `jre::Pieces` (with or without CR-LF folding).
+  variants, `values()` and `name()` from one list (apart from shared's `channel_enum!` on purpose: Java's names,
+  a palette's, the channel's; the crates don't depend on each other). One byte reader: `jre::Pieces` (with or without CR-LF folding).
 - Known Java bugs kept in Java (Rust differs on purpose): `Links.shortKey` throws on `ytdl:x`/`embed:x`/`gdl:x`;
   `Processes.killAndWait` doesn't force-kill children that ignore TERM after the parent exits; Probe's timeout kills
   only python, not its children.
@@ -140,7 +148,7 @@ The engine exists twice and must stay identical: Java `core/` (published for Uni
 The download engine is a separate library that depends on nothing but the JDK (no AWT/Swing, no UI
 texts or icons: those are the app's). Unichat (another app of the user's) uses it through JitPack, so its public API is a contract: add,
 don't rename. Texts are English/tool words; the app translates (`names.rs` display/label/folder_name, the `Fetch.*`
-reason constants mapped in `queue.rs` `reason_text`).
+reason constants mapped in `queue/reasons.rs` `reason_message`).
 - `Site` (+ `Engine`): engine, label (catch-alls: "Other sites"/"Embedded video"; the app's Spanish names and
   subfolders come from `names.rs` `folder_name`), yt-dlp template, cookie keys/domains, `Site.named()`.
 - `Link` (`site, key, url`; `libraryName()` = extractor/category of catch-alls). `Links` — `RULES`, `find`,
@@ -196,31 +204,40 @@ reason constants mapped in `queue.rs` `reason_text`).
   channel's commands goes into `main.rs`. Modules (the Java classes they replaced, for older notes; those marked
   *shared* live in `back/shared`, see "Back and front"):
   - `prefs.rs` *shared* (`Prefs`; `read` = the one place keys get their defaults; the window uses this same
-    `Prefs`, `replace`d from each state) + `settings.rs` (settings.properties, the `Disk` store).
-  - `tray/` (`TrayUi`, `Ui`, `NativeBar`): `mod.rs` = icon, menu, status line, badge, tooltip, notifications, the
+    `Prefs`, `replace`d from each state; every setter goes through `apply`: an unchanged value is neither saved
+    nor told) + `settings.rs` (settings.properties, the `Disk` store, `Disk::in_dir`).
+  - `tray/` (`TrayUi`, `Ui`: `status` takes a `Message`, re-worded on a language change; `NativeBar`,
+    `MenuActions`): `mod.rs` = icon, menu, status line, badge, tooltip (sent only when it changes), notifications, the
     `Backend` trait; `mac.rs` = the Swift helper; `windows.rs` = `Shell_NotifyIconW`, menu, balloons, clipboard.
     Icons come from the `back/icon` crate. `Source` (what the tray reads of the queue: pending, site, percent, current, paused, tools busy).
     `src/testkit.rs` (`Said`, `temp_dir`; `#[cfg(test)]`) = what the back's tests share.
-  - `queue.rs` (`DownloadQueue`): jobs.tsv (lines: `jobline.rs`), `Pending` + condvar worker, retries; `fetching`
-    holds the running `Cancel`; submodules `queue/history.rs` (`History`: downloaded.txt), `queue/details.rs`
-    (`start_details` / `details_when_idle`: published dates/authors), `queue/reasons.rs` (`reason_text`; fake_back
-    uses it for its sample failures). `Pending::take` (cancel/remove), `Failure` (Retry / Permanent /
+  - `queue.rs` (`DownloadQueue`): jobs.tsv (lines: `jobline.rs`), `Pending` + condvar worker, retries; each job gets
+    its own `Cancel` when the worker takes it, `Gate::fetching` = a tool is running (an install waits only for
+    that, so the worker can install a missing tool itself; a taken job waits while tools are replaced); a worker
+    panic is logged and fails the row ("internal error"); submodules `queue/history.rs` (`History`: downloaded.txt), `queue/details.rs`
+    (`start_details` / `details_when_idle`: published dates/authors), `queue/reasons.rs` (`reason_message`: every
+    failure reason, retryable ones, missing tools and time-outs too; fake_back uses it for its sample failures);
+    a retry's wait is data too (`wait_message`: "%d s" / "%d min"). `Pending::take` (cancel/remove), `Failure` (Retry / Permanent /
     PermanentSilent). Tests without the worker.
   - `intake.rs` (`LinkIntake`): clipboard watcher (`watch`; waits for `skip_what_is_copied` at start), `handle_with`
     (private; outside callers use `IntakeHost::submit` = force), pasted pages, the catch-all `Probe`, the notice.
   - `toolsetup/` (`ToolSetup`; reaches the app through `Ui` and `Gate`): `mod.rs` = the struct, `Gate`,
     `run_install` (queue held) / `run_logged`, `brew_command`, `installing` (the progress line); `locate.rs` =
     `locate`/`Located` (`for_engine`), `tool_name(Engine)`, `find_bin`, `missing_tools`, `library_python`,
-    `tool_environment`, finding brew/winget/python;
-    `install.rs` = `ensure_tools`, `install_tools` (the Ajustes button), brew/winget/pip installs, Homebrew's .pkg;
+    `tool_environment`, finding brew/winget/python (Windows: every `Python3*` folder, 3.10 or newer, newest
+    first; winget ids, the venv rule and the pip line live here, "keep in sync with windows/install.ps1"),
+    `ffmpeg_reading` (ffmpeg's command start, for audio and thumbnails);
+    `install.rs` = `ensure_tools` (returns nothing: the caller looks for its tool again), `install_tools` (the Ajustes button), brew/winget/pip installs, Homebrew's .pkg;
     `upgrade.rs` = `start_maintenance` (ensure, then `upgrade_tools_if_stale`), `upgrade_steps` (runner gets
     `(Step, args)`: `brew <verb> <args>`); `pixiv.rs` =
     `connect_pixiv`.
-  - `setup.rs` (`Setup`), `jobfiles.rs` (`JobFiles`), `audio.rs` (`AudioExtract`), `residues.rs` (`Residues`),
+  - `setup.rs` (`Setup`), `jobfiles.rs` (`JobFiles`), `audio.rs` (`AudioExtract`), `residues.rs` (`Residues`; the
+    running download reaches it through the `RunningDownload` trait),
     `cookiefiles.rs`, `autostart.rs`, `opener.rs` (`Opener`, `playable_path`), `proc.rs`, `platform.rs`, `files.rs`
     (`write_atomically`: settings.properties, jobs.tsv, thumbnails), `thumbs.rs` (the rows' pictures), `log.rs`
     (writes nowhere until main.rs's `log::to`; tests never set it: it is process-wide), `b64.rs` *shared*, `names.rs` (+ *shared*), `query.rs` *shared*,
-    `job.rs` (+ *shared*), `jobline.rs`, `hosts.rs` (the four host traits), `wire.rs`/`ops.rs`/`message.rs`
+    `job.rs` (+ *shared*), `jobline.rs`, `hosts.rs` (the four host traits; `QueueStatus` = paused / tools busy, which `QueueHost` and the
+    tray's `Source` build on; `Reply` = a one-time answer; `SetupHost::missing_tools` answers through a callback), `wire.rs`/`ops.rs`/`message.rs`
     *shared*, `channel.rs`, `backlink.rs`, `frontlink.rs`, `lang.rs` (+ *shared*), `time.rs` (+ *shared*: local
     dates/day starts, YYYYMMDD; the window's dates use it too).
   Shared helpers have one owner: `names.rs` (`shorten`, `keep_end`, `file_name`), `wire.rs` (`line`,
@@ -229,12 +246,13 @@ reason constants mapped in `queue.rs` `reason_text`).
   `b64` (shared: the thumbnails on the channel, the macOS helper's protocol, PowerShell's `-EncodedCommand`), `channel::loopback`, `platform::bundle_resource`,
   `proc::command` / `proc::run_lines` (every child process, the menu-bar helper too; the engine's `no_window` /
   `is_executable`; `run_lines`' limit is a real one, read on its own thread) + `proc::wait_or_kill` (time-limit a
-  started child: audio encoders, the front on quit) + `proc::strings` (a command line from literals), `names::one_line` (tab/newline-free fields), `opener::forget_playable`, `platform` for every
+  started child: the front on quit; audio encoders go through `run_lines`' limit) + `proc::strings` (a command line from literals), `names::one_line` (tab/newline-free fields), `opener::forget_playable`, `platform` for every
   OS-specific command or path (`shell_open`, `osascript`, `notification_command`, `terminal_command`,
   `open_in_terminal`, `install_pkg_as_admin`, `curl`, `launch_agents_dir`, `reg_delete_value`, `link_count`,
   `running_under_rosetta`, `window_exes` (the front's program), `play_dir_in` / `needs_play_link`,
-  `GUARDED_HOME_FOLDERS` / `SHARED_HOME_FOLDERS`, `APP_NAME`, `BREW_BIN_DIRS`), `toolsetup::{YT_DLP, GALLERY_DL,
-  FFMPEG, DENO}` (the first two re-exported from the engine's `tools`), `job::keeps_originals` (gallery-dl sites), `fetch::ffprobe_for`, `hosts::answer` (work on a thread, then answer),
+  `SHARED_HOME_FOLDERS`, `APP_NAME`, `BREW_BIN_DIRS` (= `src/common.sh` `find_brew`), `powershell`,
+  `winget_alias`, the Windows file names `BACK_EXE` / `WINDOW_EXE` / `ICON_FILE` / `STARTUP_LNK` (= windows/common.ps1)), `toolsetup::{YT_DLP, GALLERY_DL,
+  FFMPEG, DENO}` (the first two re-exported from the engine's `tools`), `job::keeps_originals` (*shared*: gallery-dl sites; also leaves them out of Ajustes → Calidad), `fetch::ffprobe_for`, `hosts::answer` (work on a thread, then answer),
   `QueueHost::find_key` / `find_id` (rows by key / by the channel's id), `CookieFiles::probe_request`, `Job::first_file`; enums that cross the channel are
   `channel_enum!`s (`VALUES` + `name` + `parse`; ops and events too: `ops::Op`/`Event`; a new op goes into PROTOCOL.md's table or `ops.rs`'s
   test fails); every wire shape is `x` + `read_x` with a round-trip test. The window's rows are the shared `Row`
@@ -276,14 +294,15 @@ reason constants mapped in `queue.rs` `reason_text`).
   `thumbnail` filter; 10 s limit (qlmanage hangs forever on a broken mp4), one at a time, cut by
   `instatray_icon::cover_png` to `replies::THUMB_W`×`THUMB_H` (128×72), cached as files in `<state>/thumbs/` keyed by
   path+size+mtime, an empty file = none, ≤ 400 kept). The back keeps none in memory. The window asks one at a time,
-  only while visible, only for shown rows with `view::has_picture` (DONE, file there), keeps only those
+  only while visible, only for shown rows with `view::file_there` (DONE, file there), keeps only those
   (`State::pictures`), drops them all on hide. Ajustes → Apariencia → Miniaturas (`thumbnails` = `prefs::Thumbnails`
   off/on/both, default on; Slint enum `Pictures`): on = picture with a 16 px site tile on its corner (the tile alone
   where there is none), both = tile then picture, off = tile only. Rows' text start: `Grid.row-text-x(pictures)`.
 - Downloads window (`downloads.rs` + `downloads.slint`) — the only window (empty list with nothing filtered out:
   `view::empty_text(filter, watching)` + a tinted "Pegar enlace" = the link sheet; a failure whose message is
-  `job::COOKIES_NEEDED` (`JobState::needs_cookies`) gets `Action::COOKIES` "Ver cookies" as its blue button =
-  Ajustes on `settings::COOKIES_TAB` (`Hooks::settings(Option<tab>)`); the row menu adds Abrir página when no
+  `job::COOKIES_NEEDED` (`view.rs` `needs_cookies`) gets `Action::COOKIES` "Ver cookies" as its blue button =
+  Ajustes on `SettingsTab::Cookies` (`Hooks::settings(Option<SettingsTab>)`; the Slint enum `SettingsTab`, its tabs a
+  `tab-names` list); the row menu adds Abrir página when no
   button has it; a row whose title or grey line is cut shows both whole in a tooltip; the search `Field` shows a
   magnifier `glyph`; Ajustes' section headers are sentence case, bold, text colour; its Cookies card has "Ver
   sitios" → the Cookies tab): a frosted bar on top (filter chips, then
@@ -303,6 +322,16 @@ reason constants mapped in `queue.rs` `reason_text`).
   release's `Homebrew.pkg` (github.com only) via `osascript … installer -pkg … with administrator privileges`
   (native password dialog); setup.command in Terminal only if that fails. Last card "Acerca de" = `AboutSlint`
   (license; see "Back and front").
+- What went wrong and what to do (user asked, 2026-12-28, after a YouTube "pide sesión" they couldn't read):
+  `view::problem` (`Problem`: reason whole, `help` = what to do, `fix` = `Fix::Cookies`/`Tools`/`Retry`, `urgent` =
+  only the user can fix it: the shared `job` templates `COOKIES_NEEDED`, `TOOL_MISSING`, `YOUTUBE_PART_MISSING`,
+  `DISK_FULL`, `PIXIV_CONNECT`, which the back's reasons.rs uses) for FAILED rows and gone files; the row's tip
+  shows it (`RowData.help`), Acciones opens with a "Problema" card (its `on_settings` hook), Ajustes → Cookies says
+  how to export cookies. Then (user: "una zona para mostrar esos mensajes muy importantes"): the alert over the
+  list (`notice.slint` `AlertCard`, `view::alert`): the newest urgent problem among all failed rows (not only the
+  shown ones), once for every row with the same message ("(%d descargas)"), its button = the `Fix` (Retry retries
+  them all); ✕ hides it for those rows this session (`State.dismissed`), a new failure brings it back. A `COOKIES_NEEDED`
+  failure's steps (`COOKIES_HOW`) reuse that message's arguments (site, what the file name must say).
 - Acciones (`actions.rs` + `actions_view.rs` + `actions.slint`) — "Acciones" of one row (⋯ column, left of ✕/🗑;
   also the context menu), user asked for it: watch/reveal, copy the link ("Copiado" after), file still at its path, quality of the file
   (`Fetch.videoHeight`: ffprobe next to ffmpeg) vs Ajustes vs today (`Fetch.plannedHeight`: same -f/-S with `--print
@@ -358,14 +387,16 @@ reason constants mapped in `queue.rs` `reason_text`).
   `sheet DIR` (the README's icon-states/icon-palettes images). API: `render(size, palette, Mark, progress:
   Option<f32>)` → PNG (`Mark::Arrow` / `Badge("45%")` / `Bare` = the window's site tiles, no font read),
   `render_rgba` (same, raw straight RGBA: the window's tiles), `render_idle`, `render_tray_arrow`, `decode_rgba`
-  (Windows' tray: it gets the PNG through `Backend::set_icon`). tiny-skia 0.12 = the version Slint builds.
+  (Windows' tray: it gets the PNG through `Backend::set_icon`), `cover_png` (the thumbnails' cut). tiny-skia 0.12 = the version Slint builds.
   Badge digits: the system's bold font read with `skrifa` 0.44 (the version Slint builds; HarfBuzz contour style, as
   ttf-parser drew them: the renders stayed byte-identical when it replaced ttf-parser, 2026-12-27).
 - `src/InstaTrayBar.swift` (→ `Contents/Resources/InstaTrayBar`, built by `swiftc` in build.sh; driven by
   `back/app/src/tray/mac.rs`): the menu-bar item drawn natively (user wanted the least margin: a Java TrayIcon was
   45pt wide; native variable-length item around the 22pt icon = 38pt, the 8pt each side is macOS's own item spacing).
   Line protocol on stdin (`icon` base64 PNG, `tip`, `menu` snapshot, `open` = click it, for capturing the highlight,
-  `read` → `clipboard<TAB>b64 text<TAB>b64 html`, `copy <b64>`) / stdout (`click <index>`, `clip`). Must stay
+  `read` → `clipboard<TAB>b64 text<TAB>b64 html`, `copy <b64>`; a menu line's `checked -1|0|1`: -1 = not a switch,
+  drawn like 0) / stdout (`click <index>`, `clip`). Its exit goes through `RunLoop.main.perform` (works with the
+  menu open). Must stay
   variable-length: a fixed length drew the click highlight off-centre (user noticed). Restarted if it dies.
   Icon size unchanged (user: "el icono que se mantenga como estaba").
 - `back/app/src/autostart.rs` — Ajustes → Inicio → "Abrir al iniciar sesión" (user asked for it, also to find and remove
@@ -377,23 +408,26 @@ reason constants mapped in `queue.rs` `reason_text`).
   steal it). The macOS half is untested on a real Mac (written on Windows, 2026-12-04).
 - `back/app/src/platform.rs` — everything macOS/Windows-specific for the back, pure and tested with the OS as an
   argument: state dir, tool lookup dirs + exe names, PATH for tools, Windows dark mode,
-  reveal/open/console commands, winget ids and pip commands.
+  reveal/open/console commands, PowerShell, winget's alias.
 - `windows/` — sources of the Windows package: `header.cmd` + `install.ps1` / `uninstall.ps1` (UTF-8, no BOM).
-  build.sh glues header + `common.ps1` (`Lang-English`/`Msg`, `Say`, `$app`, the file names `$backExe`/`$windowExe`/`$iconFile` (= build.sh's), the two shortcut paths, `Wait-Enter`, `Stop-InstaTray`) + script into one `.cmd` each (user asked: no .ps1 in the zip, nobody knows how to open
+  build.sh glues header + `common.ps1` (`Lang-English`/`Msg`, `Say`, `$app`, the file names `$backExe`/`$windowExe`/`$iconFile`/`$uninstaller`, written once: build.sh reads them from there
+  (`ps1_name`), `platform.rs` repeats them as consts, the two shortcut paths, `Wait-Enter`, `Stop-InstaTray`) + script into one `.cmd` each (user asked: no .ps1 in the zip, nobody knows how to open
   them): the header runs the rest of its own file as PowerShell, read as UTF-8; `$env:INSTATRAY_CMD` = the .cmd.
   Zip layout: only `Install InstaTray.cmd` at the top (obvious what to click; it says to unzip first when run from
   inside the zip), `files/` = `InstaTray.exe` (the back) + `InstaTrayWindow.exe` (the front, cargo's
   `instatray-window.exe` renamed), both cross-built with `x86_64-pc-windows-gnu` + Homebrew mingw-w64,
   `InstaTray.ico` (`instatray-icon ico`), `Uninstall InstaTray.cmd` (install.ps1 copies it next to the app too; opened from there it goes on from a copy in %TEMP%, since it deletes that folder). No Java: install.ps1 no longer installs it, and
-  removes an older version's `InstaTray.jar`/`java.txt` (and stops its javaw); shortcuts start the back's exe. File names and script comments in English (user asked); the messages follow the app's language. The scripts are never run as
-  .ps1 files. install.ps1 checks every program it runs (`Check-Native`: winget, venv, pip; winget's "already installed" codes pass). Result: `dist/InstaTray-Windows.zip` (git-ignored). Parse-check: `pwsh` is installed via Homebrew.
+  removes an older version's `InstaTray.jar`/`java.txt` (and stops its javaw; these Java cleanups, and
+  frontlink's `instatray-front.jsa`, can go once no Java version is left to update); shortcuts start the back's exe. File names and script comments in English (user asked); the messages follow the app's language. The scripts are never run as
+  .ps1 files. `Lang-English` takes the whole `language=` value (en / es, else the system's), like common.sh. install.ps1 wants
+  Python 3.10 or newer, and checks every program it runs (`Check-Native`: winget, venv, pip; winget's "already installed" codes pass). Result: `dist/InstaTray-Windows.zip` (git-ignored). Parse-check: `pwsh` is installed via Homebrew.
 - `src/launcher.sh` → `Contents/MacOS/InstaTray`: only checks for Homebrew, then starts `instatray-back` detached;
   the back installs missing tools itself (`toolsetup` `ensure_tools`, at start and when one disappears). No
   Homebrew → dialog (texts passed to AppleScript as `on run argv` arguments, never pasted into its source) +
   `setup.command` in Terminal (official installer needs the admin password). Test hook: `INSTATRAY_FAKE_NO_BREW=1`.
 - `src/setup.command` → `Contents/Resources/`: installs Homebrew, reopens the app (whose back installs the tools).
-- `src/common.sh` → `Contents/Resources/common.sh`, sourced by launcher.sh and setup.command: `STATE`,
-  `lang_english`/`msg`, `find_brew`.
+- `src/common.sh` → `Contents/Resources/common.sh`, sourced by launcher.sh and setup.command (only sourced: no `#!`):
+  `STATE`, `lang_english`/`msg`, `find_brew` (its two prefixes = `platform.rs` `BREW_BIN_DIRS`).
 - State in `~/Library/Application Support/InstaTray/`: `settings.properties`, `jobs.tsv` (last 200, unfinished jobs
   resume on start), `downloaded.txt`, `instatray.log`, `front.log`. (The filtered cookie copy is a temp file Fetch deletes after each download.)
 
@@ -401,14 +435,15 @@ reason constants mapped in `queue.rs` `reason_text`).
 - `./build.sh` — no JDK: `cargo build --release` of `instatray`, `instatray-window`, `instatray-icon` (→
   `Contents/MacOS/{InstaTray (= launcher.sh), instatray-back, instatray-window}`, `Contents/Resources/{InstaTrayBar,
   InstaTray.icns, setup.command, common.sh}`; no jar), icons by `back/target/release/instatray-icon iconset DIR` (+ iconutil) /
-  `ico FILE`; bundle version read from `back/Cargo.toml` (`[workspace.package] version`, shared by app, shared and
+  `ico FILE`; bundle version read from `back/Cargo.toml` (only inside `[workspace.package]`, else the build fails; shared by app, shared and
   window: Acerca de shows it; engine and icon keep their own). Signs `InstaTray.app` (below), copies it to
   `~/Applications/InstaTray.app` and symlinks `~/Documents/InstaTray.app` there; last, cross-builds both Windows exes
-  and the zip (`SKIP Windows zip` without the `x86_64-pc-windows-gnu` target or mingw).
+  and the zip (`SKIP Windows zip` without the `x86_64-pc-windows-gnu` target or mingw: the earlier `dist/` stays).
   **Never run the app from the repo** (it is inside ~/Documents): macOS silently refuses such an app every hard link
   touching ~/Documents (EPERM, no prompt; writes still work), which broke "Ver" (2026-12-26; the identical bundle
   outside Documents works). Diagnose with control `playable FILE`.
-- Signing (user approved, 2026-12-26): build.sh signs with the self-signed "InstaTray Local Signing" identity in the
+- Signing (user approved, 2026-12-26): build.sh signs `instatray-back` and `instatray-window`, then the bundle (no
+  `--deep`: InstaTrayBar keeps the linker's signature, as `--deep` left it) with the self-signed "InstaTray Local Signing" identity in the
   login keychain (code signing only, 10 years, key usable by /usr/bin/codesign only; untrusted is fine for codesign),
   so macOS keeps the Downloads/Documents permissions across builds (designated requirement = identifier +
   certificate leaf). Without it, ad-hoc: every build is a new app and TCC asks again, blocking the thread that
@@ -516,7 +551,7 @@ reason constants mapped in `queue.rs` `reason_text`).
 
 ## User preferences (product decisions)
 - **As silent as possible**: starts with no window (tray only); success never notifies; only final failures notify
-  (toggle "Avisar si una descarga falla"); transient failures are retried silently (configurable 0–5 times, `prefs::MAX_RETRIES`, delay
+  (toggle "Avisar si una descarga falla"); transient failures are retried silently (configurable 0–5 times, `prefs::RETRIES_CAP`, delay
   10s/30s/1m/5m growing linearly). Permanent failures (live, no video, login/cookies, no yt-dlp) are not retried.
 - The window opens only on explicit request: tray menu, or a second launch of the app.
 - Links the watcher skips stay silent but not invisible: the notice is a card under the filter chips
@@ -539,7 +574,7 @@ reason constants mapped in `queue.rs` `reason_text`).
 - Tray badge: **1 pending → download percent with a small superscript "%"** (badge text "45%"; `instatray_icon::render`'s badge keeps the
   digits full size); **≥2 pending → pending count, no "%"** (`9+` cap). The "%" is what tells the two apart. The fill level always shows the
   current download's progress (washed-out tile filling with saturated color bottom→top, meniscus line).
-- Idle in the menu bar = only the download arrow (`render_tray_arrow`, user asked: "como el standard"), sent as a template image so macOS tints it; Windows shows the aqua tile instead, since a fixed white arrow vanishes on a light taskbar. macOS without the InstaTrayBar helper has no item at all.
+- Idle in the menu bar = only the download arrow (`render_tray_arrow`, user asked: "como el standard"), sent as a template image so macOS tints it (chosen in one place, `idle_icon`); Windows shows the aqua tile instead, since a fixed white arrow vanishes on a light taskbar. macOS without the InstaTrayBar helper has no item at all.
 - Every other icon variant is a Liquid Glass squircle tile (superellipse, top-left light, rim one even white all around — user asked). Idle = aqua tile +
   white download arrow (also the .app
   icon). Busy = active site's palette. Instagram (multicolor, yellow-orange bottom → violet-blue top) and YouTube
@@ -605,9 +640,13 @@ sea posible sin comprometer la ram". Keep all of this when adding UI:
   recording requests; elements found by accessible label); `window/tests/channel.rs` runs `Remote` ↔ the real
   `BackLink`. A new window behaviour gets a test there. Slint debug info is on in debug builds only (`build.rs`).
 - Coverage: cargo-llvm-cov, floor `COVERAGE_FLOOR` in test.sh (84 % lines since 2026-12-27; 84.10 % reached then). Raise it
-  with new tests, never lower it to pass. Queue tests use fake tools through `DownloadQueue::use_tools`.
+  with new tests, never lower it to pass. `java_parity.rs` is in `COVERAGE_IGNORE` (test code). Queue tests use
+  fake tools through `DownloadQueue::use_tools`.
+- Line length: test.sh's "line length" step keeps Java, `.ps1`, Swift and shell files within 120 columns
+  (`header.cmd` excepted: its quoted one-liner can't be split).
   `back/target/llvm-cov-target` (~2 GB) is regenerable; delete it when the disk is tight.
-- Dependencies: `cargo machete` (declared but unused deps) and `cargo deny check` (`back/deny.toml`: licences =
+- Dependencies: Slint, slint-build and i-slint-backend-testing pinned to `=1.19.1` in `[workspace.dependencies]`;
+  the engine uses `windows-sys` on Windows. `cargo machete` (declared but unused deps) and `cargo deny check` (`back/deny.toml`: licences =
   only those in use, permissive + Slint's royalty-free; RustSec advisories, yanked = error, unmaintained reported for
   our direct deps only; crates.io only; our crates `publish = false`). Offline, test.sh checks against the last
   fetched RustSec copy (WARN). A new advisory on a direct dep: replace it (chrono → jiff, ttf-parser → skrifa,
@@ -623,7 +662,7 @@ it replaced: 64 MB, 21 threads) + the Swift helper ~10 MB. Keep it so:
   with Ajustes also open ~90 MB. Software renderer chosen for this (femtovg: 61 vs 43 MB). "Cerrar interfaz" /
   closing the window gives all of it back.
 - Every repaint is a whole-window software render + present (~30 ms at 2x): nothing may change twice a second for
-  nothing. The 500 ms poll replaces a list model only when its contents differ (`changed()` in downloads.rs: a new
+  nothing. The 500 ms poll replaces a list model only when its contents differ (`frame::update` / `changed()`: a new
   `ModelRc` always counts as a change), and no text field gets focus on show (a blinking cursor alone = 3.5 %
   CPU). Check with `SLINT_DEBUG_PERFORMANCE=refresh_lazy,console` against fake_back (`status yt:1 DONE` first: a
   downloading row animates at 25 fps on purpose).
@@ -692,9 +731,9 @@ menu-bar item from the Swift CGWindowList list below (2 px per point). System Ev
 ## Languages (Spanish + English)
 - Code writes the **Spanish** text; it is the key of its English line in `lang/en/<owner>.tsv` (`spanish<TAB>english`,
   same %-placeholders). One table per owner, its header names the modules / .slint files: `tray` (back's menu-bar
-  item, frontlink, log, intake), `queue` (queue.rs + reasons), `tools` (toolsetup/), `shared` (shared `job.rs`, `names.rs`),
+  item, frontlink, log, intake), `queue` (queue.rs + reasons), `tools` (toolsetup/), `shared` (shared `job.rs`: statuses, `COOKIES_NEEDED`…, `names.rs`),
   `downloads` (the downloads window: downloads/view/query_view/words + downloads/rows/notice.slint), `confirm` (the
-  yes/no sheets of every window), `settings` (Ajustes, pickers, quality names), `actions` (Acciones). A new string
+  sheets of every window: yes/no and the link sheet), `settings` (Ajustes, pickers, quality names), `actions` (Acciones). A new string
   goes into the table of the screen that shows it; a text shown by several goes where it is defined. Back: `lang::t("…")`, `lang::f("… %s", x)`, `lang::key("…")` (marks a literal
   translated where it is shown); `back/shared/lang_tables.rs` reads the tables (included by `back/shared/build.rs`, which builds them
   into the binary, and `back/window/build.rs`); a Spanish key with two lines fails the build. Plurals = two keys.
@@ -703,9 +742,9 @@ menu-bar item from the Swift CGWindowList list below (2 px per point). System Ev
   the tables into one bundled gettext `.po` (Spanish = source language). `look.rs` applies the choice to both:
   `lang::force` + `slint::select_bundled_translation` — retried on every refresh until Slint accepts it (before the
   first window exists Slint refuses, then picks the system language itself). Live change, no restart.
-- `back/shared/src/lang_check.rs` (a test of the shared crate, child of `lang.rs`: reuses its `lang_lines`/`parse`/
-  `unescape`; no JDK) fails on any literal without an English line, unused lines, placeholder mismatches, a Spanish
-  text with two lines, or an `@tr` with `{}`. It scans `back/app/src` and `back/shared/src` (`**/*.rs` up to
+- `back/shared/src/lang_check.rs` (a test of the shared crate, child of `lang.rs`: reuses its `parse`;
+  no JDK) fails on any literal without an English line, unused lines, placeholder mismatches, or an `@tr` with `{}`
+  (a Spanish text with two lines already failed the build). It scans `back/app/src` and `back/shared/src` (`**/*.rs` up to
   `#[cfg(test)]`: `t`, `lang::t/f/key`, `Message::new`, `.status`) and `back/window` (`src/**/*.rs`: the same with
   `key` instead of `.status`; `ui/**/*.slint`: `@tr`). Every new UI string needs its English line.
 - Ajustes → Apariencia → Idioma (setting `language`: system/es/en; Sistema = Spanish only if the system's first

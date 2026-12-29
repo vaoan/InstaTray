@@ -72,8 +72,8 @@ impl Selection {
         self.lead = Some(id);
     }
 
-    /// Arrow keys: `delta` rows from the lead (the first selected row if the lead is gone; a big delta = Home /
-    /// End). Alone: only that row. extend (Shift): the range from the anchor to it. The index it moved to.
+    /// Arrow keys: `delta` rows from the lead (the first selected row if the lead is gone), stopping at the ends.
+    /// Alone: only that row. extend (Shift): the range from the anchor to it. The index it moved to.
     pub fn step(&mut self, shown: &[u64], delta: i32, extend: bool) -> Option<usize> {
         if shown.is_empty() {
             return None;
@@ -85,12 +85,23 @@ impl Selection {
             None if delta < 0 => shown.len() - 1,
             None => 0,
         };
+        Some(self.go_to(shown, at, extend))
+    }
+
+    /// Home / End (`end`): the first or the last row, as `step` moves.
+    pub fn jump(&mut self, shown: &[u64], end: bool, extend: bool) -> Option<usize> {
+        let last = shown.len().checked_sub(1)?;
+        Some(self.go_to(shown, if end { last } else { 0 }, extend))
+    }
+
+    /// Moves to row `at`: alone, or (extend) the range from the anchor to it. `at`.
+    fn go_to(&mut self, shown: &[u64], at: usize, extend: bool) -> usize {
         if extend && self.anchor.is_some_and(|a| shown.contains(&a)) {
             self.press(shown, at, true, false);
         } else {
             self.only(shown[at]);
         }
-        Some(at)
+        at
     }
 
     /// ⌘/Ctrl-A: every shown row (the anchor and lead stay).
@@ -164,10 +175,11 @@ mod tests {
         s.step(&shown, -1, true);
         assert_eq!(s.in_order(&shown), [10, 11]);
         // Shift-End: to the last row
-        assert_eq!(s.step(&shown, 1_000_000, true), Some(4));
+        assert_eq!(s.jump(&shown, true, true), Some(4));
         assert_eq!(s.in_order(&shown), shown);
         // Home alone: only the first
-        assert_eq!(s.step(&shown, -1_000_000, false), Some(0));
+        assert_eq!(s.jump(&shown, false, false), Some(0));
+        assert_eq!(Selection::default().jump(&[], true, false), None);
         assert_eq!(s.in_order(&shown), [10]);
         // ⌘A, then ↓ moves from the lead (10), not from the whole block
         s.all(&shown);

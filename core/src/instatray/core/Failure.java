@@ -46,9 +46,9 @@ final class Failure {
             reason = Fetch.LOGIN_NEEDED;
         } else { // network, rate limits, server errors: worth retrying
             String said = tail.startsWith(ERROR) ? tail.substring(ERROR.length()) : tail;
-            return new Fetch.Result(Fetch.Outcome.FAILED, said, List.of(), title);
+            return Fetch.result(Fetch.Outcome.FAILED, said, title);
         }
-        return new Fetch.Result(Fetch.Outcome.FAILED_PERMANENT, reason, List.of(), title);
+        return Fetch.result(Fetch.Outcome.FAILED_PERMANENT, reason, title);
     }
 
     /** How yt-dlp starts an error line. */

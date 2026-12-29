@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -30,19 +31,19 @@ final class PageScan {
             + "(?:\\?[^" + DELIMITERS + "]*)?(?=[" + DELIMITERS + "]|$)", Pattern.CASE_INSENSITIVE);
     private static final Pattern JSON_VIDEO = Pattern.compile("\"(contentUrl|embedUrl)\"\\s*:\\s*\"([^\"]+)\"");
     /** Media paths relative to the page: "/media/clip.mp4", './v/index.m3u8'. */
-    private static final Pattern RELATIVE_MEDIA = Pattern.compile("[\"'](\\.{0,2}/(?!/)[^" + DELIMITERS + "]+?" + VIDEO_FILE
-            + "(?:\\?[^" + DELIMITERS + "]*)?)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern RELATIVE_MEDIA = Pattern.compile("[\"'](\\.{0,2}/(?!/)[^" + DELIMITERS + "]+?"
+            + VIDEO_FILE + "(?:\\?[^" + DELIMITERS + "]*)?)[\"']", Pattern.CASE_INSENSITIVE);
     /** Video attributes of any element: data-video="…", data-hls-src="…", data-mp4="…". */
     private static final Pattern DATA_VIDEO_ATTR = Pattern.compile("\\sdata-(?:video|video-src|video-url|src-video|hls|"
             + "hls-src|hls-url|dash|dash-src|mp4|stream|stream-url|stream-src)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')",
             Pattern.CASE_INSENSITIVE);
     /** Player configs (JW Player, Clappr, custom ones): file: "…", hls: "…", videoUrl: "…". */
-    private static final Pattern PLAYER_CONFIG_URL = Pattern.compile("[\"']?(?:file|hls|hlsUrl|hls_url|dash|dashUrl|mp4|"
-            + "videoUrl|video_url|videoSrc|streamUrl|stream_url|manifestUrl|playbackUrl)[\"']?\\s*:\\s*"
+    private static final Pattern PLAYER_CONFIG_URL = Pattern.compile("[\"']?(?:file|hls|hlsUrl|hls_url|dash|dashUrl|"
+            + "mp4|videoUrl|video_url|videoSrc|streamUrl|stream_url|manifestUrl|playbackUrl)[\"']?\\s*:\\s*"
             + "[\"']((?:https?:)?/[^\"'\\s<>]+)[\"']", Pattern.CASE_INSENSITIVE);
     /** Plyr players that wrap YouTube/Vimeo: data-plyr-provider="youtube" data-plyr-embed-id="ID" (either order). */
-    private static final Pattern PLYR_EMBED = Pattern.compile("<[^>]*?data-plyr-provider\\s*=\\s*[\"'](youtube|vimeo)[\"']"
-            + "[^>]*>|<[^>]*?data-plyr-embed-id[^>]*>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PLYR_EMBED = Pattern.compile("<[^>]*?data-plyr-provider\\s*=\\s*"
+            + "[\"'](youtube|vimeo)[\"'][^>]*>|<[^>]*?data-plyr-embed-id[^>]*>", Pattern.CASE_INSENSITIVE);
     private static final Pattern PLYR_ATTRS = Pattern.compile(
             "data-plyr-(provider|embed-id)\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
     /** Quality lists of player configs: sources: [{file: "…", label: "720p"}, …] (Video.js, JW Player, Plyr). */
@@ -53,13 +54,17 @@ final class PageScan {
             Pattern.compile("[\"']?(?:file|src|url)[\"']?\\s*:\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
     private static final Pattern ENTRY_QUALITY = Pattern.compile(
             "[\"']?(?:label|quality|res|height|size)[\"']?\\s*:\\s*[\"']?(\\d{3,4})", Pattern.CASE_INSENSITIVE);
-    /** Quality in a <source> attribute (Plyr size="720", res="1080", label="480p"). */
+    /** Quality in a {@code <source>} attribute (Plyr size="720", res="1080", label="480p"). */
     private static final Pattern ATTR_QUALITY = Pattern.compile("\\d{3,4}");
     /** Files a page lists that are never video (JSON-LD contentUrl also names images, og:video can be a thumbnail). */
     private static final Pattern NOT_VIDEO = Pattern.compile(
             "\\.(?:jpe?g|png|gif|webp|avif|svg|ico|bmp|mp3|m4a|aac|ogg|wav|flac|css|js|json|pdf|vtt|srt)(?:[?#].*)?$",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern MANIFEST = Pattern.compile("(?i).*\\.(?:m3u8|mpd)(?:\\?.*)?");
+    private static final Pattern OG_VIDEO = Pattern.compile("og:video(?::url|:secure_url)?|twitter:player:stream");
+    private static final Pattern FULL_URL = Pattern.compile("(?i)(?:https?:)?//.+");
+    private static final Pattern ESCAPED_SLASH = Pattern.compile("(?i)\\\\u002f");
+    private static final Pattern ESCAPED_AMP = Pattern.compile("(?i)\\\\u0026");
     /** A manifest holds every quality, so it beats any single one of a list. */
     private static final int MANIFEST_RANK = 100000;
 
@@ -84,22 +89,23 @@ final class PageScan {
 
     static Links.PageVideos of(String html) {
         // URLs inside scripts come JSON-escaped: "https:\/\/cdn\u002Fv.mp4"
-        String text = html.replace("\\/", "/").replaceAll("(?i)\\\\u002f", "/").replaceAll("(?i)\\\\u0026", "&");
+        String unescaped = ESCAPED_SLASH.matcher(html.replace("\\/", "/")).replaceAll("/");
+        String text = ESCAPED_AMP.matcher(unescaped).replaceAll("&");
         // configs inside attributes (Video.js data-setup) come with &quot; for quotes
         String json = text.replace("&quot;", "\"").replace("&#34;", "\"");
         PageScan scan = new PageScan();
         scan.tags(text);
-        scan.each(DATA_VIDEO_ATTR, text, m -> scan.media(m.group(1) != null ? m.group(1) : m.group(2)));
-        scan.each(PLYR_EMBED, text, m -> scan.plyr(m.group()));
-        scan.each(JSON_VIDEO, json, m -> scan.found.add(new Found(m.group(1).equals("contentUrl"), m.group(2))));
-        scan.each(SOURCE_LIST, json, m -> scan.sourceList(m.group(1)));
-        scan.each(PLAYER_CONFIG_URL, json, m -> scan.media(m.group(1)));
-        scan.each(MEDIA_URL, text, m -> scan.media(m.group()));
-        scan.each(RELATIVE_MEDIA, text, m -> scan.media(m.group(1)));
+        each(DATA_VIDEO_ATTR, text, m -> scan.media(m.group(1) != null ? m.group(1) : m.group(2)));
+        each(PLYR_EMBED, text, m -> scan.plyr(m.group()));
+        each(JSON_VIDEO, json, m -> scan.found.add(new Found(m.group(1).equals("contentUrl"), m.group(2))));
+        each(SOURCE_LIST, json, m -> scan.sourceList(m.group(1)));
+        each(PLAYER_CONFIG_URL, json, m -> scan.media(m.group(1)));
+        each(MEDIA_URL, text, m -> scan.media(m.group()));
+        each(RELATIVE_MEDIA, text, m -> scan.media(m.group(1)));
         return scan.result();
     }
 
-    private void each(Pattern pattern, String text, java.util.function.Consumer<Matcher> take) {
+    private static void each(Pattern pattern, String text, Consumer<Matcher> take) {
         Matcher m = pattern.matcher(text);
         while (m.find()) take.accept(m);
     }
@@ -146,7 +152,7 @@ final class PageScan {
         if (content == null) return;
         String prop = a.getOrDefault("property", a.getOrDefault("name", "")).toLowerCase(Locale.ROOT);
         if (prop.equals("og:url") && page == null) page = content;
-        else if (prop.matches("og:video(?::url|:secure_url)?|twitter:player:stream")) media(content);
+        else if (OG_VIDEO.matcher(prop).matches()) media(content);
         else if (prop.equals("twitter:player")) player(content);
     }
 
@@ -172,7 +178,7 @@ final class PageScan {
         while (pa.find()) a.put(pa.group(1).toLowerCase(Locale.ROOT), pa.group(2));
         String id = a.get("embed-id"), provider = a.getOrDefault("provider", "").toLowerCase(Locale.ROOT);
         if (id == null) return;
-        if (id.matches("(?i)(?:https?:)?//.+")) player(id);
+        if (FULL_URL.matcher(id).matches()) player(id);
         else if (provider.equals("youtube")) player("https://www.youtube.com/watch?v=" + id);
         else if (provider.equals("vimeo")) player("https://vimeo.com/" + id);
     }

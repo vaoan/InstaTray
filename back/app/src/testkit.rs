@@ -1,10 +1,13 @@
-//! What the back's tests share: a `Ui` that keeps what it was told, and a fresh temporary folder.
+//! What the back's tests share: a `Ui` that keeps what it was told, a store that keeps what it is given, and a
+//! fresh temporary folder.
 
+use crate::message::Message;
+use crate::prefs::{Props, Store};
 use crate::tray::Ui;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// Keeps the status lines ("status <Spanish key> <args>") and notifications ("notify <title>: <text>").
+/// Keeps the status lines ("status <the Spanish text>") and notifications ("notify <title>: <text>").
 #[derive(Default)]
 pub struct Said(pub Mutex<Vec<String>>);
 
@@ -16,8 +19,8 @@ impl Said {
 }
 
 impl Ui for Said {
-    fn status(&self, es: &str, args: &[String]) {
-        self.0.lock().unwrap().push(format!("status {es} {}", args.join(" ")));
+    fn status(&self, m: &Message) {
+        self.0.lock().unwrap().push(format!("status {}", m.text_in(false)));
     }
     fn status_idle(&self) {}
     fn notify(&self, title: &str, text: &str) {
@@ -33,4 +36,22 @@ pub fn temp_dir(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
+}
+
+/// A settings store in memory that keeps what is saved (unlike `Prefs::memory`'s, which forgets).
+#[derive(Default)]
+pub struct Kept(pub Mutex<Props>);
+
+impl Store for Kept {
+    fn load(&self) -> Props {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn save(&self, key: &str, value: Option<&str>) {
+        let mut p = self.0.lock().unwrap();
+        match value {
+            Some(v) => p.insert(key.to_string(), v.to_string()),
+            None => p.remove(key),
+        };
+    }
 }

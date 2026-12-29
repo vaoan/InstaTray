@@ -1,8 +1,8 @@
-// "Acciones" of one download: watch it, copy its link, whether the file is still where it was saved, its sound, its quality against
-// Ajustes and what the site offers today, and "Borrar y volver a bajar". Same layout as Ajustes. Everything it shows
-// is set by actions.rs; every click is a callback there.
+// "Acciones" of one download: what went wrong and what to do (failed rows, files gone), watch it, copy its link, whether the file is still where it was saved ("Borrar
+// archivo"), its sound, its quality against Ajustes and what the site offers today, and "Borrar y volver a bajar".
+// Same layout as Ajustes. Everything it shows is set by actions.rs; every click is a callback there.
 
-import { Theme } from "theme.slint";
+import { Theme, Grid } from "theme.slint";
 import { GlyphKind } from "glyph.slint";
 import { PillButton } from "widgets.slint";
 import {
@@ -11,6 +11,7 @@ import {
     Option,
     OptionButton,
     Value,
+    Form,
     FormPage,
     FormWindow,
 } from "form.slint";
@@ -23,6 +24,11 @@ export component ActionsWindow inherits FormWindow {
     fit-width: 614px;
     fit-height: content.fit-height;
 
+    // what went wrong (view.rs's Problem): the reason, what to do, the button that does it
+    in property <bool> has-problem;
+    in property <string> problem-text;
+    in property <string> problem-help;
+    in property <string> problem-action;
     in property <string> video-title;
     in property <string> site-text;
     // the page the video came from, and its button ("Copiar enlace", then "Copiado")
@@ -49,6 +55,7 @@ export component ActionsWindow inherits FormWindow {
     in property <string> redownload-help;
     in property <bool> can-redownload;
 
+    callback fix-problem();
     callback watch();
     callback copy-link();
     callback reveal();
@@ -62,6 +69,22 @@ export component ActionsWindow inherits FormWindow {
 
         content := FormPage {
 
+            if has-problem: Header {
+                text: @tr("Problema");
+            }
+
+            if has-problem: Card {
+                OptionButton {
+                    title: problem-text;
+                    title-color: Theme.c.bad;
+                    help: problem-help;
+                    text: problem-action;
+                    primary: true;
+                    control-w: Form.control-w;
+                    clicked => { root.fix-problem(); }
+                }
+            }
+
             Header {
                 text: @tr("Video");
             }
@@ -74,7 +97,7 @@ export component ActionsWindow inherits FormWindow {
                     help-tip: video-title;
 
                     HorizontalLayout {
-                        spacing: 6px;
+                        spacing: Grid.gap;
 
                         PillButton {
                             description: video-title;
@@ -86,7 +109,8 @@ export component ActionsWindow inherits FormWindow {
 
                         PillButton {
                             description: video-title;
-                            width: self.preferred-width + 10px;
+                            width: self.preferred-width;
+                            pad-x: 19px;
                             text: watch-text;
                             glyph: GlyphKind.play;
                             primary: true;
@@ -103,7 +127,7 @@ export component ActionsWindow inherits FormWindow {
                     single-line: true;
                     help-tip: link-url;
                     text: copy-text;
-                    control-w: 120px;
+                    control-w: Form.control-w;
                     clicked => { root.copy-link(); }
                 }
             }
@@ -135,6 +159,7 @@ export component ActionsWindow inherits FormWindow {
                     title: @tr("Extraer sonido");
                     help: sound-help;
                     help-tip: sound-tip;
+                    // as wide as "Extraer" and its English
                     control-w: 70px;
                     text: @tr("Extraer");
                     enabled: can-extract;

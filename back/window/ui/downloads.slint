@@ -1,11 +1,12 @@
-// The app's only list window: status chips with Descargar and Ajustes (⚙) after them, search and menus, the notice
-// card, one painted row per download with its buttons in a fixed column, the collapsible "Detalles" and a footer
-// whose actions depend on the chip. Everything it shows is set by downloads.rs; every click is a callback there.
+// The app's only list window: status chips with Descargar and Ajustes (⚙) after them, a passing message, the
+// notice card, search and menus, one painted row per download with its buttons in a fixed column, the collapsible
+// "Detalles" and a footer whose actions depend on the chip; the link sheet and the rows' context menu over it. Everything it shows is set by downloads.rs; every click is a callback there.
 
 import { Theme, Glass, Fonts, Grid, Pictures } from "theme.slint";
 import { Glyph, GlyphKind } from "glyph.slint";
 import {
     PillButton,
+    TabGroup,
     Chip,
     Choice,
     Field,
@@ -19,7 +20,7 @@ import {
     Edge,
 } from "widgets.slint";
 import { JobRow, RowData, RowButton } from "rows.slint";
-import { NoticeCard } from "notice.slint";
+import { NoticeCard, AlertCard } from "notice.slint";
 import { WindowFrame, WindowState, LinkSheet } from "confirm.slint";
 
 export struct ChipData {
@@ -44,7 +45,7 @@ component FooterLink inherits Text {
     // 24 px tall for the pointer, more than the line of text
     TouchArea {
         y: (root.height - self.height) / 2;
-        height: max(24px, root.height);
+        height: max(Grid.target, root.height);
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -103,6 +104,11 @@ export component DownloadsWindow inherits Window {
     in-out property <string> link-text;
     in property <string> link-message;
     in property <bool> link-searching;
+    // the alert: a problem only the user can fix, what to do, its button
+    in property <bool> has-alert;
+    in property <string> alert-headline;
+    in property <string> alert-help;
+    in property <string> alert-action;
     // the notice card
     in property <bool> has-notice;
     in property <image> notice-tile;
@@ -158,6 +164,8 @@ export component DownloadsWindow inherits Window {
     callback site-picked(int);
     callback author-picked(int);
     callback sort-picked(int);
+    callback alert-fix();
+    callback alert-dismiss();
     callback notice-accept();
     callback notice-dismiss();
     callback row-button(int /* row */, RowButton);
@@ -167,8 +175,9 @@ export component DownloadsWindow inherits Window {
     callback menu-picked(int);
     callback list-enter();
     callback list-delete();
-    // ↑ ↓ (delta ±1), Home / End (a delta past the ends); extend: with Shift
-    callback list-move(int, bool);
+    // ↑ ↓ (delta ±1); Home / End (end: End); extend: with Shift
+    callback list-move(int /* delta */, bool /* extend */);
+    callback list-jump(bool /* end */, bool /* extend */);
     callback list-select-all();
     // the menu key, Shift-F10 or ⌘/Ctrl-Enter: the context menu of the selected row
     callback list-menu();
@@ -193,8 +202,6 @@ export component DownloadsWindow inherits Window {
     public function focus-list() { list-keys.focus(); }
     // the window's shortcuts work at once; no text cursor (its blink would repaint twice a second)
     public function focus-window() { frame.focus-keys(); }
-    // Home / End: a move past either end of any list
-    property <int> list-far: 1000000;
     // keeps row i in view (arrow keys)
     public function scroll-to-row(i: int) {
         if i * Grid.row-h + scroll.viewport-y < 0 {
@@ -256,19 +263,13 @@ export component DownloadsWindow inherits Window {
                         padding-bottom: 9px;
 
                         // one tab stop for the chips: ← / → move the filter (the ring is on the chip that is on)
-                        chip-keys := FocusScope {
+                        chip-keys := TabGroup {
                             horizontal-stretch: 1;
-                            focus-on-click: false;
-                            accessible-role: tab-list;
-                            accessible-label: @tr("Filtro");
-                            key-pressed(e) => {
-                                if e.text == Key.LeftArrow { root.chip-step(-1); return accept; }
-                                if e.text == Key.RightArrow { root.chip-step(1); return accept; }
-                                reject
-                            }
+                            label: @tr("Filtro");
+                            step(delta) => { root.chip-step(delta); }
 
                             HorizontalLayout {
-                                spacing: 6px;
+                                spacing: Grid.gap;
                                 alignment: start;
                                 for chip[i] in chips: Chip {
                                     y: (parent.height - self.height) / 2;
@@ -285,8 +286,9 @@ export component DownloadsWindow inherits Window {
                             spacing: Grid.gap;
 
                             PillButton {
-                                width: self.preferred-width + 16px;
+                                width: self.preferred-width;
                                 height: Grid.control-h;
+                                pad-x: 22px;
                                 text: @tr("Descargar");
                                 glyph: GlyphKind.down;
                                 primary: true;
@@ -315,6 +317,18 @@ export component DownloadsWindow inherits Window {
                             text: field-message;
                             font-size: Fonts.small;
                             color: Theme.c.secondary;
+                        }
+                    }
+                    if has-alert: VerticalLayout {
+                        padding-bottom: 8px;
+
+                        AlertCard {
+                            headline: alert-headline;
+                            help: alert-help;
+                            action: alert-action;
+                            dismiss-tip: @tr("Ocultar este aviso");
+                            fix => { root.alert-fix(); }
+                            dismiss => { root.alert-dismiss(); }
                         }
                     }
                     if has-notice: VerticalLayout {
@@ -431,11 +445,11 @@ export component DownloadsWindow inherits Window {
                             return accept;
                         }
                         if e.text == Key.Home {
-                            root.list-move(-root.list-far, e.modifiers.shift);
+                            root.list-jump(false, e.modifiers.shift);
                             return accept;
                         }
                         if e.text == Key.End {
-                            root.list-move(root.list-far, e.modifiers.shift);
+                            root.list-jump(true, e.modifiers.shift);
                             return accept;
                         }
                         if Shortcut.command(e, "a") {
@@ -537,6 +551,15 @@ export component DownloadsWindow inherits Window {
                     }
                 }
 
+                // a Tab stop like every control: its ring, inside the view
+                if details-input.has-focus: Ring {
+                    y: 1px;
+                    height: root.details-view-height;
+                    grow: -2px;
+                    thickness: 2px;
+                    radius: 4px;
+                }
+
                 bar := HorizontalLayout {
                     y: 1px + root.details-view-height;
                     height: self.preferred-height;
@@ -580,16 +603,13 @@ export component DownloadsWindow inherits Window {
 
                     VerticalLayout {
                         alignment: center;
+                        padding-right: Grid.gap;
 
                         Switch {
                             on: watching;
                             tip: @tr("Vigilar portapapeles");
                             toggled => { root.toggle-watch(); }
                         }
-                    }
-
-                    Rectangle {
-                        width: 6px;
                     }
 
                     FooterLink {
@@ -639,12 +659,10 @@ export component DownloadsWindow inherits Window {
     }
 
     if link-sheet-open: LinkSheet {
-        icon: WindowState.app-icon;
         text <=> root.link-text;
         message: root.link-message;
         searching: root.link-searching;
         answered(ok) => { root.link-answered(ok); }
-        close-window => { WindowState.close-window(); }
     }
 
     // at the pointer, sized to its entries (kept inside the window by Slint)

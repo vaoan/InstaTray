@@ -1,5 +1,6 @@
 package instatray.core;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -35,27 +36,43 @@ public final class Links {
 
     private static final String SUB = "(?:[a-z0-9-]+\\.)*"; // any subdomain: www., m., old., co. …
 
-    private static LinkRule rule(Site site, String regex, Function<Matcher, String> key, Function<Matcher, String> url) {
+    private static LinkRule rule(Site site, String regex, Function<Matcher, String> key,
+                                 Function<Matcher, String> url) {
         return new LinkRule(site, Pattern.compile(regex, Pattern.CASE_INSENSITIVE), key, url);
     }
 
+    /** A query string or fragment, to the end. */
+    private static final Pattern QUERY = Pattern.compile("[?#].*$");
+    /** Punctuation that ends a sentence rather than the URL before it. */
+    private static final Pattern TRAILING_PUNCTUATION = Pattern.compile("[.,;:!?)\\]}>]+$");
+    private static final Pattern PATH_MARKS = Pattern.compile("[/?#]");
+    private static final Pattern TRAILING_SLASHES = Pattern.compile("/+$");
+    private static final Pattern UP_TO_LAST_SLASH = Pattern.compile("^.*/");
+    private static final Pattern HTTP_URL = Pattern.compile("(?i)https?://.+");
+    /** Any other scheme ("blob:", "data:", "mailto:"). */
+    private static final Pattern SCHEME = Pattern.compile("(?i)[a-z][a-z0-9+.-]*:.*");
+    private static final Pattern WWW = Pattern.compile("^www\\.");
+
     /** The matched URL without query string or fragment. */
     private static String clean(Matcher m) {
-        return m.group(0).replaceFirst("[?#].*$", "");
+        return QUERY.matcher(m.group(0)).replaceFirst("");
     }
 
     private static final List<LinkRule> RULES = List.of(
             // Instagram reel / post / tv, with or without the user in the path, and kk/dd/ig mirrors
             // ("share" is not a user: /share/reel/<id> carries a share id, not the post's)
-            rule(Site.INSTAGRAM, "https?://" + SUB + "(?:kk|dd|ig)?instagram\\.com/(?:(?!share/)[A-Za-z0-9_.]+/)?(reels?|p|tv)/([A-Za-z0-9_-]+)",
+            rule(Site.INSTAGRAM, "https?://" + SUB + "(?:kk|dd|ig)?instagram\\.com/"
+                            + "(?:(?!share/)[A-Za-z0-9_.]+/)?(reels?|p|tv)/([A-Za-z0-9_-]+)",
                     m -> "ig:" + m.group(2),
-                    m -> "https://www.instagram.com/" + m.group(1).toLowerCase(Locale.ROOT).replace("reels", "reel") + "/" + m.group(2) + "/"),
+                    m -> "https://www.instagram.com/" + m.group(1).toLowerCase(Locale.ROOT).replace("reels", "reel")
+                            + "/" + m.group(2) + "/"),
             // Instagram share links (the app's "Compartir"): /share/<id>, /share/reel/<id>, /share/p/<id>. They
             // redirect to the post; yt-dlp follows them, so the link goes as it is.
             rule(Site.INSTAGRAM, "https?://" + SUB + "instagram\\.com/share/(?:(?:reels?|p|tv|v)/)?([A-Za-z0-9_-]+)",
                     m -> "ig:s:" + m.group(1), Links::clean),
             // YouTube watch / shorts / live (finished) / embed, youtu.be
-            rule(Site.YOUTUBE, "https?://(?:" + SUB + "youtube\\.com/(?:watch\\?(?:\\S*?&)?v=|shorts/|live/|embed/)|youtu\\.be/)([A-Za-z0-9_-]{11})",
+            rule(Site.YOUTUBE, "https?://(?:" + SUB + "youtube\\.com/(?:watch\\?(?:\\S*?&)?v=|shorts/|live/|embed/)"
+                            + "|youtu\\.be/)([A-Za-z0-9_-]{11})",
                     m -> "yt:" + m.group(1), m -> "https://www.youtube.com/watch?v=" + m.group(1)),
             // TikTok video page and short links
             rule(Site.TIKTOK, "https?://" + SUB + "tiktok\\.com/@([A-Za-z0-9_.-]+)/video/(\\d+)",
@@ -65,16 +82,19 @@ public final class Links {
             rule(Site.TIKTOK, "https?://" + SUB + "tiktok\\.com/t/([A-Za-z0-9]+)",
                     m -> "tt:short:" + m.group(1), m -> clean(m) + "/"),
             // X / Twitter and fxtwitter / vxtwitter / fixupx mirrors
-            rule(Site.X, "https?://" + SUB + "(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\\.com/([A-Za-z0-9_]+)/status(?:es)?/(\\d+)",
+            rule(Site.X, "https?://" + SUB + "(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\\.com/"
+                            + "([A-Za-z0-9_]+)/status(?:es)?/(\\d+)",
                     m -> "x:" + m.group(2), m -> "https://x.com/" + m.group(1) + "/status/" + m.group(2)),
             // Twitch clips and past broadcasts (bare channel URLs are live and ignored on purpose)
-            rule(Site.TWITCH, "https?://(?:clips\\.twitch\\.tv/|" + SUB + "twitch\\.tv/[A-Za-z0-9_]+/clip/)([A-Za-z0-9_-]+)",
+            rule(Site.TWITCH,
+                    "https?://(?:clips\\.twitch\\.tv/|" + SUB + "twitch\\.tv/[A-Za-z0-9_]+/clip/)([A-Za-z0-9_-]+)",
                     m -> "twclip:" + m.group(1), m -> "https://clips.twitch.tv/" + m.group(1)),
             rule(Site.TWITCH, "https?://" + SUB + "twitch\\.tv/videos/(\\d+)",
                     m -> "twvod:" + m.group(1), m -> "https://www.twitch.tv/videos/" + m.group(1)),
             // Reddit post, share link (/s/), redd.it and v.redd.it
             rule(Site.REDDIT, "https?://" + SUB + "reddit\\.com/r/([A-Za-z0-9_]+)/comments/([a-z0-9]+)",
-                    m -> "rd:" + m.group(2), m -> "https://www.reddit.com/r/" + m.group(1) + "/comments/" + m.group(2) + "/"),
+                    m -> "rd:" + m.group(2),
+                    m -> "https://www.reddit.com/r/" + m.group(1) + "/comments/" + m.group(2) + "/"),
             rule(Site.REDDIT, "https?://" + SUB + "reddit\\.com/r/[A-Za-z0-9_]+/s/([A-Za-z0-9]+)",
                     m -> "rd:s:" + m.group(1), Links::clean),
             rule(Site.REDDIT, "https?://v\\.redd\\.it/([a-z0-9]+)", m -> "rd:v:" + m.group(1), Links::clean),
@@ -115,7 +135,8 @@ public final class Links {
                     m -> "rumble:" + m.group(1), m -> "https://rumble.com/embed/" + m.group(1) + "/"),
             // Streamable video (short id; site pages like /login are excluded)
             rule(Site.STREAMABLE, "https?://" + SUB + "streamable\\.com/(?:[eo]/)?"
-                            + "(?!(?:login|signup|upload|settings|pricing|about|privacy|terms|blog|careers|documents?)\\b)"
+                            + "(?!(?:login|signup|upload|settings|pricing|about|privacy|terms|blog|careers"
+                            + "|documents?)\\b)"
                             + "([a-z0-9]{4,10})(?![a-z0-9/])",
                     m -> "streamable:" + m.group(1), m -> "https://streamable.com/" + m.group(1)),
             // Imgur post, gallery, album or direct video file
@@ -178,7 +199,8 @@ public final class Links {
     /** Most unknown URLs returned per text by {@link #otherCandidates}. */
     public static final int MAX_CANDIDATES = 5;
     private static final Pattern ANY_URL = Pattern.compile("https?://[^\\s<>\"'`]+", Pattern.CASE_INSENSITIVE);
-    private static final Pattern URL_HOST = Pattern.compile("^https?://(?:[^@/?#]*@)?([^/?#:]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern URL_HOST =
+            Pattern.compile("^https?://(?:[^@/?#]*@)?([^/?#:]+)", Pattern.CASE_INSENSITIVE);
 
     /** Every link of a named site in the text, once each (by key), in rule order. */
     public static List<Link> find(String text) {
@@ -202,7 +224,7 @@ public final class Links {
         List<String> out = new ArrayList<>();
         Matcher m = ANY_URL.matcher(text);
         while (m.find() && out.size() < MAX_CANDIDATES) {
-            String url = m.group().replaceFirst("[.,;:!?)\\]}>]+$", "");
+            String url = TRAILING_PUNCTUATION.matcher(m.group()).replaceFirst("");
             String host = host(url);
             if (host.isEmpty() || out.contains(url)) continue;
             if (RULES.stream().anyMatch(r -> r.pattern().matcher(url).find())) continue;
@@ -216,16 +238,20 @@ public final class Links {
     /** A bare home page: nothing but "/", "?" or "#" after the host ("https://example.com/"). */
     private static boolean isHomePage(String url) {
         Matcher m = URL_HOST.matcher(url);
-        return m.find() && url.substring(m.end(1)).replaceAll("[/?#]", "").isEmpty();
+        return m.find() && PATH_MARKS.matcher(url.substring(m.end(1))).replaceAll("").isEmpty();
     }
 
     /** The short id shown to people: "dQw4w9WgXcQ" for "yt:dQw4w9WgXcQ", the post's last path segment for gdl keys. */
     public static String shortKey(String key) {
         boolean gallery = key.startsWith("gdl:");
-        if (!gallery && !key.startsWith("ytdl:") && !key.startsWith("embed:")) return key.substring(key.indexOf(':') + 1);
+        if (!gallery && !key.startsWith("ytdl:") && !key.startsWith("embed:")) {
+            return key.substring(key.indexOf(':') + 1);
+        }
         String rest = key.split(":", 3)[2]; // the id, or the post URL for gdl
+        if (!gallery) return rest;
         // gdl: last path segment of the post URL
-        return gallery ? rest.replaceFirst("[?#].*$", "").replaceFirst("/+$", "").replaceFirst("^.*/", "") : rest;
+        String path = TRAILING_SLASHES.matcher(QUERY.matcher(rest).replaceFirst("")).replaceFirst("");
+        return UP_TO_LAST_SLASH.matcher(path).replaceFirst("");
     }
 
     /**
@@ -252,7 +278,8 @@ public final class Links {
 
     /** Same video in several qualities: ".../clip_720p.mp4" vs ".../clip_1080p.mp4". */
     private static final Pattern URL_QUALITY =
-            Pattern.compile("(?<=[/_.=-])(2160|1440|1080|720|540|480|360|240|144)p?(?=[/_.&-]|$)", Pattern.CASE_INSENSITIVE);
+            Pattern.compile("(?<=[/_.=-])(2160|1440|1080|720|540|480|360|240|144)p?(?=[/_.&-]|$)",
+                    Pattern.CASE_INSENSITIVE);
 
     /** Of URLs that differ only by a quality token (clip_720p.mp4, clip_1080p.mp4), keeps the highest one. */
     public static List<String> bestQualities(Collection<String> urls) {
@@ -277,11 +304,11 @@ public final class Links {
         String v = value.trim().replace("&amp;", "&").replace("&#38;", "&").replace("&#x2F;", "/")
                 .replace("&#47;", "/").replace("&quot;", "").replace(" ", "%20");
         if (v.startsWith("//")) v = "https:" + v;
-        if (v.matches("(?i)https?://.+")) return v;
-        if (v.isEmpty() || v.matches("(?i)[a-z][a-z0-9+.-]*:.*") || base == null) return null;
+        if (HTTP_URL.matcher(v).matches()) return v;
+        if (v.isEmpty() || SCHEME.matcher(v).matches() || base == null) return null;
         try {
-            String r = java.net.URI.create(base).resolve(v).toString();
-            return r.matches("(?i)https?://.+") ? r : null;
+            String r = URI.create(base).resolve(v).toString();
+            return HTTP_URL.matcher(r).matches() ? r : null;
         } catch (IllegalArgumentException e) {
             return null;
         }
@@ -290,11 +317,12 @@ public final class Links {
     /** Lower-case host without "www.", or "" if the text isn't a URL. */
     public static String host(String url) {
         Matcher m = URL_HOST.matcher(url);
-        return m.find() ? m.group(1).toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "") : "";
+        return m.find() ? WWW.matcher(m.group(1).toLowerCase(Locale.ROOT)).replaceFirst("") : "";
     }
 
     /** Labels that, under a two-letter country code, are part of the registrable domain ("bbc.co.uk", "nhk.or.jp"). */
-    private static final Set<String> SECOND_LEVEL = Set.of("co", "com", "net", "org", "ac", "gov", "edu", "ne", "or", "go");
+    private static final Set<String> SECOND_LEVEL =
+            Set.of("co", "com", "net", "org", "ac", "gov", "edu", "ne", "or", "go");
 
     /** Registrable domain: "nicovideo.jp" for "sp.nicovideo.jp", "bbc.co.uk" for "www.bbc.co.uk". */
     public static String baseDomain(String host) {

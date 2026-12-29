@@ -1,4 +1,5 @@
-# Ajustes (back/window: settings.rs, settings_view.rs, pickers.rs, view.rs quality names; ui/settings.slint): spanish<TAB>english
+# Ajustes (back/window: settings.rs, settings_view.rs, pickers.rs, words.rs quality names; ui/settings.slint; its
+# two switches the tray's menu and the footer's tip also show): spanish<TAB>english
 Cookies: ninguna en Descargas	Cookies: none in Downloads
 Cookies: %s	Cookies: %s
 Máxima	Best
@@ -83,3 +84,5 @@ Solo el sitio	Site only
 Miniatura	Thumbnail
 Sitio y miniatura	Site and thumbnail
 Ver sitios	See sites
+Secciones	Sections
+Para conseguirlas: abre la red social en tu navegador con tu sesión iniciada, exporta sus cookies a un archivo .txt (por ejemplo con la extensión «Get cookies.txt LOCALLY») y guárdalo en Descargas con el nombre de la red en el nombre del archivo.	To get them: open the site in your browser while signed in, export its cookies to a .txt file (for example with the “Get cookies.txt LOCALLY” extension) and save it in Downloads with the site's name in the file's name.

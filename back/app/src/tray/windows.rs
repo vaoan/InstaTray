@@ -45,7 +45,7 @@ struct Shared {
 }
 
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
-static HWND_: AtomicIsize = AtomicIsize::new(0);
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 fn copy_into(dst: &mut [u16], s: &str) {
@@ -60,7 +60,7 @@ struct Tray;
 fn post(job: impl FnOnce(HWND) + Send + 'static) {
     let Some(s) = SHARED.get() else { return };
     s.jobs.lock().unwrap().push(Box::new(job));
-    let hwnd = HWND_.load(Ordering::Relaxed) as HWND;
+    let hwnd = WINDOW.load(Ordering::Relaxed) as HWND;
     unsafe { PostMessageW(hwnd, WM_APP_RUN, 0, 0) };
 }
 
@@ -176,7 +176,7 @@ pub fn run(events: Events, ready: impl FnOnce(Arc<dyn Backend>)) {
     let _ = SHARED.set(shared.clone());
     unsafe {
         let instance = GetModuleHandleW(std::ptr::null());
-        let class = wide("InstaTrayTray");
+        let class = wide(&format!("{APP_NAME}Tray"));
         let wc = WNDCLASSW {
             style: 0,
             lpfnWndProc: Some(wndproc),
@@ -205,7 +205,7 @@ pub fn run(events: Events, ready: impl FnOnce(Arc<dyn Backend>)) {
             instance,
             std::ptr::null(),
         );
-        HWND_.store(hwnd as isize, Ordering::Relaxed);
+        WINDOW.store(hwnd as isize, Ordering::Relaxed);
         TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
         add_icon(hwnd, &shared);
         SetTimer(hwnd, 1, CLIP_TICK_MS, None);

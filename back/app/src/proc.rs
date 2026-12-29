@@ -1,7 +1,7 @@
-//! Running other programs: to the end for their answer, or started and left alone. (Port of Proc.java.)
+//! Running other programs: to the end for their answer, or started and left alone.
 //! Every process the app starts is made by `command` (no console window flashing up on Windows); the short ones
-//! also run here, the others (the native helper, the front, ffmpeg's encoders) take the command, wire their own
-//! pipes and may be time-limited with `wait_or_kill`. The download tools are the engine's.
+//! also run here (`run_lines` may time-limit them), the others (the native helper, the front) take the command,
+//! wire their own pipes and may be time-limited with `wait_or_kill`. The download tools are the engine's.
 
 use std::io::{self, BufRead, BufReader};
 use std::process::{Child, Command, ExitStatus, Stdio};

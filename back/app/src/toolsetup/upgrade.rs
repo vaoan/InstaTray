@@ -2,7 +2,7 @@
 //! Ajustes button, without stopping the queue for the slow part.
 
 use super::locate::find_brew;
-use super::{brew_command, find_bin, installing, run_logged, ToolSetup, GALLERY_DL, SITE_TOOLS, YT_DLP};
+use super::{brew_command, find_bin, installing, run_logged, spawn, ToolSetup, SITE_TOOLS, YT_DLP};
 use crate::message::Message;
 use crate::platform;
 use crate::prefs;
@@ -18,19 +18,16 @@ impl ToolSetup {
     /// At start, off the caller's thread: installs what is missing, then the weekly upgrade.
     pub fn start_maintenance(self: &Arc<Self>) {
         let me = self.clone();
-        std::thread::Builder::new()
-            .name("maintenance".into())
-            .spawn(move || {
-                me.ensure_tools();
-                me.upgrade_tools_if_stale();
-            })
-            .ok();
+        spawn("maintenance", move || {
+            me.ensure_tools();
+            me.upgrade_tools_if_stale();
+        });
     }
 
     /// Sites change often and old yt-dlp / gallery-dl versions stop working: upgrades both silently once a week
-    /// (installing gallery-dl first if it went missing).
+    /// (what was missing was installed just before, by `start_maintenance`).
     fn upgrade_tools_if_stale(&self) {
-        let since = now_ms() - prefs::upgraded_at();
+        let since = now_ms() - prefs::upgraded_at(self.store.as_ref());
         if since < i64::try_from(UPGRADE_EVERY.as_millis()).unwrap_or(i64::MAX) {
             return;
         }
@@ -40,7 +37,7 @@ impl ToolSetup {
                 return;
             }
             if self.pip(&venv, &proc::strings(&SITE_TOOLS), true, &|_| {}) {
-                upgraded_now();
+                self.upgraded_now();
             }
             return;
         }
@@ -48,36 +45,36 @@ impl ToolSetup {
         if find_bin(YT_DLP).is_none() {
             return;
         }
-        if find_bin(GALLERY_DL).is_none() {
-            self.ensure_tools();
-        }
         if self.upgrade_tools(&brew, &proc::strings(&SITE_TOOLS), &|_| {}) {
-            upgraded_now();
+            self.upgraded_now();
         }
     }
 
-    /// `upgrade_steps` with real brew commands: the slow steps logged with the queue going, the upgrade held.
+    /// `upgrade_steps` with real brew commands: the slow steps logged with the queue going, the upgrade held. The
+    /// progress names only the tools that are out of date.
     pub(super) fn upgrade_tools(&self, brew: &str, tools: &[String], say: &dyn Fn(Message)) -> bool {
-        let names = tools.join(", ");
         say(Message::new("Buscando actualizaciones… (la cola sigue)"));
+        // of a step's formulas, the user's tools (fetch also names the dependencies that come along)
+        let named = |args: &[String]| args.iter().filter(|a| tools.contains(a)).cloned().collect::<Vec<_>>().join(", ");
         upgrade_steps(tools, &mut |step: Step, args: &[String], out: &mut dyn FnMut(&str)| {
             let mut cmd = brew_command(brew, &[step.verb()]);
             cmd.extend(args.iter().cloned());
             let what = step.with(args);
             if step == Step::Fetch {
-                say(Message::new("Bajando actualizaciones de %s… (la cola sigue)").arg(&names));
+                say(Message::new("Bajando actualizaciones de %s… (la cola sigue)").arg(named(args)));
             }
             if step.holds() {
-                say(installing(true, &names));
+                say(installing(true, &named(args)));
                 return self.run_install(&cmd, &what);
             }
             run_logged(&cmd, &what, out)
         })
     }
-}
 
-pub(super) fn upgraded_now() {
-    prefs::set_upgraded_at(now_ms());
+    /// The tools were upgraded now: the weekly upgrade counts from here.
+    pub(super) fn upgraded_now(&self) {
+        prefs::set_upgraded_at(self.store.as_ref(), now_ms());
+    }
 }
 
 /// The brew commands of an upgrade, in order.

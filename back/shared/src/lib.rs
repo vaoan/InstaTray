@@ -4,11 +4,12 @@
 //!   shapes, each writer next to its reader), `replies` (answers' data);
 //! - the model the rows and choices are made of: `job`, `query` (search and order), `prefs` (the choices);
 //! - what both show: `lang` (Spanish + English), `message` (a text as data, worded where it is shown), `names`
-//!   (site names, paths, sizes), `time`, `paths`.
+//!   (site names, paths, sizes), `time`, `paths`, `b64` (the thumbnails' PNGs on the channel).
 
 /// An enum whose values cross the channel (or a file) by name: the variants, each optionally with its wire name
 /// (`State = "state"`; else the variant's own name), and `VALUES` (declaration order), `name()`, `parse()` (exact
-/// name, None for any other).
+/// name, None for any other). Kept apart from the engine's `named_enum!` and the icon crate's `palettes!` on purpose:
+/// those names are Java's / a palette's, these the channel's, and the crates don't depend on each other.
 macro_rules! channel_enum {
     ($(#[$attr:meta])* pub enum $name:ident { $($(#[$vattr:meta])* $variant:ident $(= $wire:literal)?,)+ }) => {
         $(#[$attr])*

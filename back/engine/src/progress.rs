@@ -16,6 +16,9 @@ pub(crate) const DESTINATION: &str = "[download] Destination:";
 /// Shares of the bar for the two files of a "video+audio" format: the video is by far the larger one.
 const VIDEO_SHARE: f64 = 0.9;
 const AUDIO_SHARE: f64 = 0.1;
+/// Bytes in a kibibyte and a mebibyte (what "KB/s" and "MB/s" count).
+const KIB: f64 = 1024.0;
+const MIB: f64 = KIB * KIB;
 
 /// One reading: fraction 0..1 or -1 while unknown; speed and eta formatted for people, "" when unknown.
 #[derive(Clone, Debug, PartialEq)]
@@ -97,7 +100,7 @@ impl Progress {
         if total <= 0.0 {
             return -1.0;
         }
-        let frac = java_min(1.0, done / total);
+        let frac = java_math(1.0, done / total, f64::min);
         let idx = self.part.max(0);
         let overall = if self.parts == 2 {
             if idx == 0 {
@@ -108,7 +111,7 @@ impl Progress {
         } else {
             frac
         };
-        self.best = java_max(self.best, overall); // never backwards (concurrent fragments report out of order)
+        self.best = java_math(self.best, overall, f64::max); // never backwards (concurrent fragments report out of order)
         self.best
     }
 
@@ -141,20 +144,12 @@ impl Progress {
     }
 }
 
-/// `Math.min` (NaN wins).
-fn java_min(a: f64, b: f64) -> f64 {
+/// `Math.min` / `Math.max` (`pick` = `f64::min` / `f64::max`): NaN wins, where Rust's would drop it.
+fn java_math(a: f64, b: f64, pick: fn(f64, f64) -> f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
     } else {
-        a.min(b)
-    }
-}
-
-fn java_max(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        f64::NAN
-    } else {
-        a.max(b)
+        pick(a, b)
     }
 }
 
@@ -183,10 +178,10 @@ pub fn percent(fraction: f64) -> i32 {
 }
 
 pub fn format_speed(bytes_per_sec: f64) -> String {
-    if bytes_per_sec >= 1024.0 * 1024.0 {
-        format!("{} MB/s", jre::format_fixed(bytes_per_sec / (1024.0 * 1024.0), 1))
-    } else if bytes_per_sec >= 1024.0 {
-        format!("{} KB/s", jre::format_fixed(bytes_per_sec / 1024.0, 0))
+    if bytes_per_sec >= MIB {
+        format!("{} MB/s", jre::format_fixed(bytes_per_sec / MIB, 1))
+    } else if bytes_per_sec >= KIB {
+        format!("{} KB/s", jre::format_fixed(bytes_per_sec / KIB, 0))
     } else {
         format!("{} B/s", jre::format_fixed(bytes_per_sec, 0))
     }
@@ -221,7 +216,6 @@ mod tests {
         assert_eq!(p.yt_dlp("PROG 10 NA NA NA").unwrap().speed, "");
         assert_eq!(p.yt_dlp("[download] Destination: /tmp/a.mp4"), None);
 
-        let mut two = Progress::new();
         // concurrent fragments report out of order: the bar never goes back
         let mut frag = Progress::new();
         frag.on_line("[info] abc: Downloading 1 format(s): 480p");
@@ -231,6 +225,7 @@ mod tests {
         assert_eq!(percent(frag.update("60 100")), 60, "forwardsAgain");
         frag.on_line("[download] Destination: /v/b.mp4"); // the next item of a list
         assert_eq!(percent(frag.update("10 100")), 10, "nextItemFromZero");
+        let mut two = Progress::new();
         two.on_line("[info] abc: Downloading 1 format(s): 137+140");
         two.on_line("[download] Destination: /v/a.f137.mp4");
         assert_eq!(percent(two.update("50 100")), 45, "videoPartWeighs90");
@@ -251,7 +246,7 @@ mod tests {
     fn speeds_round_like_java() {
         assert_eq!(format_speed(2560.0), "3 KB/s"); // 2.5 → 3 (half-up)
         assert_eq!(format_speed(512.0), "512 B/s");
-        assert_eq!(format_speed(1.5 * 1024.0 * 1024.0 + 1.0), "1.5 MB/s");
+        assert_eq!(format_speed(1.5 * MIB + 1.0), "1.5 MB/s");
         assert_eq!(fields(""), vec![""]);
         assert_eq!(Progress::new().update(""), -1.0);
     }

@@ -15,7 +15,8 @@ export enum GlyphKind {
     more,
     check,
     chevron,
-    chevron-right }
+    chevron-right,
+    warning }
 
 // One drawing on the 12×12 grid in the ink, filling the Glyph: filled, or stroked with round ends and corners,
 // 1.5 px unless the kind says otherwise (a filled one has no stroke: Slint fits a stroke's width inside the box,
@@ -48,10 +49,14 @@ export component Glyph inherits Rectangle {
             if k == GlyphKind.check { return "M 1.5 6.5 L 4.5 9.5 L 10.5 2.5"; }
             if k == GlyphKind.chevron { return "M 2.5 4.5 L 6 8 L 9.5 4.5"; }
             if k == GlyphKind.chevron-right { return "M 4.5 2.5 L 8 6 L 4.5 9.5"; }
+            if k == GlyphKind.warning {
+            // a triangle with the "!" cut out of it, even-odd
+            return "M 6 0.8 L 11.6 10.8 L 0.4 10.8 Z M 5.3 4 L 6.7 4 L 6.4 7.6 L 5.6 7.6 Z M 6.8 9.2 A 0.8 0.8 0 1 0 5.2 9.2 A 0.8 0.8 0 1 0 6.8 9.2 Z";
+            }
             ""
         }
 
-        property <bool> filled: kind == GlyphKind.play || kind == GlyphKind.pause || kind == GlyphKind.gear || kind == GlyphKind.more;
+        property <bool> filled: kind == GlyphKind.play || kind == GlyphKind.pause || kind == GlyphKind.gear || kind == GlyphKind.more || kind == GlyphKind.warning;
     // the globe's lines are thinner and square-ended (its meridians would blur), the check's a bit heavier
     property <length> line: kind == GlyphKind.globe ? 1.2px : kind == GlyphKind.check ? 1.6px : 1.5px;
 

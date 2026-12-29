@@ -32,7 +32,7 @@ mod tests {
     fn shimmer_sweeps_and_repeats() {
         let mut prev = shimmer_phase(0);
         let (mut inside, mut moves) = (true, false);
-        for t in (0..SHIMMER_MS).step_by(40) {
+        for t in (0..SHIMMER_MS).step_by(TICK_MS as usize) {
             let p = shimmer_phase(t);
             inside &= (0.0..1.0).contains(&p);
             moves |= p > prev;
@@ -45,7 +45,7 @@ mod tests {
     #[test]
     fn sweep_goes_and_returns() {
         let (mut min, mut max, mut fits) = (f64::MAX, -1.0f64, true);
-        for t in (0..SWEEP_MS).step_by(20) {
+        for t in (0..SWEEP_MS).step_by(TICK_MS as usize / 2) {
             let p = sweep_phase(t);
             fits &= (0.0..=1.0).contains(&p);
             min = min.min(p);

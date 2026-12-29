@@ -1,8 +1,8 @@
-// The app's yes/no questions, as a sheet over the window laid out like a macOS alert: the app's icon
-// top-left, a bold short question, what it is about on its own line (a file name or a title: it may break anywhere,
-// so a long name without spaces wraps inside the column instead of running off it), a smaller grey line saying
-// what follows, and Sí / No on the right. The default button is the blue one and answers Enter; Esc answers No.
-// Questions that delete files default to No (yes-default false). The card is never wider than the window allows.
+// The sheets over a window, laid out like a macOS alert (Sheet: the app's icon top-left, a bold short headline,
+// what it is about, No then Sí on the right; the default button is the blue one and answers Enter, Esc answers No;
+// the card is never wider than the window allows): the yes/no questions (ConfirmSheet; those that delete files
+// default to No) and the downloads window's link sheet (LinkSheet). Also what every window shares with the Rust
+// side (WindowState) and what fills every window (WindowFrame: its keys and its yes/no sheet).
 
 import { Theme, Glass, Fonts } from "theme.slint";
 import { PillButton, Field, WindowKeys, Shortcut } from "widgets.slint";
@@ -14,12 +14,30 @@ export struct Question {
     detail: string,
 }
 
+// What every window shares with the Rust side (frame.rs; a global is per window): the app's icon, the yes/no sheet
+// (shown, its question, which answer is the default, the answer), closing the window; and for Ajustes and Acciones
+// (form.slint's FormWindow) the size their content needs, the screen's cap on their height, and that the content's
+// height changed.
+export global WindowState {
+    in property <image> app-icon;
+    in property <bool> sheet-open;
+    in property <Question> question;
+    in property <bool> yes-default: true;
+    callback answered(bool);
+    // ⌘W, Esc where it closes the window, or the sheet's ⌘W
+    callback close-window();
+    in-out property <length> fit-width;
+    in-out property <length> fit-height;
+    // no cap until fit() reads the screen's
+    in property <length> height-cap: 100000px;
+    callback refit();
+}
+
 // What every sheet is: the window dimmed behind it (its clicks swallowed), the keyboard kept (Enter = the default
 // button, Esc = the other, ⌘W = the other and the window closes, Tab goes round the sheet's controls; nothing reaches
 // the window behind), and the card: the app's icon, the bold headline, the children under it, and the two buttons
 // (cancel, ok) on the right.
 component Sheet inherits Rectangle {
-    in property <image> icon;
     in property <string> headline;
     in property <string> description;
     in property <string> cancel-text;
@@ -31,8 +49,9 @@ component Sheet inherits Rectangle {
     in property <bool> field-focused;
     callback focus-field();
     callback answered(bool);
-    callback close-window();
     public function focus-keys() { keys.focus(); }
+    // the two buttons are at least this wide (a short "No" stays a button)
+    property <length> button-min-w: 84px;
     // Tab / Shift-Tab: round the controls, in order (the field,) cancel, ok
     property <int> controls: with-field ? 3 : 2;
     function tab(step: int) {
@@ -69,7 +88,7 @@ component Sheet inherits Rectangle {
             }
             if Shortcut.command(e, "w") {
                 root.answered(false);
-                root.close-window();
+                WindowState.close-window();
                 return accept;
             }
             if e.text == Key.Tab || e.text == Key.Backtab {
@@ -80,7 +99,8 @@ component Sheet inherits Rectangle {
         }
 
         card := Rectangle {
-            width: min(440px, root.width - 48px);
+            // at most 440 px, and 24 px of the window showing on each side
+            width: min(440px, root.width - 2 * 24px);
             height: layout.preferred-height;
             x: (root.width - self.width) / 2;
             y: max(16px, (root.height - self.height) / 2);
@@ -106,7 +126,7 @@ component Sheet inherits Rectangle {
                         Image {
                             width: 52px;
                             height: 52px;
-                            source: icon;
+                            source: WindowState.app-icon;
                             image-rendering: smooth;
                         }
                     }
@@ -136,14 +156,14 @@ component Sheet inherits Rectangle {
                     spacing: 8px;
 
                     cancel-button := PillButton {
-                        width: max(84px, self.preferred-width);
+                        width: max(root.button-min-w, self.preferred-width);
                         text: root.cancel-text;
                         primary: !root.ok-default;
                         clicked => { root.answered(false); }
                     }
 
                     ok-button := PillButton {
-                        width: max(84px, self.preferred-width);
+                        width: max(root.button-min-w, self.preferred-width);
                         text: root.ok-text;
                         primary: root.ok-default;
                         clicked => { root.answered(true); }
@@ -213,24 +233,6 @@ export component LinkSheet inherits Sheet {
     }
 }
 
-// What every window shares with the Rust side (frame.rs; a global is per window): the app's icon, the yes/no sheet
-// (shown, its question, which answer is the default, the answer), closing the window; and for Ajustes and Acciones
-// (form.slint's FormWindow) the size their content needs, the screen's cap on their height, and that the content's
-// height changed.
-export global WindowState {
-    in property <image> app-icon;
-    in property <bool> sheet-open;
-    in property <Question> question;
-    in property <bool> yes-default: true;
-    callback answered(bool);
-    // ⌘W, Esc where it closes the window, or the sheet's ⌘W
-    callback close-window();
-    in-out property <length> fit-width;
-    in-out property <length> fit-height;
-    in property <length> height-cap: 100000px;
-    callback refit();
-}
-
 // What fills each window: its own keys (⌘W closes it, Esc too with escape-closes, then the window's `more-keys`,
 // rejected by default), its content (the children) inside them, and the yes/no sheet over everything.
 export component WindowFrame inherits Rectangle {
@@ -250,8 +252,6 @@ export component WindowFrame inherits Rectangle {
     if WindowState.sheet-open: ConfirmSheet {
         question: WindowState.question;
         yes-default: WindowState.yes-default;
-        icon: WindowState.app-icon;
         answered(yes) => { WindowState.answered(yes); }
-        close-window => { WindowState.close-window(); }
     }
 }

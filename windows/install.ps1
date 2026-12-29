@@ -21,25 +21,30 @@ function Check-Native($es, $en) {
 
 # winget's "already installed" and "no newer version" (0x8A150061, 0x8A15002B) are not failures
 $wingetAlreadyThere = @(-1978335135, -1978335189)
+# The winget command line and the ids below = back/app's platform.rs (winget_cmd, winget_id): keep them in sync
 function Winget-Install($id) {
-    winget install --id $id -e --silent --disable-interactivity --accept-source-agreements --accept-package-agreements | Out-Host
+    winget install --id $id -e --silent --disable-interactivity --accept-source-agreements `
+        --accept-package-agreements | Out-Host
     if ($wingetAlreadyThere -contains $LASTEXITCODE) { $global:LASTEXITCODE = 0 }
     Check-Native "No se pudo instalar $id con winget." "Could not install $id with winget."
 }
 
 function Refresh-Path {
-    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
+        [Environment]::GetEnvironmentVariable('Path', 'User')
 }
 
 if (-not (Test-Path (Join-Path $here $backExe))) {
     # opened from inside the zip: Windows only extracts the file that was double-clicked
-    Say (Msg 'Primero descomprime el zip: clic derecho sobre el .zip, "Extraer todo", y abre el instalador desde la carpeta extraída.' `
+    Say (Msg ('Primero descomprime el zip: clic derecho sobre el .zip, "Extraer todo", y abre el instalador desde ' +
+            'la carpeta extraída.') `
         'Unzip first: right-click the .zip, "Extract All", then open the installer from the extracted folder.')
     Quit 1
 }
 
 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-    Say (Msg 'Falta winget ("Instalador de aplicación" de Microsoft Store). Instálalo y vuelve a abrir este instalador.' `
+    Say (Msg ('Falta winget ("Instalador de aplicación" de Microsoft Store). Instálalo y vuelve a abrir este ' +
+            'instalador.') `
         'winget is missing ("App Installer" from the Microsoft Store). Install it and open this installer again.')
     Start-Process 'ms-windows-store://pdp/?productid=9NBLGGH4NNS1'
     Quit 1
@@ -47,11 +52,13 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
 New-Item -ItemType Directory -Force -Path $app | Out-Null
 
 # ---- Python (only to create the environment of yt-dlp and gallery-dl; never the Microsoft Store alias)
+# The oldest Python yt-dlp still runs on: 3.10 (= back/app's platform.rs python_candidates)
+$pythonMinMinor = 10
 function Find-Python {
     foreach ($base in @("$env:LOCALAPPDATA\Programs\Python", "$env:ProgramFiles")) {
-        # Any Python 3.9 or newer, newest first (a fixed list of versions stops finding the next release)
+        # Any Python 3.10 or newer, newest first (a fixed list of versions stops finding the next release)
         $dirs = Get-ChildItem $base -Directory -Filter 'Python3*' -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -match '^Python3(\d+)$' -and [int]$Matches[1] -ge 9 } |
+            Where-Object { $_.Name -match '^Python3(\d+)$' -and [int]$Matches[1] -ge $pythonMinMinor } |
             Sort-Object { [int]($_.Name -replace '^Python3', '') } -Descending
         foreach ($dir in $dirs) {
             $p = Join-Path $dir.FullName 'python.exe'
@@ -78,6 +85,7 @@ if (-not (Test-Path $venvPython)) {
     Check-Native 'No se pudo crear el entorno de Python.' 'Could not create the Python environment.'
 }
 Say (Msg 'Instalando o actualizando yt-dlp y gallery-dl…' 'Installing or updating yt-dlp and gallery-dl…')
+# = back/app's platform.rs pip_install (yt-dlp[default]: the extra brings yt-dlp-ejs, YouTube's challenge solver)
 & $venvPython -m pip install --disable-pip-version-check --quiet --upgrade 'yt-dlp[default]' gallery-dl
 Check-Native 'No se pudieron instalar yt-dlp y gallery-dl.' 'Could not install yt-dlp and gallery-dl.'
 
@@ -86,8 +94,13 @@ $links = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'
 # Without permission to create links, winget adds each tool's folder to the user's PATH: it has to be read again
 Refresh-Path
 foreach ($tool in @(@{ name = 'ffmpeg'; id = 'Gyan.FFmpeg' }, @{ name = 'deno'; id = 'DenoLand.Deno' })) {
-    $there = (Get-Command $tool.name -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $links "$($tool.name).exe"))
-    if (-not $there) { Say (Msg "Instalando $($tool.name)…" "Installing $($tool.name)…"); Winget-Install $tool.id; Refresh-Path }
+    $there = (Get-Command $tool.name -ErrorAction SilentlyContinue) -or
+        (Test-Path (Join-Path $links "$($tool.name).exe"))
+    if (-not $there) {
+        Say (Msg "Instalando $($tool.name)…" "Installing $($tool.name)…")
+        Winget-Install $tool.id
+        Refresh-Path
+    }
 }
 
 # ---- the app and its shortcut
@@ -99,6 +112,7 @@ foreach ($file in @($backExe, $windowExe, $iconFile, $uninstaller)) {
     Copy-Item (Join-Path $here $file) $app -Force
 }
 # One-time cleanup from 2026-12-26: what older versions left, the Java window and the Java the back started it with
+# (remove it, and common.ps1's, once no Java version is left to update)
 foreach ($old in @('InstaTray.jar', 'java.txt')) {
     $p = Join-Path $app $old
     if (Test-Path $p) { Remove-Item $p -Force }
@@ -119,7 +133,11 @@ function Make-Shortcut($path) {
 }
 Make-Shortcut $menuShortcut
 $answer = Read-Host (Msg '¿Abrir InstaTray al iniciar Windows? (s/n)' 'Open InstaTray when Windows starts? (y/n)')
-if ($answer -match '^[sSyY]') { Make-Shortcut $startupShortcut } elseif (Test-Path $startupShortcut) { Remove-Item $startupShortcut }
+if ($answer -match '^[sSyY]') {
+    Make-Shortcut $startupShortcut
+} elseif (Test-Path $startupShortcut) {
+    Remove-Item $startupShortcut
+}
 
 Say (Msg 'Listo. InstaTray queda en el área de notificación (junto al reloj; si no lo ves, mira en la flecha ^).' `
     'Done. InstaTray is in the notification area (next to the clock; if you do not see it, look under the ^ arrow).')

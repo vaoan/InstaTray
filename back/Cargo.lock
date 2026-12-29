@@ -2133,7 +2133,7 @@ checksum = "36eee07d8e02bd95bf52b2e642cf13d33701b94c6e4b04fbf1d1fb07e9cb19e7"
 
 [[package]]
 name = "instatray"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "instatray-engine",
  "instatray-icon",
@@ -2149,6 +2149,7 @@ version = "1.0.8"
 dependencies = [
  "libc",
  "regex",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -2162,7 +2163,7 @@ dependencies = [
 
 [[package]]
 name = "instatray-shared"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "instatray-engine",
  "jiff",
@@ -2174,7 +2175,7 @@ dependencies = [
 
 [[package]]
 name = "instatray-window"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "i-slint-backend-testing",
  "instatray",

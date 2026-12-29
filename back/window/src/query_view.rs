@@ -5,13 +5,17 @@ use instatray_shared::lang::{self, t};
 use instatray_shared::names;
 use instatray_shared::query::{parse, Menus, Parsed, Since};
 
+/// Whether the search box or a menu leaves rows out.
+pub fn narrows(text: &str, menus: &Menus) -> bool {
+    !parse(text).is_empty() || *menus != Menus::default()
+}
+
 /// "" when nothing narrows the list; shown: the rows the chip lists.
 pub fn summary_line(text: &str, menus: &Menus, shown: usize, total: usize) -> String {
-    let p = parse(text);
-    if p.is_empty() && menus.site.is_none() && menus.author.is_empty() {
-        String::new()
+    if narrows(text, menus) {
+        summary(&parse(text), shown, total)
     } else {
-        summary(&p, shown, total)
+        String::new()
     }
 }
 

@@ -113,13 +113,13 @@ impl FetchOutput {
             return true;
         }
         if let Some(d) = line.strip_prefix(fetch::PUBLISHED_PREFIX) {
-            if let Some(date) = fetch::upload_date(Some(d)) {
+            if let Some(date) = fetch::upload_date(d) {
                 l.published(&date);
             }
             return true;
         }
         if let Some(a) = line.strip_prefix(fetch::AUTHOR_PREFIX) {
-            if let Some(author) = fetch::author(Some(a)) {
+            if let Some(author) = fetch::author(a) {
                 l.author(&author);
             }
             return true;
@@ -193,18 +193,4 @@ impl FetchOutput {
 
 fn report(u: &Update, l: &mut dyn Listener) {
     l.progress(u.fraction, &u.speed, &u.eta);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn segments() {
-        let mut r = io::Cursor::new(" 10%\r 20%\r\nlast".as_bytes());
-        let mut segments = jre::Pieces::new(false);
-        let got: Vec<Option<String>> = (0..4).map(|_| segments.next(&mut r).unwrap()).collect();
-        assert_eq!(got, vec![Some(" 10%".into()), Some(" 20%".into()), Some(String::new()), Some("last".into())]);
-        assert_eq!(segments.next(&mut r).unwrap(), None);
-    }
 }

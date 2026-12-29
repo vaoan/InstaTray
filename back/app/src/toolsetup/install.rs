@@ -2,8 +2,10 @@
 //! on Windows.
 
 use super::locate::{find_brew, find_python, find_winget};
-use super::{brew_command, find_bin, installing, missing_tools, ToolSetup, INSTALLING, TOOLS, YT_DLP};
-use crate::hosts::{Many, Once};
+use super::{
+    brew_command, find_bin, in_venv, installing, missing_tools, pip_install, spawn, winget_id, ToolSetup, PYTHON, TOOLS,
+};
+use crate::hosts::{Many, Reply};
 use crate::lang;
 use crate::message::Message;
 use crate::platform;
@@ -17,26 +19,28 @@ const HOMEBREW_RELEASE: &str = "https://api.github.com/repos/Homebrew/brew/relea
 
 impl ToolSetup {
     /// Installs the missing download tools (Homebrew, or winget/pip on Windows): at start (`start_maintenance`;
-    /// the launcher installs none) and when a download finds its tool gone. True when yt-dlp is there.
-    pub fn ensure_tools(&self) -> bool {
+    /// the launcher installs none) and when a download finds its tool gone. The caller looks for its tool again
+    /// afterwards: whatever went wrong was logged and said.
+    pub fn ensure_tools(&self) {
         let _one = self.ensure_lock.lock().unwrap();
         let missing = missing_tools();
         if missing.is_empty() {
-            return true;
+            return;
         }
         let listed = missing.join(", ");
-        // macOS: Homebrew, which only the launcher can offer to install (it asks for the password in Terminal)
+        // macOS: Homebrew, which an automatic install can't ask the password for (the launcher and Ajustes' button
+        // install it)
         let brew = if platform::WINDOWS {
             None
         } else {
             let Some(brew) = find_brew() else {
                 crate::log::write(format!("Missing {missing:?} and Homebrew is not installed"));
                 self.notify(&lang::f("Falta %s. Abre InstaTray de nuevo para instalarlo", &[&listed]));
-                return false;
+                return;
             };
             Some(brew)
         };
-        self.ui.status(INSTALLING, std::slice::from_ref(&listed));
+        self.ui.status(&installing(false, &listed));
         let ok = match &brew {
             Some(brew) => self.brew_install(brew, &missing),
             None => self.windows_tools(&missing, false, &|_| {}),
@@ -45,9 +49,8 @@ impl ToolSetup {
             self.ui.status_idle();
         } else {
             self.notify(&lang::f("No se pudo instalar %s (mira el registro)", &[&listed]));
-            self.ui.status("Faltan herramientas — mira el registro", &[]);
+            self.ui.status(&Message::new("Faltan herramientas — mira el registro"));
         }
-        find_bin(YT_DLP).is_some()
     }
 
     fn brew_install(&self, brew: &str, missing: &[String]) -> bool {
@@ -58,37 +61,34 @@ impl ToolSetup {
 
     /// The Ajustes button: install what is missing, then upgrade everything (the weekly upgrade only does yt-dlp
     /// and gallery-dl).
-    pub fn install_tools(self: &Arc<Self>, progress: Many<Message>, done: Once<()>) {
+    pub fn install_tools(self: &Arc<Self>, progress: Many<Message>, done: Reply<()>) {
         if self.installing_tools.swap(true, Ordering::SeqCst) {
             done(());
             return;
         }
         // no lock here: run_install waits for the running download, which may itself call ensure_tools()
         let me = self.clone();
-        std::thread::Builder::new()
-            .name("install-tools".into())
-            .spawn(move || {
-                let say: &dyn Fn(Message) = &*progress;
-                let ok = if platform::WINDOWS {
-                    Some(me.windows_tools(&proc::strings(&TOOLS), true, say))
-                } else {
-                    me.brew_tools(say)
-                };
-                if let Some(ok) = ok {
-                    // None: no Homebrew, brew_tools said why
-                    if ok {
-                        super::upgrade::upgraded_now();
-                    }
-                    say(if ok && missing_tools().is_empty() {
-                        Message::new("Listo: todo instalado y al día ✓")
-                    } else {
-                        Message::new("No se pudo completar. Mira el registro (menú del ícono → Ver registro).")
-                    });
+        spawn("install-tools", move || {
+            let say: &dyn Fn(Message) = &*progress;
+            let ok = if platform::WINDOWS {
+                Some(me.windows_tools(&proc::strings(&TOOLS), true, say))
+            } else {
+                me.brew_tools(say)
+            };
+            if let Some(ok) = ok {
+                // None: no Homebrew, brew_tools said why
+                if ok {
+                    me.upgraded_now();
                 }
-                me.installing_tools.store(false, Ordering::SeqCst);
-                done(());
-            })
-            .ok();
+                say(if ok && missing_tools().is_empty() {
+                    Message::new("Listo: todo instalado y al día ✓")
+                } else {
+                    Message::new("No se pudo completar. Mira el registro (menú del ícono → Ver registro).")
+                });
+            }
+            me.installing_tools.store(false, Ordering::SeqCst);
+            done(());
+        });
     }
 
     /// macOS half of `install_tools`: Homebrew itself when it is not there, then the missing tools, then the
@@ -119,9 +119,12 @@ impl ToolSetup {
     /// Windows: yt-dlp and gallery-dl go into the app's venv with pip (Python from winget if there is none);
     /// ffmpeg and deno come from winget. With upgrade, everything already there is updated too.
     fn windows_tools(&self, tools: &[String], upgrade: bool, say: &dyn Fn(Message)) -> bool {
-        let Some(venv) = platform::venv() else { return false };
+        let Some(venv) = platform::venv() else {
+            crate::log::write("ERROR installing tools: no folder for the tools' venv");
+            return false;
+        };
         let mut ok = true;
-        let venv_tools: Vec<String> = tools.iter().filter(|t| platform::in_venv(t)).cloned().collect();
+        let venv_tools: Vec<String> = tools.iter().filter(|t| in_venv(t)).cloned().collect();
         if !venv_tools.is_empty() {
             if !platform::venv_python(&venv).is_file() {
                 let Some(python) = self.python_or_install_it(say) else { return false };
@@ -133,7 +136,7 @@ impl ToolSetup {
                 ok = self.pip(&venv, &venv_tools, upgrade, say);
             }
         }
-        let winget_tools: Vec<String> = tools.iter().filter(|t| platform::winget_id(t).is_some()).cloned().collect();
+        let winget_tools: Vec<String> = tools.iter().filter(|t| winget_id(t).is_some()).cloned().collect();
         ok &= self.winget(&winget_tools, upgrade, say);
         ok && tools.iter().all(|t| find_bin(t).is_some())
     }
@@ -143,13 +146,10 @@ impl ToolSetup {
         if let Some(p) = find_python() {
             return Some(p);
         }
-        say(Message::new("Instalando Python… (la cola espera)"));
+        say(installing(false, "Python"));
         let winget = find_winget();
-        if let Some(w) = &winget {
-            self.run_install(
-                &platform::winget_install(w, platform::winget_id("python").unwrap()),
-                "winget install python",
-            );
+        if let (Some(w), Some(id)) = (&winget, winget_id(PYTHON)) {
+            self.run_install(&platform::winget_install(w, id), &format!("winget install {id}"));
         }
         let python = find_python();
         if python.is_none() {
@@ -169,7 +169,7 @@ impl ToolSetup {
         }
         say(installing(upgrade, &need.join(", ")));
         let what = format!("pip {}{need:?}", if upgrade { "upgrade " } else { "install " });
-        self.run_install(&platform::pip_install(venv, upgrade, &need), &what)
+        self.run_install(&pip_install(venv, upgrade, &need), &what)
     }
 
     /// The tools winget brings: installs the missing ones and, when upgrading, upgrades the rest. True = all there.
@@ -191,7 +191,7 @@ impl ToolSetup {
                 continue;
             }
             say(installing(!is_missing, tool));
-            let id = platform::winget_id(tool).unwrap();
+            let Some(id) = winget_id(tool) else { continue };
             // "no newer version" is a non-zero exit too, so an upgrade only fails if the tool is gone
             let cmd =
                 if is_missing { platform::winget_install(&winget, id) } else { platform::winget_upgrade(&winget, id) };

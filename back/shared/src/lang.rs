@@ -4,35 +4,21 @@
 //! every literal of the back, shared and the window has its line, every line is used, with the same placeholders.
 //!
 //! Ajustes "Idioma" (setting "language"): Sistema follows the system's first preferred language (Spanish only if
-//! it is Spanish), or a fixed Español/English. Until `set()` is called the language is Spanish.
+//! it is Spanish), or a fixed Español/English (`english_for_choice`; each side applies it with `force`). Until then
+//! the language is Spanish.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Choice {
-    System,
-    Es,
-    En,
-}
-
-impl Choice {
-    /// What settings.properties keeps: "system", "es", "en".
-    pub fn name(self) -> &'static str {
-        match self {
-            Choice::System => "system",
-            Choice::Es => "es",
-            Choice::En => "en",
-        }
-    }
-
-    pub fn parse(s: &str) -> Choice {
-        match s.to_ascii_lowercase().as_str() {
-            "es" => Choice::Es,
-            "en" => Choice::En,
-            _ => Choice::System,
-        }
+channel_enum! {
+    /// Ajustes → Apariencia → Idioma, as settings.properties keeps it.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+    pub enum Choice {
+        #[default]
+        System = "system",
+        Es = "es",
+        En = "en",
     }
 }
 
@@ -164,8 +150,8 @@ mod tests {
         assert!(
             english_for(Choice::System, "en") && !english_for(Choice::System, "es") && english_for(Choice::En, "es")
         );
-        assert_eq!(Choice::parse("EN"), Choice::En);
-        assert_eq!(Choice::parse("whatever"), Choice::System);
+        assert_eq!(Choice::parse("en"), Some(Choice::En));
+        assert_eq!(Choice::parse("whatever"), None);
         assert!(table().contains_key("Salir del todo"));
     }
 

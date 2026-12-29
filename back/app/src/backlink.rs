@@ -1,13 +1,12 @@
 //! The back's end of one front connection (PROTOCOL.md): reads the front's requests, answers them from the
 //! back's parts (the queue, the link intake, Acciones, Ajustes and the choices), and pushes events ("show",
 //! "quit"). Rows travel as changes only: per connection it remembers what it last sent of each job.
-//! (Port of BackLink.java.)
 
 use crate::hosts::{ActionsHost, IntakeHost, QueueHost, SetupHost};
 use crate::job::{self, JobRef, Row};
 use crate::opener;
 use crate::ops::{Event, Op};
-use crate::prefs::{key, Prefs};
+use crate::prefs::{key, value, Prefs};
 use crate::query;
 use crate::replies::{AudioOutcome, AudioResult};
 use crate::wire::{self, Obj};
@@ -56,7 +55,7 @@ impl BackLink {
     /// A connection whose first line was `hello`: the front's link and the protocol version it speaks, or None when
     /// the line is not the front's hello (or the socket can't be shared).
     pub fn accept(socket: &TcpStream, hello: &str, back: Back) -> Option<(Arc<BackLink>, i64)> {
-        let version = wire::read_hello(hello, wire::FRONT)?;
+        let version = wire::read_hello(hello, wire::Side::Front)?;
         if version != wire::VERSION {
             crate::log::write(format!("Front speaks protocol {version}, this back {}", wire::VERSION));
         }
@@ -97,7 +96,7 @@ impl BackLink {
     /// Serves requests until the front disconnects; the hello line has already been read.
     /// `after_hello`: e.g. send "show".
     pub fn serve(self: &Arc<Self>, input: impl BufRead, after_hello: impl FnOnce()) {
-        self.send(&wire::hello(wire::BACK, Some(std::process::id())));
+        self.send(&wire::hello(wire::Side::Back, Some(std::process::id())));
         after_hello();
         for line in input.lines() {
             let Ok(line) = line else { break };
@@ -105,7 +104,7 @@ impl BackLink {
                 continue;
             }
             let Ok(Value::Object(req)) = serde_json::from_str::<Value>(&line) else {
-                crate::log::write(format!("Front sent bad JSON: {}", crate::names::shorten(&line, 120)));
+                crate::log::write(format!("Front sent bad JSON: {}", crate::log::excerpt(&line)));
                 continue;
             };
             let (id, name) = wire::read_request(&req);
@@ -204,7 +203,10 @@ impl BackLink {
                 let r = self.later(id);
                 setup.set_autostart(wire::read_on(req), Box::new(move |s| r(wire::autostart(&s))));
             }
-            Op::MissingTools => self.reply(id, wire::tools(&setup.missing_tools())),
+            Op::MissingTools => {
+                let r = self.later(id);
+                setup.missing_tools(Box::new(move |tools| r(wire::tools(&tools))));
+            }
             Op::InstallTools => {
                 let progress = self.later(id);
                 let done = self.later(id);
@@ -224,7 +226,7 @@ impl BackLink {
             Op::Set => self.done(id, || {
                 let (k, value) = wire::read_setting(req);
                 if k == key::PAUSED {
-                    queue.set_paused(value.as_deref() == Some("true"));
+                    queue.set_paused(value::flag(value.as_deref()).unwrap_or(false));
                 } else {
                     self.back.prefs.apply(&k, value.as_deref());
                 }

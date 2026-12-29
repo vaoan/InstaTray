@@ -35,6 +35,14 @@ type Reply = Box<dyn FnMut(Obj) -> bool + Send>;
 
 type Listener = Arc<dyn Fn() + Send + Sync>;
 
+/// The windows that follow the states (one refresh each).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Window {
+    Downloads,
+    Settings,
+    Actions,
+}
+
 /// Answers in place of a back (the previews): op and request → the reply, or None for no reply.
 pub type Offline = Box<dyn Fn(Op, &Obj) -> Option<Obj> + Send + Sync>;
 
@@ -49,8 +57,8 @@ pub struct Remote {
     query: Mutex<Request>,
     prefs: Prefs,
     dispatch: Dispatch,
-    /// Each window's refresh, after each state (on the UI thread), by window.
-    on_state: Mutex<Vec<(&'static str, Listener)>>,
+    /// Each window's refresh, after each state (on the UI thread).
+    on_state: Mutex<Vec<(Window, Listener)>>,
     in_flight: AtomicBool,
     again: AtomicBool,
 }
@@ -105,7 +113,7 @@ impl Remote {
         let s = TcpStream::connect_timeout(&channel::loopback(port), TIMEOUT).ok()?;
         s.set_nodelay(true).ok()?;
         let mut reader = BufReader::new(s.try_clone().ok()?);
-        let hello = wire::line(&wire::hello(wire::FRONT, None));
+        let hello = wire::line(&wire::hello(wire::Side::Front, None));
         (&s).write_all(hello.as_bytes()).ok()?;
         // on the half that reads (Windows keeps a time limit per clone of the socket), and off again for good
         reader.get_ref().set_read_timeout(Some(TIMEOUT)).ok()?;
@@ -113,9 +121,9 @@ impl Remote {
         reader.read_line(&mut line).ok()?;
         reader.get_ref().set_read_timeout(None).ok()?;
         s.set_read_timeout(None).ok()?;
-        let version = wire::read_hello(&line, wire::BACK)?;
+        let version = wire::read_hello(&line, wire::Side::Back)?;
         if version != wire::VERSION {
-            eprintln!("InstaTray front: the back speaks protocol {version}, this front {}", wire::VERSION);
+            crate::log!("the back speaks protocol {version}, this front {}", wire::VERSION);
         }
         Some(Remote::build(Some(s), None, Some(reader), dispatch))
     }
@@ -144,7 +152,7 @@ impl Remote {
             .spawn(move || {
                 for line in reader.lines() {
                     let Ok(line) = line else { break };
-                    let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&line) else { continue };
+                    let Some(m) = wire::read_line(&line) else { continue };
                     if let Some(ev) = wire::read_event(&m) {
                         if let Some(ev) = ev {
                             let on_event = on_event.clone();
@@ -171,6 +179,11 @@ impl Remote {
         f(&self.mirror.lock().unwrap())
     }
 
+    /// The id of the row of a link key ("yt:…"), None when the back doesn't list one.
+    pub fn id_by_key(&self, key: &str) -> Option<u64> {
+        self.with_mirror(|m| m.by_key(key).map(|j| j.id))
+    }
+
     /// A copy of a row, None when the back no longer lists it.
     pub fn job(&self, id: u64) -> Option<Row> {
         self.with_mirror(|m| m.job(id).cloned())
@@ -188,7 +201,7 @@ impl Remote {
 
     /// What a window does after each state (it runs on the UI thread). One per window: a window built again
     /// replaces its own.
-    pub fn on_state(&self, window: &'static str, f: impl Fn() + Send + Sync + 'static) {
+    pub fn on_state(&self, window: Window, f: impl Fn() + Send + Sync + 'static) {
         let mut all = self.on_state.lock().unwrap();
         all.retain(|(w, _)| *w != window);
         all.push((window, Arc::new(f)));
@@ -223,6 +236,17 @@ impl Remote {
         (id, wire::request(id, op, fields))
     }
 
+    /// Sends request `m` with `on_reply` waiting for its replies (taken back when it could not be sent): whether it
+    /// was sent.
+    fn expect(&self, id: i64, m: &Value, on_reply: Reply) -> bool {
+        self.waiting.lock().unwrap().insert(id, on_reply);
+        let sent = self.write(m);
+        if !sent {
+            self.waiting.lock().unwrap().remove(&id);
+        }
+        sent
+    }
+
     /// Fire and forget (the back still answers; nobody waits for it). The request's id.
     fn send(&self, op: Op, fields: Obj) -> i64 {
         let (id, m) = self.request(op, fields);
@@ -236,12 +260,13 @@ impl Remote {
         let (id, m) = self.request(op, fields);
         let dispatch = self.dispatch.clone();
         let on_reply = Arc::new(Mutex::new(on_reply));
-        self.waiting.lock().unwrap().insert(
+        self.expect(
             id,
+            &m,
             Box::new(move |reply: Obj| {
                 let error = wire::read_error(&reply);
                 if let Some(e) = error {
-                    eprintln!("InstaTray front: the back answered {}: {e}", op.name());
+                    crate::log!("the back answered {}: {e}", op.name());
                 }
                 let done = !multi || wire::is_end(&reply) || error.is_some();
                 let f = on_reply.clone();
@@ -249,9 +274,6 @@ impl Remote {
                 done
             }),
         );
-        if !self.write(&m) {
-            self.waiting.lock().unwrap().remove(&id);
-        }
     }
 
     /// One reply, read with `read`, to `answer` on the UI thread; None when the back answered an error (logged by
@@ -300,7 +322,12 @@ impl Remote {
         self.request(Op::State, fields)
     }
 
+    /// A state answer into the mirror and the choices; an error answer changes nothing (logged).
     pub(crate) fn apply_state(&self, id: i64, m: &Obj) {
+        if let Some(e) = wire::read_error(m) {
+            crate::log!("the back answered state: {e}");
+            return;
+        }
         let props = self.mirror.lock().unwrap().apply(id, m);
         if let Some(p) = props {
             reload(&self.prefs, &p);
@@ -318,8 +345,9 @@ impl Remote {
         }
         let (id, m) = self.state_request();
         let me = Arc::downgrade(self);
-        self.waiting.lock().unwrap().insert(
+        let sent = self.expect(
             id,
+            &m,
             Box::new(move |reply: Obj| {
                 let Some(me) = me.upgrade() else { return true };
                 me.apply_state(id, &reply);
@@ -332,8 +360,7 @@ impl Remote {
                 true
             }),
         );
-        if !self.write(&m) {
-            self.waiting.lock().unwrap().remove(&id);
+        if !sent {
             self.in_flight.store(false, Ordering::Release);
         }
     }
@@ -342,27 +369,28 @@ impl Remote {
     pub fn first_state(self: &Arc<Self>) -> bool {
         let (tx, rx) = std::sync::mpsc::channel();
         let (id, m) = self.state_request();
-        self.waiting.lock().unwrap().insert(
-            id,
-            Box::new(move |reply| {
-                let _ = tx.send(reply);
-                true
-            }),
-        );
-        if !self.write(&m) {
+        let on_reply: Reply = Box::new(move |reply| {
+            let _ = tx.send(reply);
+            true
+        });
+        if !self.expect(id, &m, on_reply) {
             return false;
         }
-        match rx.recv_timeout(TIMEOUT) {
-            Ok(reply) => {
-                self.apply_state(id, &reply);
-                true
-            }
-            Err(_) => false,
-        }
+        let Ok(reply) = rx.recv_timeout(TIMEOUT) else {
+            self.waiting.lock().unwrap().remove(&id);
+            return false;
+        };
+        self.apply_state(id, &reply);
+        wire::read_error(&reply).is_none()
     }
 
     pub fn query(&self) -> Request {
-        self.query.lock().unwrap().clone()
+        self.with_query(Clone::clone)
+    }
+
+    /// Reads the window's query (held only while `f` runs).
+    pub fn with_query<T>(&self, f: impl FnOnce(&Request) -> T) -> T {
+        f(&self.query.lock().unwrap())
     }
 
     /// The window's chip / search / menus / order changed: the back answers the new list at once.
@@ -437,9 +465,9 @@ impl Remote {
         self.send(Op::Open, wire::url(target));
     }
 
-    /// "Mostrar en Finder / carpeta", by the back (a path as the rows carry it, like `open`'s).
-    pub fn reveal(&self, file: &str) {
-        self.send(Op::Reveal, wire::path(Path::new(file)));
+    /// "Mostrar en Finder / carpeta", by the back.
+    pub fn reveal(&self, file: &Path) {
+        self.send(Op::Reveal, wire::path(file));
     }
 
     /// The back's videos folder, where it is.
@@ -499,8 +527,8 @@ impl Remote {
     /// Twice: first `asking` (the file is known), then with the site's answer.
     pub fn inspect(&self, job: u64, mut answer: impl FnMut(Inspection) + Send + 'static) {
         self.ask(Op::Inspect, wire::job_ref(job), true, move |m| {
-            if m.contains_key("exists") {
-                answer(wire::read_inspection(&m));
+            if let Some(i) = wire::read_inspection(&m) {
+                answer(i);
             }
         });
     }
@@ -559,11 +587,10 @@ impl Remote {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
-    use instatray_engine::Site;
+    use instatray_engine::{Quality, Site};
     use instatray_shared::job::Filter;
-    use serde_json::json;
     use std::io::BufRead;
     use std::net::TcpListener;
     use std::sync::mpsc;
@@ -571,14 +598,14 @@ pub mod tests {
     /// A scripted back: answers hello, "state" with the given body (the fixtures), "output", "submit" (nothing
     /// found), "inspect" (two replies) and "installTools" (progress, end); records every other request; sends
     /// what the test pushes into `events`.
-    pub struct FakeBack {
-        pub port: u16,
-        pub requests: Arc<Mutex<Vec<Obj>>>,
-        pub events: mpsc::Sender<String>,
+    struct FakeBack {
+        port: u16,
+        requests: Arc<Mutex<Vec<Obj>>>,
+        events: mpsc::Sender<String>,
     }
 
     impl FakeBack {
-        pub fn start(state: Obj) -> FakeBack {
+        fn start(state: Obj) -> FakeBack {
             let listener = TcpListener::bind(channel::loopback(0)).unwrap();
             let port = listener.local_addr().unwrap().port();
             let requests = Arc::new(Mutex::new(Vec::new()));
@@ -595,7 +622,8 @@ pub mod tests {
                             let _ = o.shutdown(std::net::Shutdown::Both);
                             return;
                         }
-                        let _ = writeln!(o, "{}", json!({"ev": ev}));
+                        let ev = Event::parse(&ev).expect("an event");
+                        let _ = writeln!(o, "{}", wire::event(ev));
                     }
                 });
                 let say = |v: Value| {
@@ -603,11 +631,11 @@ pub mod tests {
                 };
                 for line in BufReader::new(s).lines() {
                     let Ok(line) = line else { break };
-                    let m = wire::obj(serde_json::from_str(&line).unwrap());
-                    if m.contains_key("hello") {
-                        say(json!({"hello": "back", "v": 1, "pid": 1}));
+                    if wire::read_hello(&line, wire::Side::Front).is_some() {
+                        say(wire::hello(wire::Side::Back, Some(1)));
                         continue;
                     }
+                    let m = wire::read_line(&line).expect("a request");
                     let (id, op) = wire::read_request(&m);
                     let op = op.to_string();
                     match op.as_str() {
@@ -616,23 +644,28 @@ pub mod tests {
                             body.insert("id".into(), id.into());
                             say(Value::Object(body));
                         }
-                        "output" => say(json!({"id": id, "text": "line 1\nline 2"})),
-                        "submit" => say(json!({"id": id, "found": false})),
+                        "output" => say(wire::reply(id, wire::text("line 1\nline 2"))),
+                        "submit" => say(wire::reply(id, wire::found(false))),
                         "inspect" => {
-                            say(
-                                json!({"id": id, "file": "/v.mp4", "exists": true, "fileHeight": 1080, "setting": "P720",
-                                       "ownSetting": true, "plannedHeight": -1, "original": false}),
-                            );
-                            say(
-                                json!({"id": id, "file": "/v.mp4", "exists": true, "fileHeight": 1080, "setting": "P720",
-                                       "ownSetting": true, "plannedHeight": 720, "original": false, "end": true}),
-                            );
+                            let asking = Inspection {
+                                file: Some("/v.mp4".into()),
+                                exists: true,
+                                file_height: 1080,
+                                setting: Quality::P720,
+                                own_setting: true,
+                                planned_height: Inspection::ASKING,
+                                original: false,
+                            };
+                            say(wire::reply(id, wire::inspection(&asking)));
+                            let mut last = wire::inspection(&Inspection { planned_height: 720, ..asking });
+                            last.extend(wire::end());
+                            say(wire::reply(id, last));
                         }
                         "installTools" => {
-                            say(json!({"id": id, "progress": "brew upgrade"}));
-                            say(json!({"id": id, "end": true}));
+                            say(wire::reply(id, wire::progress(&Message::new("brew upgrade"))));
+                            say(wire::reply(id, wire::end()));
                         }
-                        _ => say(json!({"id": id})),
+                        _ => say(wire::reply(id, Obj::new())),
                     }
                     seen.lock().unwrap().push(m);
                 }
@@ -640,7 +673,7 @@ pub mod tests {
             FakeBack { port, requests, events }
         }
 
-        pub fn ops(&self) -> Vec<String> {
+        fn ops(&self) -> Vec<String> {
             self.requests.lock().unwrap().iter().map(|m| wire::read_request(m).1.to_string()).collect()
         }
     }
@@ -684,18 +717,19 @@ pub mod tests {
             assert_eq!(m.shown().len(), 5);
             assert_eq!(m.filtered.as_ref().unwrap().count(Filter::FAILED), 2);
         }
-        assert_eq!(r.prefs().quality(), instatray_engine::Quality::P1080);
+        assert_eq!(r.prefs().quality(), Quality::P1080);
         assert!(crate::settings_view::videos_folder_label(r.prefs()).ends_with("Videos"));
 
         // the query travels with the state; a change asks at once
         let refreshed = Arc::new(AtomicBool::new(false));
         let rf = refreshed.clone();
-        r.on_state("test", move || rf.store(true, Ordering::SeqCst));
+        r.on_state(Window::Downloads, move || rf.store(true, Ordering::SeqCst));
         r.set_query(Request { status: Filter::FAILED, text: "insta".into(), ..Request::default() });
         wait_for(&ui);
         assert!(refreshed.load(Ordering::SeqCst));
         let last_state =
-            back.requests.lock().unwrap().iter().rev().find(|m| wire::read_request(m).1 == "state").cloned().unwrap();
+            back.requests.lock().unwrap().iter().rev().find(|m| wire::read_request(m).1 == Op::State.name()).cloned();
+        let last_state = last_state.unwrap();
         let f = wire::read_with_filter(&last_state).unwrap();
         assert_eq!((f.status, f.text.as_str()), (Filter::FAILED, "insta"));
 
@@ -706,16 +740,17 @@ pub mod tests {
         r.prefs().set_watching(false);
         r.set_paused(true);
         assert!(r.mirror.lock().unwrap().paused, "shown at once");
-        r.reveal("/v/a.mp4");
-        wait_until("requests", || back.ops().contains(&"reveal".to_string()));
+        r.reveal(Path::new("/v/a.mp4"));
+        wait_until("requests", || back.ops().contains(&Op::Reveal.name().to_string()));
         let reqs = back.requests.lock().unwrap().clone();
-        let find = |op: &str| reqs.iter().find(|m| wire::read_request(m).1 == op).cloned().unwrap();
-        assert_eq!(wire::read_job_ref(&find("top")), Some(first));
-        assert_eq!(wire::read_job_ids(&find("removeFinished")), [4, 5]);
+        let find = |op: Op| reqs.iter().find(|m| wire::read_request(m).1 == op.name()).cloned().unwrap();
+        assert_eq!(wire::read_job_ref(&find(Op::Top)), Some(first));
+        assert_eq!(wire::read_job_ids(&find(Op::RemoveFinished)), [4, 5]);
         let sets: Vec<(String, Option<String>)> =
-            reqs.iter().filter(|m| wire::read_request(m).1 == "set").map(wire::read_setting).collect();
-        assert_eq!(sets, [("watching".to_string(), Some("false".to_string())), ("paused".into(), Some("true".into()))]);
-        assert_eq!(wire::read_path(&find("reveal")), Path::new("/v/a.mp4"));
+            reqs.iter().filter(|m| wire::read_request(m).1 == Op::Set.name()).map(wire::read_setting).collect();
+        let set = |k: &str, v: &str| (k.to_string(), Some(v.to_string()));
+        assert_eq!(sets, [set(key::WATCHING, "false"), set(key::PAUSED, "true")]);
+        assert_eq!(wire::read_path(&find(Op::Reveal)), Path::new("/v/a.mp4"));
         // the states asked after the pause are the back's word: the fake back says it isn't paused
         wait_until("the back's word on the pause", || !r.paused());
         while let Ok(t) = ui.recv_timeout(Duration::from_millis(300)) {
@@ -810,8 +845,11 @@ pub mod tests {
         use instatray_shared::query::Sort;
         let sent = Arc::new(Mutex::new(Vec::new()));
         let s = sent.clone();
-        let mut state = Obj::new();
-        state.insert("prefs".into(), json!({"quality": "P1080", "site.KICK": "off"}));
+        let prefs = Props::from([
+            (key::QUALITY.to_string(), Quality::P1080.name().to_string()),
+            (key::of(key::SITE, Site::KICK), "off".to_string()),
+        ]);
+        let state = wire::state(&wire::State { prefs, ..wire::State::default() });
         let r = Remote::offline(
             &state,
             Request::default(),
@@ -832,11 +870,12 @@ pub mod tests {
         p.set_watching(false);
         p.set_sort(Sort::TITLE);
         p.set_chosen_cookies(Site::X, None);
+        p.set_sort(Sort::TITLE);
         assert!(!p.is_watching() && p.sort() == Sort::TITLE, "shown at once");
-        assert_eq!(*sent.lock().unwrap(), ["watching=false", "sort=TITLE", "cookies.X=null"]);
+        assert_eq!(*sent.lock().unwrap(), ["watching=false", "sort=TITLE"], "what changes nothing isn't sent");
         // a newer state is the back's word
         let mut newer = Props::new();
-        newer.insert("details".into(), "true".into());
+        newer.insert(key::DETAILS.into(), "true".into());
         reload(p, &newer);
         assert!(p.details_open() && p.is_watching() && p.site_on(Site::KICK));
         sent.lock().unwrap().clear();

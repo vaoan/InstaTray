@@ -1,6 +1,7 @@
 package instatray.core;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -99,7 +100,10 @@ public final class Cookies {
         return false;
     }
 
-    /** True if the host is the domain or one of its subdomains ("m.youtube.com" for "youtube.com", not "notyoutube.com"). */
+    /**
+     * True if the host is the domain or one of its subdomains ("m.youtube.com" for "youtube.com", not
+     * "notyoutube.com").
+     */
     static boolean isDomainOrSub(String host, String domain) {
         return host.equals(domain) || host.endsWith("." + domain);
     }
@@ -113,8 +117,8 @@ public final class Cookies {
     public static boolean hasDomainCookies(Path file, String... domains) {
         try (var lines = Files.lines(file, StandardCharsets.UTF_8)) {
             return lines.anyMatch(l -> isCookieLine(l) && lineIn(l, domains));
-        } catch (Exception e) {
-            return false;
+        } catch (IOException | UncheckedIOException e) {
+            return false; // unreadable, or not UTF-8 (Rust: read_to_string fails the same)
         }
     }
 

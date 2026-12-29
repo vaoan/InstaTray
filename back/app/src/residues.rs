@@ -4,7 +4,7 @@
 //! and the app's own per-site subfolders only the names the tools leave while working (`fetch::is_leftover`), and not
 //! at all when the videos folder is a general one; in the temporary folder only the app's cookie copies; in the
 //! hidden "Ver" folder its links; while a download runs none of its files, no leftover written in the last
-//! `RECENT_MS`, no cookie copy newer than its start. (Port of Residues.java.)
+//! `RECENT_MS`, no cookie copy newer than its start.
 
 use crate::platform;
 use instatray_engine::fetch;
@@ -23,14 +23,19 @@ pub struct Running {
     pub destinations: Vec<String>,
 }
 
+/// Where the download in progress stands (the queue says).
+pub trait RunningDownload: Send + Sync {
+    fn running(&self) -> Running;
+}
+
 pub struct Context {
-    pub videos_dir: PathBuf,
-    pub home: PathBuf,
-    pub site_folders: HashSet<String>,
-    pub tmp_dir: PathBuf,
-    pub play_dir: PathBuf,
-    pub running: Running,
-    pub now: i64,
+    videos_dir: PathBuf,
+    home: PathBuf,
+    site_folders: HashSet<String>,
+    tmp_dir: PathBuf,
+    play_dir: PathBuf,
+    running: Running,
+    now: i64,
 }
 
 /// Absolute and without "." / ".." (Java's `toAbsolutePath().normalize()`: no symbolic links resolved).

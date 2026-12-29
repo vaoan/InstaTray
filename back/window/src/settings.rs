@@ -5,23 +5,21 @@
 
 use crate::frame::{self, fit, update, Sheet};
 use crate::pickers;
-use crate::remote::Remote;
-use crate::settings_view::{self as sv, APPEARANCES, DELAYS, LANGUAGES, RETRIES};
-use crate::view::{self, choice, quality_text};
-use crate::{CookieLine, GlyphKind, PickRow, PrefSwitch, SettingsWindow};
+use crate::remote::{Remote, Window};
+use crate::settings_view::{self as sv, DELAYS};
+use crate::view::{self, choice};
+use crate::words::{self, quality_text};
+use crate::{CookieLine, GlyphKind, PickRow, PrefSwitch, SettingsTab, SettingsWindow};
 use instatray_engine::{Quality, Site};
 use instatray_shared::lang::{self, t};
 use instatray_shared::message::Message;
 use instatray_shared::names;
-use instatray_shared::prefs::{Prefs, Thumbnails};
+use instatray_shared::prefs::{Appearance, Prefs, Thumbnails};
 use instatray_shared::replies::{AutostartStatus as Status, CookieRow, Residue};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
-
-/// The Cookies tab's place (settings.slint's `tab-names`): a row that failed for lack of cookies opens it.
-pub const COOKIES_TAB: i32 = 2;
 
 struct State {
     /// Sites with a quality menu, in the Calidad tab's order.
@@ -78,11 +76,11 @@ impl Settings {
         });
         s.wire();
         keep(&s);
-        remote.on_state("settings", || with(|s| s.reload()));
+        remote.on_state(Window::Settings, || with(|s| s.reload()));
         s.load();
         s.word();
-        s.ui.set_startup_help(t("Revisando…").into());
-        s.ui.set_tools_text(t("Revisando…").into());
+        s.show_startup_checking();
+        s.ui.set_tools_text(words::checking().into());
         Ok(s)
     }
 
@@ -94,22 +92,23 @@ impl Settings {
     }
 
     fn wire(self: &Rc<Self>) {
-        on!(self, on_tab_picked, |s, i| s.show_tab(Some(i)));
+        on!(self, on_tab_picked, |s, i| s.show_tab(s.tab_at(i as usize)));
+        on!(self, on_show_tab, |s, tab| s.show_tab(Some(tab)));
         on!(self, on_tab_step, |s, delta, wrap| {
-            let (page, count) = (s.ui.get_page(), s.ui.get_tab_names().row_count());
-            s.show_tab(Some(view::step(page.max(0) as usize, delta, count, wrap) as i32));
+            let count = s.ui.get_tab_names().row_count();
+            let at = (0..count).find(|&i| s.tab_at(i) == Some(s.ui.get_page())).unwrap_or(0);
+            s.show_tab(s.tab_at(view::step(at, delta, count, wrap)));
         });
-        on!(self, on_theme_picked, |s, i| s.pick(&APPEARANCES, i, Prefs::set_appearance));
-        on!(self, on_language_picked, |s, i| s.pick(&LANGUAGES, i, Prefs::set_language));
+        on!(self, on_theme_picked, |s, i| s.pick(&Appearance::VALUES, i, Prefs::set_appearance));
+        on!(self, on_language_picked, |s, i| s.pick(&lang::Choice::VALUES, i, Prefs::set_language));
         on!(self, on_thumbnails_picked, |s, i| s.pick(&Thumbnails::VALUES, i, Prefs::set_thumbnails));
-        on!(self, on_retries_picked, |s, i| s.pick(&RETRIES, i, Prefs::set_max_retries));
+        on!(self, on_retries_picked, |s, i| s.pick(&sv::retries(), i, Prefs::set_max_retries));
         on!(self, on_delay_picked, |s, i| s.pick(&DELAYS, i, Prefs::set_retry_delay_sec));
         on!(self, on_quality_picked, |s, i| s.pick(Quality::values(), i, Prefs::set_quality));
         on!(self, on_site_quality_picked, |s, row, i| {
             let site = s.st.borrow().sites.get(row as usize).copied();
-            if let (Some(site), Some(q)) = (site, sv::site_picks().get(i as usize)) {
-                s.remote.prefs().set_site_quality(site, *q);
-                s.load();
+            if let Some(site) = site {
+                s.pick(&sv::site_picks(), i, |p, q| p.set_site_quality(site, q));
             }
         });
         on!(self, on_flip, |s, which| s.flip(which));
@@ -143,11 +142,15 @@ impl Settings {
         fit(&self.ui);
     }
 
-    /// The tab at `i`, when there is one (None: where it was).
-    pub fn show_tab(&self, i: Option<i32>) {
-        let Some(i) = i else { return };
-        if (0..self.ui.get_tab_names().row_count() as i32).contains(&i) {
-            self.ui.set_page(i);
+    /// The tab in place `i` (settings.slint's `tab-names`), when there is one.
+    fn tab_at(&self, i: usize) -> Option<SettingsTab> {
+        self.ui.get_tab_names().row_data(i).map(|t| t.tab)
+    }
+
+    /// Shows `tab` (None: stays where it was).
+    pub fn show_tab(&self, tab: Option<SettingsTab>) {
+        if let Some(tab) = tab {
+            self.ui.set_page(tab);
         }
     }
 
@@ -157,9 +160,15 @@ impl Settings {
         self.refresh_cookies();
         self.remote.missing_tools(|missing| {
             with(|s| {
-                s.st.borrow_mut().missing = Some(missing);
-                if !s.st.borrow().installing {
-                    s.st.borrow_mut().tools_line = None; // an install keeps its progress line
+                let installing = {
+                    let mut st = s.st.borrow_mut();
+                    st.missing = Some(missing);
+                    if !st.installing {
+                        st.tools_line = None; // an install keeps its progress line
+                    }
+                    st.installing
+                };
+                if !installing {
                     s.show_tools();
                 }
             });
@@ -173,7 +182,7 @@ impl Settings {
             match (&st.tools_line, &st.missing) {
                 (Some(line), _) => (GlyphKind::None, line.text()),
                 (None, Some(missing)) => sv::tools_text(missing),
-                (None, None) => (GlyphKind::None, t("Revisando…")),
+                (None, None) => (GlyphKind::None, words::checking()),
             }
         };
         self.ui.set_tools_mark(mark);
@@ -192,8 +201,9 @@ impl Settings {
             self.word();
             self.show_tools();
             let status = self.st.borrow().autostart.clone();
-            if let Some(status) = status {
-                self.show_autostart(status);
+            match status {
+                Some(status) => self.show_autostart(status),
+                None => self.show_startup_checking(),
             }
             if self.ui.window().is_visible() {
                 self.ask_machine();
@@ -206,16 +216,16 @@ impl Settings {
         let p = self.remote.prefs();
         frame::follow(&self.ui, p);
         let ui = &self.ui;
-        let (text, entries) = choice(&APPEARANCES, p.appearance(), sv::appearance_text);
+        let (text, entries) = choice(&Appearance::VALUES, p.appearance(), sv::appearance_text);
         ui.set_theme_text(text.into());
         update(&ui.get_theme_options(), entries, |m| ui.set_theme_options(m));
-        let (text, entries) = choice(&LANGUAGES, p.language(), sv::language_text);
+        let (text, entries) = choice(&lang::Choice::VALUES, p.language(), sv::language_text);
         ui.set_language_text(text.into());
         update(&ui.get_language_options(), entries, |m| ui.set_language_options(m));
         let (text, entries) = choice(&Thumbnails::VALUES, p.thumbnails(), sv::thumbnails_text);
         ui.set_thumbnails_text(text.into());
         update(&ui.get_thumbnails_options(), entries, |m| ui.set_thumbnails_options(m));
-        let (text, entries) = choice(&RETRIES, p.max_retries(), sv::retries_text);
+        let (text, entries) = choice(&sv::retries(), p.max_retries(), sv::retries_text);
         ui.set_retries_text(text.into());
         update(&ui.get_retries_options(), entries, |m| ui.set_retries_options(m));
         let (text, entries) = choice(&DELAYS, p.retry_delay_sec(), sv::delay_text);
@@ -289,6 +299,11 @@ impl Settings {
     }
 
     // ---------------------------------------------------------------- Inicio
+
+    /// Inicio while the back hasn't said where the login entry points.
+    fn show_startup_checking(&self) {
+        self.ui.set_startup_help(words::checking().into());
+    }
 
     fn show_autostart(&self, status: Status) {
         let (on, help, tip) = sv::autostart_view(&status);

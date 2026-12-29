@@ -8,7 +8,7 @@ use crate::files;
 use crate::platform;
 use crate::proc;
 use crate::replies::{THUMB_H, THUMB_W};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use crate::toolsetup::ffmpeg_reading;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -87,19 +87,23 @@ impl Thumbs {
     }
 }
 
-/// The same file, unchanged, has the same picture: its path, size and time.
+/// The same file, unchanged, has the same picture: its path, size and time. FNV-1a, whose value never changes
+/// (std's hasher may change between Rust versions, and every picture of the cache would be made again).
 fn cache_key(video: &Path, meta: &std::fs::Metadata) -> u64 {
-    let mut h = DefaultHasher::new();
-    video.hash(&mut h);
-    meta.len().hash(&mut h);
-    meta.modified().ok().hash(&mut h);
-    h.finish()
+    let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    let nanos = modified.map_or(0, |d| d.as_nanos());
+    let path = video.to_string_lossy();
+    fnv1a(path.as_bytes().iter().chain(&[0]).chain(&meta.len().to_le_bytes()).chain(&nanos.to_le_bytes()))
+}
+
+/// The 64-bit FNV-1a hash of the bytes.
+fn fnv1a<'a>(bytes: impl Iterator<Item = &'a u8>) -> u64 {
+    bytes.fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// A frame ffmpeg finds representative (its `thumbnail` filter: among the first ones, not a black one).
 fn ffmpeg_command(ffmpeg: &str, video: &Path, out: &Path) -> Vec<String> {
-    let mut cmd = proc::strings(&[ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-i"]);
-    cmd.push(video.to_string_lossy().into_owned());
+    let mut cmd = ffmpeg_reading(ffmpeg, video);
     cmd.extend(proc::strings(&["-vf", "thumbnail", "-frames:v", "1"]));
     cmd.push(out.to_string_lossy().into_owned());
     cmd
@@ -124,6 +128,20 @@ mod tests {
     fn commands() {
         let cmd = ffmpeg_command("/b/ffmpeg", Path::new("/v/a b.mp4"), Path::new("/t/frame.png"));
         assert_eq!(cmd[7..], proc::strings(&["/v/a b.mp4", "-vf", "thumbnail", "-frames:v", "1", "/t/frame.png"]));
+    }
+
+    #[test]
+    fn the_cache_key_is_stable() {
+        let dir = temp_dir("thumbs-key");
+        let video = dir.join("v.mp4");
+        std::fs::write(&video, "video").unwrap();
+        let meta = std::fs::metadata(&video).unwrap();
+        assert_eq!(cache_key(&video, &meta), cache_key(&video, &meta));
+        assert_ne!(cache_key(&video, &meta), cache_key(&dir.join("w.mp4"), &meta));
+        // FNV-1a's published test values: the same keys with any Rust
+        assert_eq!(fnv1a(b"".iter()), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a(b"a".iter()), 0xaf63_dc4c_8601_ec8c);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

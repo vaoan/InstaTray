@@ -1,9 +1,10 @@
-//! Where links come in: the clipboard watcher, the window's field, the tray's "download what is copied" and the
-//! control channel. Finds the supported links in a text (or in a pasted page), puts the new ones in the queue and
-//! keeps a notice of the ones it left alone, for the window to offer. (Port of LinkIntake.java.)
+//! Where links come in: the clipboard watcher, the window's Descargar and link sheet, the tray's "download what is
+//! copied" and the control channel. Finds the supported links in a text (or in a pasted page), puts the new ones
+//! in the queue and keeps a notice of the ones it left alone, for the window to offer.
 
 use crate::hosts::IntakeHost;
 use crate::job::{Notice, NoticeKind};
+use crate::message::Message;
 use crate::names;
 use crate::prefs::Prefs;
 use crate::queue::DownloadQueue;
@@ -64,7 +65,9 @@ impl LinkIntake {
         let (text, _) = self.read();
         let copied_before: Vec<Link> = links::find(&text)
             .into_iter()
-            .filter(|l| !self.queue.is_done(&l.key) && !self.queue.is_queued(&l.key) && self.prefs.site_on(l.site))
+            .filter(|l| {
+                !self.queue.was_downloaded(&l.key) && !self.queue.is_queued(&l.key) && self.prefs.site_on(l.site)
+            })
             .collect();
         *self.last_clip.lock().unwrap() = text;
         if !copied_before.is_empty() {
@@ -74,7 +77,7 @@ impl LinkIntake {
     }
 
     /// The watcher's look at the clipboard: downloads what is new there. Not on the tray's own thread.
-    pub fn poll(&self) {
+    fn poll(&self) {
         if !self.prefs.is_watching() || !self.started.load(Ordering::SeqCst) {
             return;
         }
@@ -114,7 +117,7 @@ impl LinkIntake {
     /// nothing was there.
     pub fn download_copied_now(&self) {
         if !self.submit_copied() {
-            self.ui.status("No hay un enlace de video compatible copiado", &[]);
+            self.ui.status(&Message::new("No hay un enlace de video compatible copiado"));
         }
     }
 
@@ -122,22 +125,13 @@ impl LinkIntake {
 
     /// Queues every supported link found in the text, or in the page when the text is HTML source / the
     /// clipboard also carries HTML (rich copy). Returns true if any link was found. force: an explicit request
-    /// (window field, "Descargar enlace copiado ahora", control `get`), so links already downloaded and sites
-    /// turned off are taken too.
+    /// (the window's Descargar or link sheet, "Descargar enlace copiado ahora", control `get`), so links already
+    /// downloaded and sites turned off are taken too.
     fn handle_with(&self, text: &str, rich_html: &str, force: bool) -> bool {
-        let source = links::looks_like_html(text);
-        let plain = if source { "" } else { text };
-        // explicit requests (window field, "Descargar enlace copiado ahora") may use the generic extractor even
-        // with embeds off
-        let with_embeds = self.prefs.embeds() || force;
-        let mut found_links = self.links_in(plain, with_embeds);
-        let html = if source { text } else { rich_html };
-        let pv = if html.is_empty() { None } else { Some(links::page_videos(html)) };
-        let from_page = pv.as_ref().map_or_else(Vec::new, |p| self.page_links(p, with_embeds));
-        found_links.extend(from_page.iter().cloned());
+        let (found_links, page) = self.find_links(text, rich_html, force);
         let mut found = false;
         let mut ignored = Vec::new();
-        for link in found_links {
+        for (link, from_page) in found_links {
             // a site turned off: the watcher leaves its links alone; an explicit request still works
             if !force && !self.prefs.site_on(link.site) {
                 crate::log::write(format!("Ignored (site off) {}", link.key));
@@ -147,22 +141,39 @@ impl LinkIntake {
             if self.queue.is_queued(&link.key) {
                 continue;
             }
-            if self.queue.is_done(&link.key) && !force {
-                self.ui.status("Ya descargado: %s", &[names::job_name(&link)]);
+            if self.queue.was_downloaded(&link.key) && !force {
+                self.ui.status(&Message::new("Ya descargado: %s").arg(names::job_name(&link)));
                 ignored.push(link);
                 continue;
             }
-            let page = match &pv {
-                Some(p) if from_page.contains(&link) => p.page.clone(),
-                _ => None,
-            };
-            self.queue.add(link, page);
+            self.queue.add(link, if from_page { page.clone() } else { None });
         }
         if found {
             *self.notice.lock().unwrap() =
                 if ignored.is_empty() { None } else { Some(Notice { kind: NoticeKind::ALREADY_DONE, links: ignored }) };
         }
         found
+    }
+
+    /// The links in the plain text and in the page (the text itself when it is HTML source, else the rich copy's
+    /// HTML), each with whether it came from the page; and the page's own address. Explicit requests (force) may
+    /// use the generic extractor even with embeds off.
+    fn find_links(&self, text: &str, rich_html: &str, force: bool) -> (Vec<(Link, bool)>, Option<String>) {
+        let source = links::looks_like_html(text);
+        let with_embeds = self.prefs.embeds() || force;
+        let mut found: Vec<(Link, bool)> =
+            self.links_in(if source { "" } else { text }, with_embeds).into_iter().map(|l| (l, false)).collect();
+        let html = if source { text } else { rich_html };
+        if html.is_empty() {
+            return (found, None);
+        }
+        let pv = links::page_videos(html);
+        let from_page = self.page_links(&pv, with_embeds);
+        for (link, in_page) in &mut found {
+            *in_page = from_page.contains(link); // also in the page: it goes with the page
+        }
+        found.extend(from_page.into_iter().map(|l| (l, true)));
+        (found, pv.page)
     }
 
     /// The links of the named sites in the text, then what the libraries take of the other URLs (catch-alls).
@@ -371,7 +382,7 @@ mod tests {
         w.board.copy(NEW, "");
         w.intake.poll();
         assert!(keys(&w).is_empty(), "the watcher ignores a site turned off");
-        // the window's field (force): taken anyway, even what was downloaded before
+        // a link given in the window (force): taken anyway, even what was downloaded before
         assert!(w.intake.submit(&format!("{NEW}\n{DONE}")));
         assert_eq!(keys(&w), ["yt:new00000001", "yt:done0000001"]);
         assert!(!w.intake.submit("hola"), "nothing found is said");

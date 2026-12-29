@@ -1,5 +1,5 @@
 //! The back's log file (tray menu → "Ver registro"): one timestamped line per call; writes nowhere until told
-//! where (only the back writes one: the window's errors go to stderr, front.log). (Port of Log.java.)
+//! where (only the back writes one: the window's errors go to stderr, front.log).
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -15,6 +15,14 @@ pub fn file() -> Option<PathBuf> {
 /// Where the lines go from now on; None = nowhere (the default: tests never write into the user's log).
 pub fn to(target: Option<&Path>) {
     *FILE.lock().unwrap() = target.map(Path::to_path_buf);
+}
+
+/// How much of a stranger's line (a bad request, a JSON line that isn't a hello) the log keeps.
+const EXCERPT_CHARS: usize = 120;
+
+/// The start of a line that came from outside, short enough for the log.
+pub fn excerpt(line: &str) -> String {
+    crate::names::shorten(line, EXCERPT_CHARS)
 }
 
 pub fn write(line: impl AsRef<str>) {

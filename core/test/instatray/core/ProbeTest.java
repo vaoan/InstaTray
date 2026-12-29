@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Probe without real libraries: no Python means no answers, a fake Python's answers, and the shebang reader. */
-public class ProbeTest {
+final class ProbeTest {
     public static void main(String[] args) throws Exception {
         Path dir = Check.tempDir("instatray-probe-test");
         Path tool = Files.writeString(dir.resolve("yt-dlp"), "#!/bin/sh\necho hi\n");
@@ -27,7 +27,7 @@ public class ProbeTest {
 
     /** A fake Python that answers like the scripts would: the cache, EMBED, the key's id and the URL hash. */
     static void fakeLibraries(Path dir) throws Exception {
-        Path py = FetchTest.script(dir, "python", """
+        Path py = Check.script(dir, "python", """
                 shift 3
                 case "$1" in
                   *,*) shift; for u in "$@"; do case "$u" in *artstation*) echo artstation;; *) echo -;; esac; done;;
@@ -40,7 +40,8 @@ public class ProbeTest {
                 "https://www.artstation.com/artwork/x", "https://e.com/page", "https://e.com/none");
         List<Link> got = probe.links(urls, true);
         Check.eq("fakeKeys", List.of("ytdl:Niconico:sm9", "ytdl:Vid:" + Probe.hash("https://vid.example/v/1"),
-                "gdl:artstation:https://www.artstation.com/artwork/x", "embed:e.com:" + Probe.hash("https://e.com/page")),
+                "gdl:artstation:https://www.artstation.com/artwork/x",
+                "embed:e.com:" + Probe.hash("https://e.com/page")),
                 got.stream().map(Link::key).toList());
         Check.eq("fakeNoEmbeds", 3, probe.links(urls, false).size());
         Check.eq("fakeGallerySite", Site.OTHER_GALLERY, got.get(2).site());

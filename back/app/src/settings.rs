@@ -7,42 +7,48 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+/// The file's name in the state folder (launcher.sh and the Windows scripts read it too).
+const FILE_NAME: &str = "settings.properties";
+
 /// The back's store: settings.properties.
-pub struct Disk;
+pub struct Disk {
+    file: PathBuf,
+}
+
+impl Disk {
+    /// settings.properties in this folder (the app's state folder).
+    pub fn in_dir(state_dir: &Path) -> Disk {
+        Disk { file: state_dir.join(FILE_NAME) }
+    }
+}
 
 impl Store for Disk {
     fn load(&self) -> Props {
-        load()
+        load_from(&self.file)
     }
 
     fn save(&self, key: &str, value: Option<&str>) {
-        save(key, value);
+        save_to(&self.file, key, value);
     }
 }
 
+/// One save at a time: each reads the file and writes it whole (the back's two stores share it).
 static LOCK: Mutex<()> = Mutex::new(());
-
-fn file() -> PathBuf {
-    crate::platform::state_dir().join("settings.properties")
-}
-
-pub fn load() -> Props {
-    load_from(&file())
-}
 
 fn load_from(path: &Path) -> Props {
     std::fs::read(path).map_or_else(|_| Props::default(), |b| parse(&String::from_utf8_lossy(&b)))
 }
 
-/// value None: the setting is removed.
-pub fn save(key: &str, value: Option<&str>) {
-    save_to(&file(), key, value);
+/// Nothing but blanks: kept as no value at all.
+fn is_blank(v: &str) -> bool {
+    v.trim().is_empty()
 }
 
+/// value None (or blank): the setting is removed.
 fn save_to(path: &Path, key: &str, value: Option<&str>) {
     let _guard = LOCK.lock().unwrap();
     let mut props = load_from(path);
-    match value {
+    match value.filter(|v| !is_blank(v)) {
         Some(v) => props.insert(key.to_string(), v.to_string()),
         None => props.remove(key),
     };
@@ -196,6 +202,7 @@ fn escape(s: &str, key: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prefs::key;
 
     #[test]
     fn reads_what_java_wrote() {
@@ -212,7 +219,7 @@ mod tests {
     #[test]
     fn round_trip() {
         let mut p = Props::new();
-        p.insert("videosDir".into(), "C:\\Users\\me\\Vídeos: 😀".into());
+        p.insert(key::VIDEOS_DIR.into(), "C:\\Users\\me\\Vídeos: 😀".into());
         p.insert("a key".into(), " lead".into());
         let text = store(&p);
         assert!(text.contains("videosDir=C\\:\\\\Users\\\\me\\\\V\\u00EDdeos\\: \\uD83D\\uDE00"), "{text}");
@@ -222,13 +229,16 @@ mod tests {
     #[test]
     fn save_one_key() {
         let dir = crate::testkit::temp_dir("settings");
-        let f = dir.join("settings.properties");
-        save_to(&f, "language", Some("en"));
-        save_to(&f, "fast", Some("true"));
-        save_to(&f, "language", None);
-        let p = load_from(&f);
-        assert_eq!(p.len(), 1);
-        assert_eq!(p["fast"], "true");
+        let disk = Disk::in_dir(&dir);
+        disk.save(key::LANGUAGE, Some("en"));
+        disk.save(key::FAST, Some("true"));
+        disk.save(key::VIDEOS_DIR, Some("/v"));
+        disk.save(key::LANGUAGE, None);
+        disk.save(key::VIDEOS_DIR, Some("  "));
+        let p = disk.load();
+        assert_eq!(p.len(), 1, "removed, and blank = removed: {p:?}");
+        assert_eq!(p[key::FAST], "true");
+        assert!(dir.join(FILE_NAME).is_file());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

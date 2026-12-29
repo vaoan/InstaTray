@@ -14,5 +14,9 @@ regex.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The same on Windows: the free space of a folder (GetDiskFreeSpaceExW), and CREATE_NO_WINDOW for the tools.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_Threading"] }
+
 [lints]
 workspace = true

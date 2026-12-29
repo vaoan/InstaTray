@@ -1,5 +1,7 @@
-// The painted controls (PillButton, IconButton, Chip, Choice, Switch, Field, ProgressBar, MenuList, GlassScroll).
-// Everything reads Theme / Glass, so dark mode is just a property change.
+// The painted controls (PillButton, IconButton, Chip, Choice, Switch, Field, ProgressBar, MenuList, GlassScroll)
+// and what they share: Edge (a 1 px line), SiteTile, HoverTip (a themed tooltip), Ring (the focus ring), Shortcut
+// (⌘ keys), WindowKeys (a window's own keys), TabGroup (tabs or chips as one Tab stop), PressKeys (a control's
+// keys). Everything reads Theme / Glass, so dark mode is just a property change.
 
 import {
     Theme,
@@ -16,12 +18,12 @@ import { Glyph, GlyphKind } from "glyph.slint";
 component Sheen inherits Rectangle {
     // one of Glass's sheen-* levels
     in property <SheenLevels> levels;
-    background: @linear-gradient(180deg, #ffffff.with-alpha(levels.sheen / 255) 0%, #ffffff00 50%);
+    background: @linear-gradient(180deg, Glass.light.with-alpha(levels.sheen / 255) 0%, Glass.light.with-alpha(0) 50%);
 
     Rectangle {
         border-radius: parent.border-radius;
         border-width: 1px;
-        border-color: @linear-gradient(180deg, #ffffff.with-alpha(levels.rim-top / 255) 0%, #ffffff.with-alpha(levels.rim-bottom / 255) 100%);
+        border-color: @linear-gradient(180deg, Glass.light.with-alpha(levels.rim-top / 255) 0%, Glass.light.with-alpha(levels.rim-bottom / 255) 100%);
     }
 }
 
@@ -39,10 +41,11 @@ export component SiteTile inherits Image {
     image-rendering: smooth;
 }
 
-// A tooltip's body: the popup colour, a hairline border, small text that wraps at 300 px
-// instead of running off the window. Used through HoverTip, never alone. Slint wraps custom content in its own ToolTipImpl box and sizes the popup from the content's layout
-// info: hence the fixed preferred/min/max sizes, and the body covers that box completely (same 4 px corners).
-export component Tip inherits Rectangle {
+// A tooltip's body: the popup colour, a hairline border, small text that wraps at 300 px instead of running off
+// the window. Used through HoverTip, never alone. Slint wraps custom content in its own ToolTipImpl box and sizes
+// the popup from the content's layout info: hence the fixed preferred/min/max sizes, and the body covers that box
+// completely (same 4 px corners).
+component Tip inherits Rectangle {
     in property <string> text;
     property <length> pad-x: 9px;
     property <length> pad-y: 5px;
@@ -145,6 +148,20 @@ export component WindowKeys inherits FocusScope {
     }
 }
 
+// A row of tabs or chips that is one Tab stop: ← / → step through them (`step`); the ring is on the one that is on.
+export component TabGroup inherits FocusScope {
+    in property <string> label;
+    callback step(int /* delta */);
+    focus-on-click: false;
+    accessible-role: tab-list;
+    accessible-label: root.label;
+    key-pressed(e) => {
+        if e.text == Key.LeftArrow { root.step(-1); return accept; }
+        if e.text == Key.RightArrow { root.step(1); return accept; }
+        reject
+    }
+}
+
 // The keys of a control that presses like a button, laid over it: Tab reaches it (unless tab-stop is false),
 // Space or Enter press it (also ↓ with down-presses: a menu's pill), a click never focuses it, and a page that
 // scrolls brings it into view (FocusTrack). Screen readers' default action presses it too.
@@ -206,21 +223,22 @@ component PillBody inherits Rectangle {
 }
 
 // The thin translucent capsule of a list that scrolls, and its drag; as tall as the view it scrolls, Grid.thumb-w
-// wide.
-export component ScrollThumb inherits Rectangle {
+// wide, the capsule `pad` inside it.
+component ScrollThumb inherits Rectangle {
     in property <length> content-height;
     in-out property <length> viewport-y;
     width: Grid.thumb-w;
-    property <length> thumb-h: max(24px, root.height * root.height / content-height);
+    property <length> pad: 2px;
+    property <length> thumb-h: max(Grid.target, root.height * root.height / content-height);
     property <length> travel: root.height - thumb-h;
     property <length> scroll-range: content-height - root.height;
 
     Rectangle {
-        x: 2px;
-        y: 2px + (scroll-range > 0 ? -viewport-y / scroll-range * (travel - 4px) : 0);
-        width: 6px;
+        x: root.pad;
+        y: root.pad + (scroll-range > 0 ? -viewport-y / scroll-range * (travel - 2 * root.pad) : 0);
+        width: root.width - 2 * root.pad;
         height: thumb-h;
-        border-radius: 3px;
+        border-radius: self.width / 2;
         background: Glass.thumb;
     }
 
@@ -232,16 +250,18 @@ export component ScrollThumb inherits Rectangle {
             }
         }
         moved => {
-            if self.pressed && travel > 4px {
-                viewport-y = max(-scroll-range, min(0, self.start-y - (self.mouse-y - self.pressed-y) * scroll-range / (travel - 4px)));
+            if self.pressed && travel > 2 * root.pad {
+                let dragged = (self.mouse-y - self.pressed-y) * scroll-range / (travel - 2 * root.pad);
+                viewport-y = max(-scroll-range, min(0, self.start-y - dragged));
             }
         }
     }
 }
 
-// A pill button body: accent glass (primary), soft accent glass (tinted) or clear glass; icon + label centred. Tab reaches it (unless
-// tab-stop is false: the rows' buttons, whose list has its own keys); Space or Enter presses it. Screen readers
-// read `text` (or `label`), and `description` (else the tip).
+// A pill button body: accent glass (primary), soft accent glass (tinted) or clear glass; icon + label centred,
+// `pad-x` on each side. Tab reaches it (unless tab-stop is false: the rows' buttons, whose list has its own keys);
+// Space or Enter presses it. Screen readers read `text` (or `label`), and `description` (else the tip, unless it
+// only repeats the label).
 export component PillButton inherits Rectangle {
     in property <string> text;
     in property <GlyphKind> glyph: GlyphKind.none;
@@ -254,13 +274,15 @@ export component PillButton inherits Rectangle {
     in property <bool> tab-stop: true;
     // the ring without the focus: a tab of a group that is one Tab stop (form.slint's Tab)
     in property <bool> ring;
+    // the room on each side of the icon and label
+    in property <length> pad-x: 14px;
     callback clicked;
     property <bool> hover: touch.has-hover && enabled;
     out property <bool> focused: keys.has-focus;
     property <length> icon-w: glyph == GlyphKind.none ? 0px : 18px;
     public function focus-key() { keys.focus(); }
 
-    preferred-width: label.preferred-width + 28px + icon-w;
+    preferred-width: label.preferred-width + 2 * pad-x + icon-w;
     preferred-height: Grid.control-h;
     min-height: 22px;
     opacity: enabled ? 1 : 0.45;
@@ -275,7 +297,7 @@ export component PillButton inherits Rectangle {
         HorizontalLayout {
             alignment: center;
             // an icon alone (no text) sits in the middle
-            spacing: root.text == "" ? 0px : 6px;
+            spacing: root.text == "" ? 0px : Grid.gap;
             if glyph != GlyphKind.none: VerticalLayout {
                 alignment: center;
 
@@ -309,7 +331,7 @@ export component PillButton inherits Rectangle {
         enabled: root.enabled;
         tab-stop: root.tab-stop;
         accessible-label: root.label;
-        accessible-description: root.description != "" ? root.description : root.tip;
+        accessible-description: root.description != "" ? root.description : root.tip != root.label ? root.tip : "";
         accessible-enabled: root.enabled;
         pressed => {
             if enabled {
@@ -334,7 +356,7 @@ export component IconButton inherits Rectangle {
     in property <string> tip;
     in property <bool> tab-stop: true;
     callback clicked;
-    width: Grid.trash-w;
+    width: Grid.icon-button-w;
     height: Grid.target;
 
     Rectangle {
@@ -343,8 +365,8 @@ export component IconButton inherits Rectangle {
     }
 
     Glyph {
-        x: (parent.width - 12px) / 2;
-        y: (parent.height - 12px) / 2;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
         kind: glyph;
         ink: touch.has-hover ? hover-ink : Theme.c.secondary;
     }
@@ -368,7 +390,7 @@ export component IconButton inherits Rectangle {
 
 // A small macOS-style switch: accent track when on, white knob with a soft shadow.
 // 24 px tall for the pointer (the track is 16); Tab reaches it, Space or Enter flips it. `label` is the option's
-// title and `description` its help, for screen readers.
+// title and `description` its help, for screen readers (without them: the tip says what it does).
 export component Switch inherits Rectangle {
     in property <bool> on;
     in property <string> tip;
@@ -391,7 +413,7 @@ export component Switch inherits Rectangle {
         border-width: on ? 0px : 1px;
         border-color: Theme.c.field-rim;
         if on: Sheen {
-            border-radius: 8px;
+            border-radius: parent.border-radius;
             levels: Glass.sheen-switch;
         }
         Rectangle {
@@ -421,7 +443,7 @@ export component Switch inherits Rectangle {
     keys := PressKeys {
         accessible-role: switch;
         accessible-label: root.label != "" ? root.label : root.tip;
-        accessible-description: root.description;
+        accessible-description: root.description != "" ? root.description : root.label != "" ? root.tip : "";
         accessible-checkable: true;
         accessible-checked: root.on;
         pressed => { root.toggled(); }
@@ -506,8 +528,9 @@ export struct MenuEntry {
     separator: bool,
 }
 
-// A pop-up menu's body, after macOS menus: 13 px items on 24 px rows (WCAG's smallest target; macOS's are 22), 5 px above and below, the
-// highlight a rounded accent pill inset from the edges, separators inset too, a soft shadow. With `checks`, a
+// A pop-up menu's body, after macOS menus: 13 px items on 24 px rows (WCAG's smallest target; macOS's are 22),
+// 5 px above and below, the highlight a rounded accent pill inset from the edges, separators inset too, a soft
+// shadow. With `checks`, a
 // column for ✓ before every label (so they all line up); without, 14 px before the text. Labels too long for
 // max-label-w end in "…"; long lists scroll. Its size is its content's: popups take it from there.
 export component MenuList inherits Rectangle {
@@ -607,7 +630,7 @@ export component MenuList inherits Rectangle {
                     }
                     if !e.separator && checks && e.checked: Glyph {
                         x: 10px;
-                        y: (parent.height - 12px) / 2;
+                        y: (parent.height - self.height) / 2;
                         kind: GlyphKind.check;
                         ink: root.current == i ? Theme.c.accent-text : Theme.c.text;
                     }
@@ -664,7 +687,8 @@ export component Choice inherits Rectangle {
 
     Glyph {
         x: root.width - 17px - 6px;
-        y: (root.height - 2px - 12px) / 2;
+        // centred on the body (PillBody leaves 2 px of shadow under it)
+        y: (root.height - 2px - self.height) / 2;
         kind: GlyphKind.chevron;
         ink: Theme.c.secondary;
     }
@@ -820,14 +844,14 @@ export component ProgressBar inherits Rectangle {
             Rectangle {
                 x: -Anim.shimmer-band + (fw + Anim.shimmer-band) * Anim.shimmer;
                 width: Anim.shimmer-band;
-                background: @linear-gradient(90deg, #ffffff00 0%, Glass.shimmer 50%, #ffffff00 100%);
+                background: @linear-gradient(90deg, Glass.light.with-alpha(0) 0%, Glass.shimmer 50%, Glass.light.with-alpha(0) 100%);
             }
         }
         if indeterminate: Rectangle {
             x: Anim.sweep * max(0px, root.width - block);
             width: block;
             border-radius: root.height / 2;
-            background: @linear-gradient(90deg, Theme.c.accent.with-alpha(60 / 255) 0%, Theme.c.accent 30%, Theme.c.accent 70%, Theme.c.accent.with-alpha(60 / 255) 100%);
+            background: @linear-gradient(90deg, Glass.sweep-edge 0%, Theme.c.accent 30%, Theme.c.accent 70%, Glass.sweep-edge 100%);
 
             Rectangle {
                 border-radius: root.height / 2;

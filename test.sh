@@ -1,12 +1,13 @@
 #!/bin/bash
 # Everything that keeps the code healthy, in one run; any failure makes the exit code non-zero.
-#   Rust (back/: engine, shared, back, icons, window): rustfmt, the Slint formatter, clippy (pedantic, warnings are errors)
-#   for macOS and for Windows, then the tests, measured by cargo-llvm-cov against a floor of covered lines.
+#   Rust (back/: engine, shared, app, icon, window): rustfmt, the Slint formatter, clippy (pedantic, warnings are
+#   errors) for macOS and for Windows, then the tests, measured by cargo-llvm-cov against a floor of covered lines.
 #   Java: the engine library (core/, published for Unichat) with its plain-main tests (no JUnit: the build has no
 #   dependencies), the parity table the Rust engine is checked against (back/engine/tests/java_parity.tsv,
 #   regenerated from the Java library and compared). The English tables (lang/en) are checked against every Spanish
 #   literal of the Rust sources and .slint files by a Rust test (back/shared/src/lang_check.rs).
 #   Dependencies: cargo-machete (declared but unused) and cargo-deny (licences, RustSec advisories, sources).
+#   The files no formatter checks (Java, PowerShell, Swift, shell): no line over 120 columns, as rustfmt's.
 # A missing tool prints SKIP and the rest still runs (cargo, slint-lsp, cargo-llvm-cov, the Windows target,
 # cargo-machete, cargo-deny, a JDK 21).
 set -uo pipefail
@@ -15,7 +16,8 @@ cd "$(dirname "$0")"
 # Lines of Rust the tests must run (cargo llvm-cov, examples / previews / binaries' main / test files left out).
 # Raise it with the tests, never lower it to make a change pass.
 COVERAGE_FLOOR=84
-COVERAGE_IGNORE='(examples/|/bin/|src/main\.rs|src/preview\.rs|ui_tests\.rs|fetch_test\.rs|lang_check\.rs|/tests/)'
+COVERAGE_IGNORE='(examples/|/bin/|src/main\.rs|src/preview\.rs|ui_tests\.rs|fetch_test\.rs|java_parity\.rs'
+COVERAGE_IGNORE+='|lang_check\.rs|/tests/)'
 
 JDK="${JAVA_HOME:-/opt/homebrew/opt/openjdk}"
 CORE_OUT=build/core-test-classes
@@ -31,6 +33,17 @@ step() {
         failed=1
     fi
 }
+
+# Lines over 120 columns (characters, not bytes) in the files no formatter checks; header.cmd's one-liner can't be
+# wrapped (cmd has no continuation inside a quoted argument)
+long_lines() {
+    local long
+    long=$(perl -CSD -ne 'chomp; print "$ARGV:$.: ", length, " columns\n" if length > 120; close ARGV if eof' \
+        core/src/instatray/core/*.java core/test/instatray/core/*.java back/engine/tests/JavaParity.java \
+        windows/*.ps1 src/*.swift src/*.sh src/setup.command build.sh test.sh back/cargo-env.sh)
+    [ -z "$long" ] || { echo "$long"; return 1; }
+}
+step "line length" long_lines
 
 # in_back COMMAND...: runs it in back/ (the Rust workspace)
 in_back() { (cd back && "$@"); }
@@ -124,7 +137,8 @@ if [ -x "$JDK/bin/javac" ]; then
     PARITY=back/engine/tests/java_parity.tsv
     parity_same() {
         "$JDK/bin/java" -cp "$CORE_OUT" instatray.core.JavaParity "$PARITY" | cmp -s - "$PARITY" \
-            || { echo "java_parity.tsv differs from what the Java library answers (see JavaParity.java to regenerate it)"
+            || { echo "java_parity.tsv differs from what the Java library answers" \
+                    "(see JavaParity.java to regenerate it)"
                  return 1; }
     }
     step "java parity" parity_same

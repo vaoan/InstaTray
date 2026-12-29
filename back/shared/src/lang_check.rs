@@ -1,16 +1,17 @@
 //! The English tables (lang/en/*.tsv) against every Spanish literal of the sources, for the whole app (back,
-//! shared, window): each literal has its line, each line is used, both sides have the same placeholders, and no
-//! Spanish text has two lines. The literals: the text given to t / `lang::t` / `lang::f` / `lang::key` /
-//! `Message::new` (and a `Ui`'s `.status` in back/app and back/shared; `key` in the window), and @tr("…") in the
+//! shared, window): each literal has its line, each line is used, both sides have the same placeholders (a
+//! Spanish text with two lines fails the build already: `lang_tables.rs`). The literals: the text given to t /
+//! `lang::t` / `lang::f` / `lang::key` / `Message::new` (and a `Ui`'s `.status` in back/app and back/shared; `key` in the window), and @tr("…") in the
 //! window's .slint files, each file read up to its `#[cfg(test)]` (tests write expected texts, not UI).
 //!
 //! Placeholders: one scheme everywhere (%s, %d, %%), filled by `lang::f`; a .slint @tr string never has any
 //! (Slint's own `{}` would need its own table lines): texts with values are built in Rust and passed in.
 
-use super::{lang_lines, parse, unescape};
+use super::parse;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 fn back() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -87,26 +88,18 @@ fn literals() -> Vec<(String, String)> {
     out
 }
 
-/// Spanish → English from every table, and each Spanish text with a second line (with the two tables' names).
-fn tables() -> (HashMap<String, String>, Vec<String>) {
+/// Spanish → English from every table (a Spanish text with two lines already failed the build: `lang_tables.rs`).
+fn tables() -> HashMap<String, String> {
     let mut map = HashMap::new();
-    let mut from: HashMap<String, String> = HashMap::new();
-    let mut twice = Vec::new();
     for f in files(&back().join("../lang/en"), "tsv") {
-        let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let text = std::fs::read_to_string(&f).unwrap();
-        for (es, _) in lang_lines(&text) {
-            if let Some(first) = from.insert(unescape(es), name.clone()) {
-                twice.push(format!("{es} ({first}, {name})"));
-            }
-        }
-        map.extend(parse(&text));
+        map.extend(parse(&std::fs::read_to_string(&f).unwrap()));
     }
-    (map, twice)
+    map
 }
 
 fn placeholders(s: &str) -> Vec<String> {
-    let re = Regex::new(r"%(?:\d+\$)?[-#+ 0,(]*\d*(?:\.\d+)?[a-zA-Z%]").unwrap();
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"%(?:\d+\$)?[-#+ 0,(]*\d*(?:\.\d+)?[a-zA-Z%]").unwrap());
     re.find_iter(s).map(|m| m.as_str().to_string()).collect()
 }
 
@@ -139,9 +132,8 @@ fn problems(table: &HashMap<String, String>, found: &[(String, String)]) -> BTre
 
 #[test]
 fn every_text_has_one_english_line_and_every_line_is_used() {
-    let (table, twice) = tables();
+    let table = tables();
     assert!(table.len() > 200, "lang/en has {} lines", table.len());
-    assert!(twice.is_empty(), "a Spanish text with two lines:\n  {}", twice.join("\n  "));
     let found = literals();
     assert!(found.len() > 200, "the scan found {} literals", found.len());
     for root in ["app/src", "shared/src", "window/src", "window/ui"] {

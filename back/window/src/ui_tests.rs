@@ -9,17 +9,16 @@ use crate::frame::Frame;
 use crate::preview::{fixture_state, Fixture};
 use crate::remote::Remote;
 use crate::settings::{self, Settings};
-use crate::{actions, Pictures, RowButton, Theme};
+use crate::{actions, Pictures, RowButton, SettingsTab, Theme};
 use i_slint_backend_testing::{self as testing, AccessibleRole, ElementHandle, ElementQuery};
 use instatray_engine::{Quality, Site};
 use instatray_shared::job::Filter;
 use instatray_shared::message::Message;
 use instatray_shared::ops::Op;
-use instatray_shared::prefs::Thumbnails;
+use instatray_shared::prefs::{key, Thumbnails};
 use instatray_shared::query::Request;
-use instatray_shared::replies::{AudioOutcome, AudioResult, Inspection};
+use instatray_shared::replies::{self, AudioOutcome, AudioResult, Inspection};
 use instatray_shared::wire::{self, Obj};
-use serde_json::{json, Value};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model, SharedString};
 use std::cell::{Cell, RefCell};
@@ -28,7 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// Every request the window sent: (op, the whole request).
-type Calls = Arc<Mutex<Vec<(String, Obj)>>>;
+type Calls = Arc<Mutex<Vec<(Op, Obj)>>>;
 
 /// One test's world: the language lock (texts are process-wide), Slint's testing platform on this thread, Spanish.
 fn start() -> MutexGuard<'static, ()> {
@@ -46,7 +45,7 @@ fn back(state: &Obj, answer: impl Fn(Op, &Obj) -> Option<Obj> + Send + Sync + 's
         state,
         Request::default(),
         Box::new(move |op, req| {
-            seen.lock().unwrap().push((op.name().to_string(), req.clone()));
+            seen.lock().unwrap().push((op, req.clone()));
             answer(op, req)
         }),
     );
@@ -54,13 +53,23 @@ fn back(state: &Obj, answer: impl Fn(Op, &Obj) -> Option<Obj> + Send + Sync + 's
 }
 
 /// The requests a test's steps made (not the ones the window makes by itself while it shows).
-fn ops(calls: &Calls) -> Vec<String> {
-    let background = ["state", "checkFiles", "thumbnail"];
-    calls.lock().unwrap().iter().map(|(op, _)| op.clone()).filter(|op| !background.contains(&op.as_str())).collect()
+fn ops(calls: &Calls) -> Vec<Op> {
+    let background = [Op::State, Op::CheckFiles, Op::Thumbnail];
+    calls.lock().unwrap().iter().map(|(op, _)| *op).filter(|op| !background.contains(op)).collect()
 }
 
-fn last(calls: &Calls, op: &str) -> Obj {
-    calls.lock().unwrap().iter().rev().find(|(o, _)| o == op).map_or_else(Obj::new, |(_, m)| m.clone())
+fn last(calls: &Calls, op: Op) -> Obj {
+    calls.lock().unwrap().iter().rev().find(|(o, _)| *o == op).map_or_else(Obj::new, |(_, m)| m.clone())
+}
+
+/// A "set" of `key` to `value`.
+fn set(key: &str, value: &str) -> (String, Option<String>) {
+    (key.to_string(), Some(value.to_string()))
+}
+
+/// The key and value of the last "set".
+fn last_set(calls: &Calls) -> (String, Option<String>) {
+    wire::read_setting(&last(calls, Op::Set))
 }
 
 /// The sample rows of the previews: downloading yt:1, waiting ig:2, done tt:3, failed ytdl:Generic:4 and ig:5.
@@ -69,7 +78,7 @@ fn sample() -> Obj {
 }
 
 fn id_of(remote: &Remote, key: &str) -> u64 {
-    remote.with_mirror(|m| m.by_key(key).map(|j| j.id)).expect(key)
+    remote.id_by_key(key).expect(key)
 }
 
 // ---------------------------------------------------------------- input
@@ -166,13 +175,14 @@ fn chip_on(d: &Downloads) -> usize {
 
 /// The finished sample row tt:3 (with its file), as the back would say after "Borrar archivo": the file is gone.
 fn file_gone(remote: &Remote, d: &Downloads, state: &Obj) {
-    let mut state = state.clone();
-    if let Some(Value::Array(jobs)) = state.get_mut("jobs") {
-        for j in jobs.iter_mut().filter(|j| j["key"] == "tt:3") {
-            j["missing"] = json!(true);
+    let mut s = wire::read_state(state);
+    for j in &mut s.jobs {
+        if let Some(mut row) = wire::read_job(j).filter(|r| r.link.key == "tt:3") {
+            row.missing = true;
+            *j = wire::job(&row);
         }
     }
-    remote.apply_state(9, &state);
+    remote.apply_state(9, &wire::state(&s));
     d.reload();
 }
 
@@ -239,12 +249,12 @@ fn trash_deletes_the_file_then_the_row() {
     settle();
     press(w, Key::Escape);
     assert!(!d.ui.state().get_sheet_open());
-    assert!(!ops(&calls).contains(&"deleteFiles".to_string()), "No, twice: nothing deleted");
+    assert!(!ops(&calls).contains(&Op::DeleteFiles), "No, twice: nothing deleted");
     d.ui.invoke_row_button(row, RowButton::Dismiss);
     settle();
     click(&d.ui, "Sí");
-    assert_eq!(last(&calls, "deleteFiles").get("job"), Some(&json!(done)));
-    assert!(!ops(&calls).contains(&"remove".to_string()), "the row stays");
+    assert_eq!(wire::read_job_ref(&last(&calls, Op::DeleteFiles)), Some(done));
+    assert!(!ops(&calls).contains(&Op::Remove), "the row stays");
 
     // the file is gone: the next click takes the row off the list, Yes by default
     file_gone(&remote, &d, &state);
@@ -252,7 +262,7 @@ fn trash_deletes_the_file_then_the_row() {
     settle();
     assert!(d.ui.state().get_sheet_open() && d.ui.state().get_yes_default());
     press(w, Key::Return);
-    assert_eq!(last(&calls, "remove").get("job"), Some(&json!(done)));
+    assert_eq!(wire::read_job_ref(&last(&calls, Op::Remove)), Some(done));
     downloads::forget();
 }
 
@@ -282,13 +292,13 @@ fn context_menu_opens_and_picks() {
     press(w, Key::DownArrow);
     press(w, Key::DownArrow);
     press(w, Key::Return);
-    assert_eq!(last(&calls, "retry").get("job"), Some(&json!(failed)));
+    assert_eq!(wire::read_job_ref(&last(&calls, Op::Retry)), Some(failed));
     assert!(labelled(&d.ui, "Copiar enlace").is_none(), "the menu closed");
 
     // again, a pick by pointer
     right_click(w, &row);
     click(&d.ui, "Copiar enlace");
-    assert!(last(&calls, "copy").get("text").and_then(Value::as_str).is_some_and(|t| t.starts_with("https://")));
+    assert!(wire::read_text(&last(&calls, Op::Copy)).starts_with("https://"));
 
     // ⌘Enter on the list opens it for the selection; Esc closes it and asks nothing
     let before = ops(&calls).len();
@@ -311,14 +321,14 @@ fn requests_reach_the_back() {
 
     // Descargar: what is copied ("submitCopied"); nothing there → the sheet asks for a link, the cursor in its field
     d.ui.invoke_download();
-    assert!(ops(&calls).contains(&"submitCopied".to_string()));
+    assert!(ops(&calls).contains(&Op::SubmitCopied));
     assert!(d.ui.get_link_sheet_open() && d.ui.get_link_message().is_empty());
     // a link typed in it, Enter: "submit"; nothing found → the sheet again, saying so, the text there to fix
     for c in "https://nada.example/x".chars() {
         type_key(w, c);
     }
     press(w, Key::Return);
-    assert_eq!(last(&calls, "submit").get("text"), Some(&json!("https://nada.example/x")));
+    assert_eq!(wire::read_text(&last(&calls, Op::Submit)), "https://nada.example/x");
     assert!(d.ui.get_link_sheet_open());
     assert_eq!(d.ui.get_link_message(), "Ese enlace no tiene un video compatible");
     assert_eq!(d.ui.get_link_text(), "https://nada.example/x");
@@ -337,13 +347,12 @@ fn requests_reach_the_back() {
     let rows: Vec<String> = d.ui.get_rows().iter().map(|r| r.title.to_string()).collect();
     let waiting = rows.iter().position(|t| t == "Reel de @fulano").unwrap() as i32;
     d.ui.invoke_row_button(waiting, RowButton::Primary);
-    assert_eq!(last(&calls, "top").get("job"), Some(&json!(id_of(&remote, "ig:2"))));
+    assert_eq!(wire::read_job_ref(&last(&calls, Op::Top)), Some(id_of(&remote, "ig:2")));
     // the footer: pause the queue (shown at once), then the watcher's switch is a "set"
     d.ui.invoke_footer_action(0);
-    assert_eq!(last(&calls, "set").get("key"), Some(&json!("paused")));
+    assert_eq!(last_set(&calls).0, key::PAUSED);
     d.ui.invoke_toggle_watch();
-    let set = last(&calls, "set");
-    assert_eq!((set.get("key"), set.get("value")), (Some(&json!("watching")), Some(&json!("false"))));
+    assert_eq!(last_set(&calls), set(key::WATCHING, "false"));
     assert!(!d.ui.get_watching());
     downloads::forget();
 }
@@ -372,12 +381,33 @@ fn a_cookies_failure_opens_the_cookies_tab() {
     let _g = start();
     let asked = Rc::new(RefCell::new(Vec::new()));
     let a = asked.clone();
-    let settings: Rc<dyn Fn(Option<i32>)> = Rc::new(move |tab| a.borrow_mut().push(tab));
+    let settings: Rc<dyn Fn(Option<SettingsTab>)> = Rc::new(move |tab| a.borrow_mut().push(tab));
     let (d, _, _) = downloads_hooked(&sample(), |_, _| None, Hooks { settings, ..Hooks::default() });
     click(&d.ui, "Ver cookies");
-    assert_eq!(*asked.borrow(), [Some(settings::COOKIES_TAB)], "the failed Instagram row");
+    assert_eq!(*asked.borrow(), [Some(SettingsTab::Cookies)], "the failed Instagram row");
     d.ui.invoke_open_settings();
     assert_eq!(asked.borrow().last(), Some(&None), "⚙ opens Ajustes where it was");
+    downloads::forget();
+}
+
+#[test]
+fn an_alert_says_what_only_the_user_can_fix() {
+    let _g = start();
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let a = asked.clone();
+    let settings: Rc<dyn Fn(Option<SettingsTab>)> = Rc::new(move |tab| a.borrow_mut().push(tab));
+    let (d, _, _) = downloads_hooked(&sample(), |_, _| None, Hooks { settings, ..Hooks::default() });
+    // the Instagram row wants a session; the 403 one is only on its row
+    assert!(d.ui.get_has_alert());
+    assert!(d.ui.get_alert_headline().starts_with("Instagram pide sesión"));
+    assert!(d.ui.get_alert_help().starts_with("Abre Instagram en tu navegador"), "what to do, step by step");
+    assert_eq!(d.ui.get_alert_action(), "Ver cookies");
+    d.ui.invoke_alert_fix();
+    assert_eq!(*asked.borrow(), [Some(SettingsTab::Cookies)]);
+    d.ui.invoke_alert_dismiss();
+    assert!(!d.ui.get_has_alert(), "✕ hides it");
+    d.reload();
+    assert!(!d.ui.get_has_alert(), "and it stays hidden for that download");
     downloads::forget();
 }
 
@@ -429,20 +459,20 @@ fn settings_tabs() {
     let _g = start();
     let (s, _) = settings_window();
     let w = s.ui.window();
-    assert_eq!(s.ui.get_page(), 0);
-    for (key, page) in [("2", 1), ("3", 2), ("1", 0)] {
+    assert_eq!(s.ui.get_page(), SettingsTab::General);
+    for (key, page) in [("2", SettingsTab::Quality), ("3", SettingsTab::Cookies), ("1", SettingsTab::General)] {
         chord(w, Key::Control, key);
         assert_eq!(s.ui.get_page(), page, "⌘{key}");
     }
     chord(w, Key::Control, Key::Tab);
-    assert_eq!(s.ui.get_page(), 1, "⌃Tab: the next tab");
+    assert_eq!(s.ui.get_page(), SettingsTab::Quality, "⌃Tab: the next tab");
     chord_of(w, &[Key::Control, Key::Shift], Key::Backtab);
-    assert_eq!(s.ui.get_page(), 0, "⇧⌃Tab: the previous one");
+    assert_eq!(s.ui.get_page(), SettingsTab::General, "⇧⌃Tab: the previous one");
     click(&s.ui, "Cookies");
-    assert_eq!(s.ui.get_page(), 2, "a click on the tab");
+    assert_eq!(s.ui.get_page(), SettingsTab::Cookies, "a click on the tab");
     click(&s.ui, "General");
     click(&s.ui, "Ver sitios");
-    assert_eq!(s.ui.get_page(), settings::COOKIES_TAB, "the General tab's cookie card leads there");
+    assert_eq!(s.ui.get_page(), SettingsTab::Cookies, "the General tab's cookie card leads there");
     settings::forget();
 }
 
@@ -459,14 +489,13 @@ fn choice_menu_by_keyboard() {
     press(w, Key::DownArrow);
     press(w, Key::Escape);
     assert!(!open(&s), "Esc closes it");
-    assert!(!ops(&calls).contains(&"set".to_string()), "…choosing nothing");
+    assert!(!ops(&calls).contains(&Op::Set), "…choosing nothing");
     press(w, Key::DownArrow);
     assert!(open(&s), "↓ opens it again: the focus came back to the menu's button");
     press(w, Key::UpArrow); // from Claro (checked) to Sistema
     press(w, Key::Return);
     assert!(!open(&s));
-    let set = last(&calls, "set");
-    assert_eq!((set.get("key"), set.get("value")), (Some(&json!("appearance")), Some(&json!("system"))));
+    assert_eq!(last_set(&calls), set(key::APPEARANCE, "system"));
     press(w, Key::Space);
     assert!(open(&s), "Space opens it too, from the same button");
     press(w, Key::Escape);
@@ -480,8 +509,7 @@ fn theme_switch() {
     assert!(!s.ui.global::<Theme>().get_dark());
     s.ui.invoke_theme_picked(2);
     settle();
-    let set = last(&calls, "set");
-    assert_eq!((set.get("key"), set.get("value")), (Some(&json!("appearance")), Some(&json!("dark"))));
+    assert_eq!(last_set(&calls), set(key::APPEARANCE, "dark"));
     assert!(s.ui.global::<Theme>().get_dark(), "dark at once");
     assert_eq!(s.ui.get_theme_text(), "Oscuro");
     s.ui.invoke_theme_picked(1);
@@ -498,8 +526,7 @@ fn language_switch_is_live() {
     assert_eq!(s.ui.get_theme_text(), "Claro");
     s.ui.invoke_language_picked(2); // English
     settle();
-    let set = last(&calls, "set");
-    assert_eq!((set.get("key"), set.get("value")), (Some(&json!("language")), Some(&json!("en"))));
+    assert_eq!(last_set(&calls), set(key::LANGUAGE, "en"));
     assert_eq!(s.ui.get_theme_text(), "Light", "texts built in Rust");
     assert!(labelled(&s.ui, "Quality").is_some(), "@tr texts of the .slint");
     assert!(labelled(&s.ui, "Calidad").is_none());
@@ -543,7 +570,7 @@ fn install_progress_follows_the_language() {
     settle();
     s.ui.invoke_install();
     settle();
-    assert!(ops(&calls).contains(&"installTools".to_string()));
+    assert!(ops(&calls).contains(&Op::InstallTools));
     assert_eq!(s.ui.get_tools_text(), "Instalando deno… (la cola espera)");
     assert!(!s.ui.get_install_enabled(), "one install at a time");
     s.ui.invoke_language_picked(2); // English
@@ -583,8 +610,8 @@ fn settings_close_and_confirm() {
 fn actions_delete_file_asks_first() {
     let _g = start();
     let state = sample();
-    let file = std::env::temp_dir().join(format!("instatray-ui-{}.mp4", std::process::id()));
-    std::fs::write(&file, b"video").unwrap();
+    // the front never touches the disk: a path is all it knows of the file
+    let file = std::path::PathBuf::from("/v/a.mp4");
     let ins = Inspection {
         file: Some(file.clone()),
         exists: true,
@@ -610,26 +637,26 @@ fn actions_delete_file_asks_first() {
     let done = id_of(&remote, "tt:3");
     let closed = Rc::new(Cell::new(false));
     let c = closed.clone();
-    let a = Actions::new(&remote, done, Rc::new(move || c.set(true))).expect("Acciones").expect("listed");
+    let a =
+        Actions::new(&remote, done, Rc::new(move || c.set(true)), Rc::new(|_| {})).expect("Acciones").expect("listed");
     a.ui.window().set_size(slint::LogicalSize::new(614.0, 700.0));
     a.open();
     settle();
-    assert_eq!(last(&calls, "inspect").get("job"), Some(&json!(done)));
+    assert_eq!(wire::read_job_ref(&last(&calls, Op::Inspect)), Some(done));
 
     a.ui.invoke_extract();
     settle();
-    assert_eq!(last(&calls, "extractAudio").get("job"), Some(&json!(done)));
+    assert_eq!(wire::read_job_ref(&last(&calls, Op::ExtractAudio)), Some(done));
 
     a.ui.invoke_delete_file();
     settle();
     assert!(a.ui.state().get_sheet_open() && !a.ui.state().get_yes_default(), "deleting a file: No by default");
     press(a.ui.window(), Key::Return);
     assert!(!a.ui.state().get_sheet_open());
-    assert!(!ops(&calls).contains(&"deleteFiles".to_string()));
+    assert!(!ops(&calls).contains(&Op::DeleteFiles));
     assert!(!closed.get(), "Enter on the sheet answers it, the window stays");
     press(a.ui.window(), Key::Escape);
     assert!(closed.get(), "Esc closes Acciones");
-    std::fs::remove_file(&file).ok();
     actions::forget();
 }
 
@@ -641,16 +668,16 @@ fn actions_delete_file_asks_first() {
 fn pictures_are_asked_while_shown() {
     let _g = start();
     let tile = instatray_icon::render(64, instatray_icon::Palette::IDLE, instatray_icon::Mark::Bare, None);
-    let png = instatray_icon::cover_png(&tile, 128, 72).unwrap();
+    let png = instatray_icon::cover_png(&tile, replies::THUMB_W, replies::THUMB_H).unwrap();
     let answer = move |op: Op, _: &Obj| (op == Op::Thumbnail).then(|| wire::thumbnail(Some(&png)));
     let answer = Arc::new(answer);
     let a = answer.clone();
     let (d, remote, calls) = downloads_with(&sample(), move |op, req| a(op, req));
     settle();
-    let asked = |calls: &Calls| calls.lock().unwrap().iter().filter(|(op, _)| op == "thumbnail").count();
+    let asked = |calls: &Calls| calls.lock().unwrap().iter().filter(|(op, _)| *op == Op::Thumbnail).count();
     let done = id_of(&remote, "tt:3");
     assert_eq!(asked(&calls), 1, "only the finished row with a file");
-    assert_eq!(wire::read_job_ref(&last(&calls, "thumbnail")), Some(done));
+    assert_eq!(wire::read_job_ref(&last(&calls, Op::Thumbnail)), Some(done));
     let with_picture = |d: &Downloads| {
         let rows = d.ui.get_rows();
         (0..rows.row_count()).filter(|&i| rows.row_data(i).is_some_and(|r| r.has_picture)).collect::<Vec<_>>()
@@ -716,13 +743,46 @@ fn errors_are_not_answers() {
         Op::Inspect => Some(reply.clone()),
         _ => Some(wire::error("unknown op")),
     });
-    let a = Actions::new(&remote, id_of(&remote, "tt:3"), Rc::new(|| {})).expect("Acciones").expect("listed");
+    let a = Actions::new(&remote, id_of(&remote, "tt:3"), Rc::new(|| {}), Rc::new(|_| {}))
+        .expect("Acciones")
+        .expect("listed");
     a.open();
     settle();
     assert!(a.ui.get_can_extract());
     a.ui.invoke_extract();
     settle();
-    assert!(ops(&calls).contains(&"extractAudio".to_string()));
+    assert!(ops(&calls).contains(&Op::ExtractAudio));
     assert!(a.ui.get_can_extract(), "Extraer can be pressed again");
+    actions::forget();
+}
+
+#[test]
+fn actions_say_what_went_wrong_and_fix_it() {
+    let _g = start();
+    let (remote, calls) = back(&sample(), |op, _| (op == Op::Inspect).then(wire::end));
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let a2 = asked.clone();
+    let settings: Rc<dyn Fn(Option<SettingsTab>)> = Rc::new(move |tab| a2.borrow_mut().push(tab));
+    let login = id_of(&remote, "ig:5");
+    let a = Actions::new(&remote, login, Rc::new(|| {}), settings).expect("Acciones").expect("listed");
+    a.open();
+    settle();
+    assert!(a.ui.get_has_problem());
+    assert!(a.ui.get_problem_help().starts_with("Abre Instagram en tu navegador"), "the steps, not only the reason");
+    click(&a.ui, "Ver cookies");
+    assert_eq!(*asked.borrow(), [Some(SettingsTab::Cookies)], "a session the site wants: Ajustes → Cookies");
+
+    // any other failure: Reintentar, here
+    assert!(a.set_job(id_of(&remote, "ytdl:Generic:4")));
+    settle();
+    assert_eq!(a.ui.get_problem_action(), "Reintentar");
+    a.ui.invoke_fix_problem();
+    settle();
+    assert_eq!(wire::read_job_ref(&last(&calls, Op::Retry)), Some(id_of(&remote, "ytdl:Generic:4")));
+
+    // nothing wrong, no card
+    assert!(a.set_job(id_of(&remote, "tt:3")));
+    settle();
+    assert!(!a.ui.get_has_problem());
     actions::forget();
 }

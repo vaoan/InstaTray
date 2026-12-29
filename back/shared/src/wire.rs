@@ -19,11 +19,31 @@ pub const VERSION: i64 = 1;
 
 pub type Obj = Map<String, Value>;
 
-/// The two ends' names in their hello lines.
-pub const FRONT: &str = "front";
-pub const BACK: &str = "back";
+channel_enum! {
+    /// The two ends of the channel, as their hello lines name them.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Side {
+        Front = "front",
+        Back = "back",
+    }
+}
 
-pub fn obj(v: Value) -> Obj {
+/// One message as it crosses the channel: its JSON on one line.
+pub fn line(m: &Value) -> String {
+    let mut line = m.to_string();
+    line.push('\n');
+    line
+}
+
+/// One line of the channel as an object; None for anything else (an old one-line text command, garbage).
+pub fn read_line(line: &str) -> Option<Obj> {
+    match serde_json::from_str::<Value>(line) {
+        Ok(Value::Object(m)) => Some(m),
+        _ => None,
+    }
+}
+
+fn obj(v: Value) -> Obj {
     match v {
         Value::Object(m) => m,
         _ => Obj::new(),
@@ -33,8 +53,8 @@ pub fn obj(v: Value) -> Obj {
 // ---------------------------------------------------------------- hello and events
 
 /// The first line each side sends: `{"hello":"front","v":1}`, the back's answer with its `pid`.
-pub fn hello(side: &str, pid: Option<u32>) -> Value {
-    let mut m = obj(json!({"hello": side, "v": VERSION}));
+pub fn hello(side: Side, pid: Option<u32>) -> Value {
+    let mut m = obj(json!({"hello": side.name(), "v": VERSION}));
     if let Some(pid) = pid {
         m.insert("pid".into(), pid.into());
     }
@@ -43,9 +63,9 @@ pub fn hello(side: &str, pid: Option<u32>) -> Value {
 
 /// The protocol version of a hello line from `side`; None when the line is something else (an old one-line text
 /// command, the other side's hello).
-pub fn read_hello(line: &str, side: &str) -> Option<i64> {
-    let Ok(Value::Object(m)) = serde_json::from_str::<Value>(line) else { return None };
-    (str_of(&m, "hello") == Some(side)).then(|| num(&m, "v", 0))
+pub fn read_hello(line: &str, side: Side) -> Option<i64> {
+    let m = read_line(line)?;
+    (str_of(&m, "hello") == Some(side.name())).then(|| num(&m, "v", 0))
 }
 
 /// `{"ev":"show"}`: what the back tells the front unasked.
@@ -90,7 +110,7 @@ pub fn job_ref(job: u64) -> Obj {
 }
 
 pub fn read_job_ref(m: &Obj) -> Option<u64> {
-    u64::try_from(num(m, "job", -1)).ok()
+    row_id(m, "job")
 }
 
 /// `{"text":…}`: what "submit" and "copy" send, what "output" answers.
@@ -167,13 +187,13 @@ pub fn read_with_filter(m: &Obj) -> Option<Request> {
     m.get("filter").and_then(Value::as_object).map(read_filter)
 }
 
-/// "submit"'s answer: whether a supported link was found.
+/// "submit"'s answer: whether a supported link was found (absent: not found).
 pub fn found(found: bool) -> Obj {
     obj(json!({"found": found}))
 }
 
 pub fn read_found(m: &Obj) -> bool {
-    boolean(m, "found", true)
+    boolean(m, "found", false)
 }
 
 /// "thumbnail"'s answer: the video's picture, a PNG (`replies::THUMB_W` × `THUMB_H`), or none.
@@ -237,6 +257,8 @@ pub struct State {
     pub queue: Vec<u64>,
     /// Newest first.
     pub finished: Vec<u64>,
+    /// The rows that changed (all of them on the first state), each as `job` writes it: read with `read_job` /
+    /// `update_job` (the window keeps its own copies).
     pub jobs: Vec<Obj>,
     pub filtered: Option<QueryResult>,
 }
@@ -277,6 +299,10 @@ pub fn read_state(m: &Obj) -> State {
 /// message's JSON: the front words it in its own language (`read_note`).
 pub const NOTE_PREFIX: &str = "[InstaTray] ";
 
+/// What starts a line of a row's tool output saying what a catch-all probe found (the engine prints it; the front
+/// words it).
+pub const FOUND_PREFIX: &str = instatray_engine::fetch::FOUND_PREFIX;
+
 /// A note for the tool output: one line, `NOTE_PREFIX` + the message's JSON.
 pub fn note(m: &Message) -> String {
     format!("{NOTE_PREFIX}{}", Value::Object(message_obj(m)))
@@ -284,11 +310,7 @@ pub fn note(m: &Message) -> String {
 
 /// The message of a note line; None for any other line (the tool's own).
 pub fn read_note(line: &str) -> Option<Message> {
-    let json = line.strip_prefix(NOTE_PREFIX)?;
-    match serde_json::from_str::<Value>(json) {
-        Ok(Value::Object(o)) => Some(read_message(Some(&Value::Object(o)))),
-        _ => None,
-    }
+    read_line(line.strip_prefix(NOTE_PREFIX)?).map(|o| read_message_obj(&o))
 }
 
 // ---------------------------------------------------------------- rows
@@ -320,7 +342,7 @@ pub fn job(r: &Row) -> Obj {
 
 /// A row's id (None: not a row, or a broken one).
 pub fn read_job_id(m: &Obj) -> Option<u64> {
-    m.get("id").and_then(Value::as_u64)
+    row_id(m, "id")
 }
 
 /// A new copy of a row, or None when its site is unknown (a newer back) or it has no id.
@@ -331,7 +353,8 @@ pub fn read_job(m: &Obj) -> Option<Row> {
     Some(r)
 }
 
-/// The fields that change, in place (the window keeps its selection by id).
+/// The fields that change, in place (the window keeps its selection by id); an absent or unknown status keeps the
+/// one the row had, every other absent field is reset to its empty value.
 pub fn update_job(r: &mut Row, m: &Obj) {
     let s = &mut r.state;
     if let Some(status) = str_of(m, "status").and_then(Status::parse) {
@@ -407,7 +430,7 @@ fn read_message_obj(m: &Obj) -> Message {
     }
 }
 
-pub fn link(l: &Link) -> Value {
+fn link(l: &Link) -> Value {
     json!({"site": l.site.name(), "key": l.key, "url": l.url})
 }
 
@@ -488,8 +511,9 @@ pub fn inspection(i: &Inspection) -> Obj {
     }))
 }
 
-pub fn read_inspection(m: &Obj) -> Inspection {
-    Inspection {
+/// None for a reply without one (the bare `end` that closes the op).
+pub fn read_inspection(m: &Obj) -> Option<Inspection> {
+    m.contains_key("exists").then(|| Inspection {
         file: str_of(m, "file").map(PathBuf::from),
         exists: boolean(m, "exists", false),
         file_height: num(m, "fileHeight", 0) as i32,
@@ -497,7 +521,7 @@ pub fn read_inspection(m: &Obj) -> Inspection {
         own_setting: boolean(m, "ownSetting", false),
         planned_height: num(m, "plannedHeight", 0) as i32,
         original: boolean(m, "original", false),
-    }
+    })
 }
 
 pub fn audio(r: &AudioResult) -> Obj {
@@ -607,6 +631,11 @@ fn strings(m: &Obj, key: &str) -> Vec<String> {
 }
 
 /// The "site" field as a `Site` (None: absent or unknown).
+/// A row's id under `key` (None: absent, negative or not a number).
+fn row_id(m: &Obj, key: &str) -> Option<u64> {
+    m.get(key).and_then(Value::as_u64)
+}
+
 fn site(m: &Obj) -> Option<Site> {
     Site::from_name(str_of(m, "site")?)
 }
@@ -638,13 +667,6 @@ fn setting_text(v: &Value) -> Option<String> {
         Value::String(s) => Some(s.clone()),
         other => Some(other.to_string()),
     }
-}
-
-/// One message as it crosses the channel: its JSON on one line.
-pub fn line(m: &Value) -> String {
-    let mut line = m.to_string();
-    line.push('\n');
-    line
 }
 
 #[cfg(test)]
@@ -681,6 +703,7 @@ mod tests {
         assert_eq!(read_with_filter(&sent_obj(with_filter(&q))), Some(q));
         assert_eq!(read_with_filter(&Obj::new()), None);
         assert!(!read_found(&sent_obj(found(false))) && read_found(&sent_obj(found(true))));
+        assert!(!read_found(&Obj::new()), "absent: not found");
         let png = [137u8, 80, 78, 71, 0, 255];
         assert_eq!(read_thumbnail(&sent_obj(thumbnail(Some(&png)))), Some(png.to_vec()));
         assert_eq!(read_thumbnail(&sent_obj(thumbnail(None))), None);
@@ -759,14 +782,14 @@ mod tests {
 
     #[test]
     fn hello_and_events() {
-        let front = line(&hello(FRONT, None));
+        let front = line(&hello(Side::Front, None));
         assert_eq!(front, "{\"hello\":\"front\",\"v\":1}\n");
-        assert_eq!(read_hello(&front, FRONT), Some(VERSION));
-        assert_eq!(read_hello(&line(&hello(BACK, Some(7))), BACK), Some(VERSION));
-        assert_eq!(read_hello(&front, BACK), None);
-        assert_eq!(read_hello(r#"{"hello":"front"}"#, FRONT), Some(0));
-        assert_eq!(read_hello("queue", FRONT), None);
-        assert_eq!(read_hello(r#"{"x":"front"}"#, FRONT), None);
+        assert_eq!(read_hello(&front, Side::Front), Some(VERSION));
+        assert_eq!(read_hello(&line(&hello(Side::Back, Some(7))), Side::Back), Some(VERSION));
+        assert_eq!(read_hello(&front, Side::Back), None);
+        assert_eq!(read_hello(r#"{"hello":"front"}"#, Side::Front), Some(0));
+        assert_eq!(read_hello("queue", Side::Front), None);
+        assert_eq!(read_hello(r#"{"x":"front"}"#, Side::Front), None);
         for e in Event::VALUES {
             assert_eq!(read_event(&sent(&event(e))), Some(Some(e)));
         }
@@ -883,7 +906,8 @@ mod tests {
             planned_height: 720,
             original: false,
         };
-        assert_eq!(read_inspection(&sent(&Value::Object(inspection(&i)))), i);
+        assert_eq!(read_inspection(&sent(&Value::Object(inspection(&i)))), Some(i));
+        assert_eq!(read_inspection(&end()), None, "the bare end");
         let a = AudioResult {
             outcome: AudioOutcome::SAVED,
             file: Some("/a.m4a".into()),

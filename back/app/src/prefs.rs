@@ -80,13 +80,13 @@ pub mod back_key {
     pub const UPGRADED_AT: &str = "ytdlpUpgradedAt";
 }
 
-/// When the site tools were last upgraded (ms since the epoch), 0 = never.
-pub fn upgraded_at() -> i64 {
-    crate::settings::load().get(back_key::UPGRADED_AT).and_then(|v| v.parse().ok()).unwrap_or(0)
+/// When the site tools were last upgraded (ms since the epoch), 0 = never; kept in the back's store.
+pub fn upgraded_at(store: &dyn Store) -> i64 {
+    store.load().get(back_key::UPGRADED_AT).and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
-pub fn set_upgraded_at(ms: i64) {
-    crate::settings::save(back_key::UPGRADED_AT, Some(&ms.to_string()));
+pub fn set_upgraded_at(store: &dyn Store, ms: i64) {
+    store.save(back_key::UPGRADED_AT, Some(&ms.to_string()));
 }
 
 /// "on" / "off", as the log says a switch went.
@@ -105,10 +105,18 @@ mod tests {
     use std::sync::Mutex;
 
     #[test]
+    fn the_last_upgrade_is_kept_in_the_store() {
+        let store = crate::testkit::Kept::default();
+        assert_eq!(upgraded_at(&store), 0, "never");
+        set_upgraded_at(&store, 42);
+        assert_eq!(upgraded_at(&store), 42);
+    }
+
+    #[test]
     fn qualities_by_site() {
         let mut start = Props::new();
-        start.insert("quality".into(), "P1080".into());
-        start.insert("quality.YOUTUBE".into(), "P720".into());
+        start.insert(key::QUALITY.into(), Quality::P1080.name().into());
+        start.insert(key::of(key::QUALITY, Site::YOUTUBE), Quality::P720.name().into());
         let p = Prefs::memory(start);
         assert_eq!(p.quality_for(Site::YOUTUBE), Quality::P720);
         assert_eq!(p.quality_for(Site::TIKTOK), Quality::P1080);
@@ -139,8 +147,8 @@ mod tests {
         assert_eq!(p.out_dir(Site::OTHER), Path::new("/v").join("Otros sitios"));
         assert_eq!(log_line(&p, key::SUBFOLDERS).as_deref(), Some("Subfolders on"));
         assert_eq!(log_line(&p, key::VIDEOS_DIR).as_deref(), Some("Videos folder -> /v"));
-        assert_eq!(log_line(&p, "site.KICK").as_deref(), Some("Site KICK on"));
-        assert_eq!(log_line(&p, "cookies.X").as_deref(), Some("Cookies of X -> Downloads"));
-        assert_eq!((log_line(&p, key::FAST), log_line(&p, "quality.X")), (None, None));
+        assert_eq!(log_line(&p, &key::of(key::SITE, Site::KICK)).as_deref(), Some("Site KICK on"));
+        assert_eq!(log_line(&p, &key::of(key::COOKIES, Site::X)).as_deref(), Some("Cookies of X -> Downloads"));
+        assert_eq!((log_line(&p, key::FAST), log_line(&p, &key::of(key::QUALITY, Site::X))), (None, None));
     }
 }

@@ -6,18 +6,18 @@
 //! This file only starts the app and puts its parts together: Prefs (what the user chose), `TrayUi` (the icon),
 //! `DownloadQueue` (the downloads), `LinkIntake` (clipboard and typed links), `ToolSetup` (the download tools) and
 //! `FrontLink` (the windows, which live in another process — instatray-window — talking to this one through
-//! PROTOCOL.md). Closing the front stops nothing here. (Port of InstaTray.java.)
+//! PROTOCOL.md). Closing the front stops nothing here.
 
 use instatray::backlink::Back;
 use instatray::cookiefiles::CookieFiles;
 use instatray::frontlink::FrontLink;
-use instatray::hosts::{IntakeHost, QueueHost};
+use instatray::hosts::{IntakeHost, QueueHost, QueueStatus};
 use instatray::intake::LinkIntake;
 use instatray::job::JobRef;
 use instatray::prefs::{self, Prefs};
 use instatray::queue::DownloadQueue;
 use instatray::toolsetup::ToolSetup;
-use instatray::tray::{Actions, TrayUi, Ui};
+use instatray::tray::{MenuActions, TrayUi, Ui};
 use instatray::{channel, jobfiles, log, opener, platform, settings, setup, thumbs};
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -37,13 +37,13 @@ fn main() {
         println!("instatray back {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    // Single instance: if another copy is running, it was asked to show its window; quit
-    let Some(listener) = channel::claim() else { return };
     let state_dir = platform::state_dir();
     let _ = std::fs::create_dir_all(&state_dir);
     log::to(Some(&state_dir.join("instatray.log")));
+    // Single instance: if another copy is running, it was asked to show its window; quit
+    let Some(listener) = channel::claim() else { return };
 
-    let prefs = Arc::new(Prefs::new(Box::new(settings::Disk)));
+    let prefs = Arc::new(Prefs::new(Box::new(settings::Disk::in_dir(&state_dir))));
     // the language and the log follow the choices (first: the menu relabels itself after the language is set)
     prefs::follow(&prefs);
     let cookies = Arc::new(CookieFiles::new(prefs.clone(), platform::downloads_dir()));
@@ -55,7 +55,7 @@ fn main() {
     let ui: Arc<dyn Ui> = tray.clone();
     let queue = DownloadQueue::new(&state_dir, prefs.clone(), cookies.clone(), ui.clone());
     // the tools hold the queue while they replace one, and the queue asks the tools for a missing one
-    let tools = ToolSetup::new(ui.clone(), queue.clone());
+    let tools = ToolSetup::with_store(ui.clone(), queue.clone(), Box::new(settings::Disk::in_dir(&state_dir)));
     queue.set_tools(tools.clone());
     let intake = LinkIntake::new(prefs.clone(), queue.clone(), ui.clone());
     let _ = intake_cell.set(intake.clone());
@@ -70,8 +70,8 @@ fn main() {
         setup: Arc::new(setup::Setup::new(prefs.clone(), cookies.clone(), tools.clone(), queue.clone())),
         prefs: prefs.clone(),
     };
-    let t2 = tray.clone();
-    let front = FrontLink::new(state_dir.clone(), back, move |connected| t2.front_connected(connected));
+    let tray_for_front = tray.clone();
+    let front = FrontLink::new(state_dir.clone(), back, move |connected| tray_for_front.front_connected(connected));
     let _ = front_cell.set(front.clone());
 
     let app = Arc::new(App {
@@ -98,8 +98,11 @@ fn main() {
 }
 
 /// The menu's actions: they reach parts made after the menu (the front, the intake) through these cells.
-fn menu_actions(front_cell: &Arc<OnceLock<Arc<FrontLink>>>, intake_cell: &Arc<OnceLock<Arc<LinkIntake>>>) -> Actions {
-    Actions {
+fn menu_actions(
+    front_cell: &Arc<OnceLock<Arc<FrontLink>>>,
+    intake_cell: &Arc<OnceLock<Arc<LinkIntake>>>,
+) -> MenuActions {
+    MenuActions {
         show_window: via(front_cell, FrontLink::show),
         download_copied: via(intake_cell, LinkIntake::download_copied_now),
         close_front: via(front_cell, FrontLink::close),
@@ -138,8 +141,8 @@ fn on_ready(app: &Arc<App>) {
     app.intake.skip_what_is_copied();
     app.tools.start_maintenance();
     app.tray.refresh(); // initial tooltip
+    app.tray.status_idle(); // before the queue: its resumed downloads say "En cola" over it
     app.queue.start();
-    app.tray.status_idle();
     app.queue.start_details();
     if app.prefs.front_at_start() {
         app.front.start(false); // hidden: the window opens at once when asked
@@ -185,7 +188,7 @@ fn control(app: &App, cmd: &str) -> String {
             }
         }
         "accept" => app.intake.accept_notice(),
-        // like the window field
+        // like a link given in the window
         "get" => return if app.intake.submit(arg) { "ok".into() } else { "no supported link".into() },
         "front" => return if app.front.connected() { "connected".into() } else { "none".into() },
         "closefront" => app.front.close(), // like the menu's "Cerrar interfaz"

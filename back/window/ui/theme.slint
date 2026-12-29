@@ -57,7 +57,7 @@ export global Theme {
     in property <string> mono-family;
 }
 
-// The sizes of everything the app paints.
+// The font sizes of everything the app paints.
 export global Fonts {
     out property <length> base: 13px;
     out property <length> small: 12px;
@@ -79,6 +79,8 @@ export struct SheenLevels {
 
 // The glass surfaces and controls, light and dark.
 export global Glass {
+    // the light through glass (the sheens and the shimmer: alphas of it)
+    out property <color> light: #ffffff;
     // the bar over the list ("chrome"): frosted, a highlight on its top edge and a hairline under it
     out property <brush> chrome: @linear-gradient(180deg, Theme.c.chrome 0%, Theme.c.chrome-end 100%);
     out property <color> chrome-top: Theme.dark ? #ffffff16 : #ffffff;
@@ -91,6 +93,8 @@ export global Glass {
     out property <brush> bar-sheen: @linear-gradient(180deg, #ffffff5a 0%, #ffffff00 50%);
     out property <color> progress-start: Theme.dark ? #64D2FF : #5AC8FA;
     out property <color> shimmer: Theme.dark ? #ffffff50 : #ffffff6e;
+    // the faded ends of the indeterminate block
+    out property <color> sweep-edge: Theme.c.accent.with-alpha(60 / 255);
     out property <color> thumb: Theme.dark ? #ffffff46 : #0000003c;
     out property <color> switch-off: Theme.dark ? #ffffff2e : #0000001e;
     // selected text in a field (the link and search boxes, Detalles)
@@ -123,18 +127,22 @@ export global Glass {
     out property <SheenLevels> sheen-chip: { sheen: 50, rim-top: 140, rim-bottom: 20 };
 }
 
-// The sizes the windows share: the rows' fixed button column (rows.slint), which the toolbar's two buttons line up
-// with (downloads.slint), and the controls' heights.
+// The sizes the windows share: the rows' fixed button column (rows.slint), the controls' heights, the site tiles and
+// pictures.
 export global Grid {
     // the window's side margin (the toolbar, the band, the footer, the rows' tiles)
     out property <length> inset: 14px;
+    // a row's text button (the fixed column of rows.slint)
     out property <length> button-w: 150px;
     // a pill with an icon alone (Ajustes next to the chips)
     out property <length> icon-pill-w: 40px;
     // WCAG's smallest target: the rows' buttons, icon buttons, menu rows
     out property <length> target: 24px;
+    // the room between controls side by side
     out property <length> gap: 6px;
-    out property <length> trash-w: 26px;
+    // an icon-only button (IconButton: the rows' ⋯ / ✕ / 🗑 columns, the notice's ✕)
+    out property <length> icon-button-w: 26px;
+    // a row of the downloads list
     out property <length> row-h: 54px;
     // a field, a pill button or a tab of their own
     out property <length> control-h: 28px;
@@ -143,7 +151,7 @@ export global Grid {
     // a site's tile in the rows and the notice card, and the room between it and the text after it
     out property <length> tile: 28px;
     out property <length> tile-gap: 12px;
-    // where the rows' text starts (with the site's tile alone: the notice card's text lines up with it)
+    // where the rows' text starts with the site's tile alone
     out property <length> text-x: inset + tile + tile-gap;
     // a video's picture in the rows (replies::THUMB_W × THUMB_H at 2x), the room between the tile and it, and its
     // site's small tile on it
@@ -176,9 +184,9 @@ export global Anim {
 // Where the keyboard focus went (a control reached with Tab), so a page that scrolls brings it into view
 // (GlassScroll with follow-focus): Slint's Flickable doesn't. Per window, like every global.
 export global FocusTrack {
-    in-out property <length> y;
-    in-out property <length> h;
-    in-out property <int> serial;
+    out property <length> y;
+    out property <length> h;
+    out property <int> serial;
     // a control took the focus: where it is (window coordinates) and how tall
     public function report(y: length, h: length) {
         self.y = y;

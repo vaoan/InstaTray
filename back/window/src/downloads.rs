@@ -7,21 +7,23 @@
 use crate::frame::{self, on_yes, update, Sheet};
 use crate::mirror::Mirror;
 use crate::query_view;
-use crate::remote::Remote;
+use crate::remote::{Remote, Window};
 use crate::selection::Selection;
 use crate::settings_view;
-use crate::view::{self, entry, Action, FooterAction, MenuCmd};
+use crate::view::{self, Action, Fix, FooterAction, MenuCmd};
 use crate::{glass, tiles};
-use crate::{Anim, ChipData, DownloadsWindow, FooterItem, GlyphKind, MenuEntry, Pictures, RowButton, RowData};
+use crate::{
+    Anim, ChipData, DownloadsWindow, FooterItem, GlyphKind, MenuEntry, Pictures, RowButton, RowData, SettingsTab,
+};
 use instatray_engine::Site;
 use instatray_shared::job::{Filter, Notice, Row, Status};
 use instatray_shared::lang::{self, t};
-use instatray_shared::names;
 use instatray_shared::prefs::Thumbnails;
-use instatray_shared::query::{Menus, QueryResult, Request, Sort};
+use instatray_shared::query::{QueryResult, Request, Sort};
 use slint::{CloseRequestResponse, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -53,6 +55,9 @@ struct State {
     /// and whether one is being asked (one at a time; only while the window shows).
     pictures: HashMap<u64, Option<Image>>,
     picture_asked: bool,
+    /// The alert over the list, and the rows whose alert was closed with ✕ (this session).
+    alert: Option<view::Alert>,
+    dismissed: HashSet<u64>,
 }
 
 pub struct Downloads {
@@ -69,7 +74,7 @@ pub struct Downloads {
     anim: Timer,
     anim_start: Instant,
     message: Timer,
-    on_settings: Rc<dyn Fn(Option<i32>)>,
+    on_settings: Rc<dyn Fn(Option<SettingsTab>)>,
     on_actions: Rc<dyn Fn(u64)>,
     on_close: Rc<dyn Fn()>,
 }
@@ -85,6 +90,8 @@ struct Seen {
     total: usize,
     /// The notice, and the titles of the earlier downloads of its links, by key.
     notice: Option<(Notice, HashMap<String, String>)>,
+    /// Every failed row, newest first, whatever the list shows (the alert is about all of them).
+    failed: Vec<Row>,
 }
 
 impl Seen {
@@ -106,6 +113,7 @@ impl Seen {
             filtered: m.filtered.clone().unwrap_or_default(),
             total: m.jobs.len(),
             notice,
+            failed: m.finished_jobs().into_iter().filter(|j| j.status == Status::FAILED).cloned().collect(),
         }
     }
 }
@@ -114,7 +122,7 @@ impl Seen {
 /// closing it does. The default does nothing (previews, tests).
 pub struct Hooks {
     /// Ajustes, on the tab given (else where it was).
-    pub settings: Rc<dyn Fn(Option<i32>)>,
+    pub settings: Rc<dyn Fn(Option<SettingsTab>)>,
     pub actions: Rc<dyn Fn(u64)>,
     pub close: Rc<dyn Fn()>,
 }
@@ -153,8 +161,8 @@ impl Downloads {
         });
         d.wire();
         keep(&d);
-        remote.on_state("downloads", || with(|d| d.reload()));
-        d.change_query(|_| {});
+        remote.on_state(Window::Downloads, || with(|d| d.reload()));
+        d.requery();
         Ok(d)
     }
 
@@ -173,6 +181,12 @@ impl Downloads {
         on!(self, on_ask_link, |d| d.ask_link());
         on!(self, on_link_answered, |d, ok| d.link_answered(ok));
         on!(self, on_open_settings, |d| (d.on_settings)(None));
+        on!(self, on_alert_fix, |d| d.fix_alert());
+        on!(self, on_alert_dismiss, |d| {
+            let rows = d.st.borrow().alert.as_ref().map(|a| a.rows.clone()).unwrap_or_default();
+            d.st.borrow_mut().dismissed.extend(rows);
+            d.reload();
+        });
         on!(self, on_notice_accept, |d| {
             d.remote.accept_notice();
             d.reload();
@@ -181,9 +195,13 @@ impl Downloads {
             d.remote.dismiss_notice();
             d.reload();
         });
-        on!(self, on_chip_clicked, |d, i| d.set_filter(Filter::VALUES[i as usize]));
+        on!(self, on_chip_clicked, |d, i| {
+            if let Some(f) = Filter::VALUES.get(i as usize) {
+                d.set_filter(*f);
+            }
+        });
         on!(self, on_chip_step, |d, delta| d.set_filter(view::chip_step(d.filter(), delta)));
-        on!(self, on_search_edited, |d| d.change_query(|_| {}));
+        on!(self, on_search_edited, |d| d.requery());
         on!(self, on_site_picked, |d, i| {
             let v = d.st.borrow().site_values.get(i as usize).copied();
             if let Some(v) = v {
@@ -197,8 +215,10 @@ impl Downloads {
             }
         });
         on!(self, on_sort_picked, |d, i| {
-            d.remote.prefs().set_sort(Sort::VALUES[i as usize]);
-            d.change_query(|_| {});
+            if let Some(s) = Sort::VALUES.get(i as usize) {
+                d.remote.prefs().set_sort(*s);
+                d.requery();
+            }
         });
     }
 
@@ -216,11 +236,8 @@ impl Downloads {
         on!(self, on_menu_picked, |d, i| d.menu_picked(i as usize));
         on!(self, on_list_enter, |d| d.run_primary(d.first_selected()));
         on!(self, on_list_delete, |d| d.delete_selected());
-        on!(self, on_list_move, |d, delta, extend| {
-            if let Some(i) = d.select(|s, shown| s.step(shown, delta, extend)) {
-                d.ui.invoke_scroll_to_row(i as i32);
-            }
-        });
+        on!(self, on_list_move, |d, delta, extend| d.move_to(|s, shown| s.step(shown, delta, extend)));
+        on!(self, on_list_jump, |d, end, extend| d.move_to(|s, shown| s.jump(shown, end, extend)));
         on!(self, on_list_select_all, |d| d.select(Selection::all));
         on!(self, on_list_focused, |d| {
             // Tab brought the keyboard: something to act on, like a list control
@@ -305,6 +322,13 @@ impl Downloads {
         }
     }
 
+    /// The keyboard moved the selection (`go`: the row it went to): that row scrolled into view.
+    fn move_to(&self, go: impl FnOnce(&mut Selection, &[u64]) -> Option<usize>) {
+        if let Some(i) = self.select(go) {
+            self.ui.invoke_scroll_to_row(i as i32);
+        }
+    }
+
     /// Changes the selection against the rows shown, then shows it.
     fn select<R>(&self, change: impl FnOnce(&mut Selection, &[u64]) -> R) -> R {
         let r = {
@@ -343,11 +367,16 @@ impl Downloads {
 
     /// The chip that is on.
     fn filter(&self) -> Filter {
-        self.remote.query().status
+        self.remote.with_query(|q| q.status)
     }
 
     fn set_filter(&self, f: Filter) {
         self.change_query(|q| q.status = f);
+    }
+
+    /// The search box or the order changed: the list again.
+    fn requery(&self) {
+        self.change_query(|_| {});
     }
 
     /// Chip, search box, menus or order changed: the back answers the new list. The search box and the order are
@@ -379,6 +408,20 @@ impl Downloads {
         self.ui.set_link_searching(searching);
     }
 
+    /// The link sheet's link had no video.
+    fn say_nothing_found(&self) {
+        self.say_on_link_sheet(&t("Ese enlace no tiene un video compatible"), false);
+    }
+
+    /// The --preview pictures: the link sheet open with `text`, saying it had no video when `nothing`.
+    pub fn show_link_sheet(&self, text: &str, nothing: bool) {
+        self.ask_link();
+        self.ui.set_link_text(text.into());
+        if nothing {
+            self.say_nothing_found();
+        }
+    }
+
     fn close_link_sheet(&self) {
         self.ui.set_link_sheet_open(false);
         self.ui.set_link_text(SharedString::new());
@@ -404,7 +447,7 @@ impl Downloads {
                     return; // cancelled meanwhile
                 }
                 if found == Some(false) {
-                    d.say_on_link_sheet(&t("Ese enlace no tiene un video compatible"), false);
+                    d.say_nothing_found();
                 } else {
                     d.close_link_sheet();
                 }
@@ -445,6 +488,7 @@ impl Downloads {
         let first = self.reload_rows(&seen);
         self.reload_filters(&q, &seen.filtered, seen.total);
         self.reload_notice(seen.notice.as_ref());
+        self.reload_alert(&seen.failed);
         let details_open = self.reload_footer(q.status, seen.paused);
         self.animate(seen.shown.iter().any(|(j, _)| j.status == Status::DOWNLOADING));
         self.refresh_details(details_open, first);
@@ -460,7 +504,7 @@ impl Downloads {
         let wanted: Vec<u64> = if mode == Thumbnails::Off {
             Vec::new()
         } else {
-            seen.shown.iter().filter(|(j, _)| view::has_picture(j)).map(|(j, _)| j.id).collect()
+            seen.shown.iter().filter(|(j, _)| view::file_there(j)).map(|(j, _)| j.id).collect()
         };
         let first = self.show_rows(seen, &ids, &wanted, now);
         self.ask_picture(&wanted);
@@ -536,8 +580,8 @@ impl Downloads {
             })
             .collect();
         update(&ui.get_chips(), chips, |c| ui.set_chips(c));
-        let (site_values, site_entries, site_text) = site_menu(q.menus.site, &filtered.sites);
-        let (author_values, author_entries, author_text) = author_menu(&q.menus.author, &filtered.authors);
+        let (site_values, site_entries, site_text) = view::site_menu(q.menus.site, &filtered.sites);
+        let (author_values, author_entries, author_text) = view::author_menu(&q.menus.author, &filtered.authors);
         {
             let mut st = self.st.borrow_mut();
             st.site_values = site_values;
@@ -551,13 +595,10 @@ impl Downloads {
         ui.set_sort_text(text.into());
         update(&ui.get_sort_options(), entries, |e| ui.set_sort_options(e));
         ui.set_summary(query_view::summary_line(&q.text, &q.menus, filtered.shown.len(), total).into());
-        let searching = !ui.get_search_text().trim().is_empty() || q.menus != Menus::default();
-        let watching = self.remote.prefs().is_watching();
-        ui.set_empty_text(
-            if searching { t("Nada coincide con la búsqueda.") } else { view::empty_text(q.status, watching) }.into(),
-        );
+        let narrowed = query_view::narrows(&q.text, &q.menus);
+        ui.set_empty_text(view::empty_text(q.status, self.remote.prefs().is_watching(), narrowed).into());
         // an empty list with nothing filtered out invites the first link
-        ui.set_empty_invites(!searching && q.status == Filter::ALL);
+        ui.set_empty_invites(!narrowed && q.status == Filter::ALL);
     }
 
     /// The card of links the watcher skipped.
@@ -574,12 +615,41 @@ impl Downloads {
         }
     }
 
+    /// The alert over the list: the newest problem only the user can fix, and what to do.
+    fn reload_alert(&self, failed: &[Row]) {
+        let rows: Vec<&Row> = failed.iter().collect();
+        let alert = {
+            let mut st = self.st.borrow_mut();
+            // a row retried or removed may fail again later: its alert comes back then
+            st.dismissed.retain(|id| failed.iter().any(|j| j.id == *id));
+            view::alert(&rows, &st.dismissed)
+        };
+        let ui = &self.ui;
+        ui.set_has_alert(alert.is_some());
+        if let Some(a) = &alert {
+            ui.set_alert_headline(a.headline.as_str().into());
+            ui.set_alert_help(a.help.as_str().into());
+            ui.set_alert_action(a.fix.text().into());
+        }
+        self.st.borrow_mut().alert = alert;
+    }
+
+    /// The alert's button: Ajustes where the fix is, or a retry of every download it is about.
+    fn fix_alert(&self) {
+        let Some((fix, rows)) = self.st.borrow().alert.as_ref().map(|a| (a.fix, a.rows.clone())) else { return };
+        match fix {
+            Fix::Cookies => (self.on_settings)(Some(SettingsTab::Cookies)),
+            Fix::Tools => (self.on_settings)(Some(SettingsTab::General)),
+            Fix::Retry => rows.into_iter().for_each(|id| self.remote.retry(id)),
+        }
+    }
+
     /// The footer (the watch switch, the folder, the chip's actions); whether Detalles is open.
     fn reload_footer(&self, filter: Filter, paused: bool) -> bool {
         let prefs = self.remote.prefs();
         let watching = prefs.is_watching();
         self.ui.set_watching(watching);
-        self.ui.set_watch_text(if watching { t("Vigilando portapapeles") } else { t("Portapapeles en pausa") }.into());
+        self.ui.set_watch_text(view::watch_text(watching).into());
         self.ui.set_folder_text(settings_view::videos_folder_label(prefs).into());
         let details_open = prefs.details_open();
         self.ui.set_details_open(details_open);
@@ -693,7 +763,7 @@ impl Downloads {
                 } else if a == Action::PLAY {
                     r.open(file);
                 } else {
-                    r.reveal(file);
+                    r.reveal(Path::new(file));
                 }
             }
             Action::OPEN_PAGE => r.open(if j.page.is_empty() { &j.link.url } else { &j.page }),
@@ -714,7 +784,7 @@ impl Downloads {
                 // Enter answers No
             }
             Action::ACTIONS => (self.on_actions)(j.id),
-            Action::COOKIES => (self.on_settings)(Some(crate::settings::COOKIES_TAB)),
+            Action::COOKIES => (self.on_settings)(Some(SettingsTab::Cookies)),
         }
         self.reload();
     }
@@ -753,15 +823,13 @@ impl Downloads {
                 on_yes(|d: &Downloads| d.remote.cancel_all()),
             ),
             FooterAction::RETRY_ALL => {
-                for j in self.shown_where(|j| Filter::FAILED.matches(j.status)) {
+                for j in self.shown_where(failed) {
                     self.remote.retry(j);
                 }
             }
-            FooterAction::DELETE_ALL_FAILED => self.remove_all(
-                |j| Filter::FAILED.matches(j.status),
-                lang::key("¿Quitar de la lista las %d descargas fallidas?"),
-                None,
-            ),
+            FooterAction::DELETE_ALL_FAILED => {
+                self.remove_all(failed, lang::key("¿Quitar de la lista las %d descargas fallidas?"), None);
+            }
             FooterAction::REMOVE_ALL_DONE => self.remove_all(
                 |j| j.status == Status::DONE,
                 lang::key("¿Quitar de la lista las %d descargas listas?"),
@@ -835,6 +903,11 @@ impl Downloads {
 
 // ---------------------------------------------------------------- building what the .slint shows
 
+/// The rows the Fallidas chip lists (failed or cancelled): what its footer's actions touch.
+fn failed(j: &Row) -> bool {
+    Filter::FAILED.matches(j.status)
+}
+
 /// Ajustes → Miniaturas as the rows paint it.
 fn pictures(t: Thumbnails) -> Pictures {
     match t {
@@ -860,11 +933,12 @@ fn row_data(
         subtitle: subtitle.into(),
         mark,
         tone: view::tone(j),
+        help: view::problem(j).map(|p| p.help).unwrap_or_default().into(),
         tile: tiles::tile(j.link.site),
         has_picture: picture.is_some(),
         picture: picture.unwrap_or_default(),
         bar: view::bar_mode(j),
-        fraction: j.percent.max(0) as f32 / 100.0,
+        fraction: view::fraction(j),
         primary_label: primary.map_or_else(String::new, Action::text).into(),
         primary_glyph: primary.map_or(GlyphKind::None, Action::glyph),
         has_primary: primary.is_some(),
@@ -874,60 +948,5 @@ fn row_data(
         // the icon-only column: the tooltip names the action
         dismiss_tip: dismiss.text().into(),
         selected,
-    }
-}
-
-/// A menu of what the back counted (most first) after "all" (`all`, labelled `all_label`); the chosen value stays
-/// even at 0. (values in the menu's order, its entries, the chosen one's label)
-fn count_menu<T: PartialEq + Clone>(
-    all: &T,
-    all_label: &str,
-    chosen: &T,
-    found: &[(T, usize)],
-    name: impl Fn(&T) -> String,
-) -> (Vec<T>, Vec<MenuEntry>, String) {
-    let mut values = vec![all.clone()];
-    values.extend(found.iter().map(|(v, _)| v.clone()));
-    if !values.contains(chosen) {
-        values.push(chosen.clone());
-    }
-    let label = |v: &T| {
-        if v == all {
-            all_label.to_string()
-        } else {
-            let n = found.iter().find(|(x, _)| x == v).map_or(0, |(_, n)| *n);
-            format!("{} ({n})", name(v))
-        }
-    };
-    let entries = values.iter().map(|v| entry(&label(v), v == chosen)).collect();
-    let text = label(chosen);
-    (values, entries, text)
-}
-
-fn site_menu(chosen: Option<Site>, found: &[(Site, usize)]) -> (Vec<Option<Site>>, Vec<MenuEntry>, String) {
-    let found: Vec<(Option<Site>, usize)> = found.iter().map(|(s, n)| (Some(*s), *n)).collect();
-    count_menu(&None, &t("Todos los sitios"), &chosen, &found, |s| s.map_or_else(String::new, names::display))
-}
-
-fn author_menu(chosen: &str, found: &[(String, usize)]) -> (Vec<String>, Vec<MenuEntry>, String) {
-    count_menu(&String::new(), &t("Todos los autores"), &chosen.to_string(), found, Clone::clone)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn menus_offer_what_the_back_counted() {
-        let _l = crate::LANG.lock().unwrap();
-        lang::force(false);
-        let (values, entries, text) = site_menu(Some(Site::X), &[(Site::YOUTUBE, 3)]);
-        assert_eq!(values, [None, Some(Site::YOUTUBE), Some(Site::X)], "the chosen one stays even at 0");
-        assert_eq!(text, "X (0)");
-        assert!(entries[2].checked && !entries[0].checked);
-        assert_eq!(entries[1].label, "YouTube (3)");
-        let (values, entries, text) = author_menu("", &[("ana".into(), 2)]);
-        assert_eq!(values, ["", "ana"]);
-        assert_eq!((text.as_str(), entries[1].label.as_str()), ("Todos los autores", "ana (2)"));
     }
 }

@@ -57,6 +57,10 @@ fn work_area(x: i32, y: i32) -> Option<(i32, i32)> {
     }
 }
 
+/// How far into the window (physical pixels from its top-left corner) the point that names its monitor is.
+#[cfg(windows)]
+const INSIDE: i32 = 40;
+
 /// What the screen the window is on leaves it, None before it has one.
 fn room(w: &slint::Window) -> Option<Room> {
     w.with_winit_window(|ww| {
@@ -65,7 +69,7 @@ fn room(w: &slint::Window) -> Option<Room> {
             let scale = ww.scale_factor() as f32;
             let frame = ww.outer_size().height.saturating_sub(ww.inner_size().height) as f32 / scale;
             // a point inside the window: the monitor most of it is on, near enough
-            if let Some((top, bottom)) = work_area(pos.x + 40, pos.y + 40) {
+            if let Some((top, bottom)) = work_area(pos.x + INSIDE, pos.y + INSIDE) {
                 return Some(room_of_work_area(top as f32 / scale, bottom as f32 / scale, frame));
             }
         }
@@ -105,15 +109,19 @@ fn top_that_fits(top: f32, height: f32, room: Room) -> Option<f32> {
     (top + outer > room.bottom).then(|| (room.bottom - outer).max(room.top))
 }
 
-/// Centred over the owner, its top kept on screen.
+/// Centred over the owner, its top kept under the menu bar (x as it falls: a screen left of the main one has
+/// negative x).
 pub fn center_over(w: &slint::Window, owner: &slint::Window) {
     let scale = owner.scale_factor();
     let (op, os) = (owner.position().to_logical(scale), owner.size().to_logical(scale));
     let size = w.size().to_logical(w.scale_factor());
     let x = op.x + (os.width - size.width) / 2.0;
     let y = op.y + (os.height - size.height) / 2.0;
-    w.set_position(LogicalPosition::new(x.max(0.0), y.max(TOP_MIN)));
+    w.set_position(LogicalPosition::new(x, y.max(TOP_MIN)));
 }
+
+/// How long a raised window stays above every other one (the very first ordering-in after launch can be lost).
+const RAISE_FOR: Duration = Duration::from_millis(400);
 
 /// macOS doesn't let a process started in the background take the focus (the click was on the back's menu), so
 /// the window would open behind the active app. Above every window for a moment, then normal: it shows on top.
@@ -123,7 +131,7 @@ pub fn raise<C: ComponentHandle + 'static>(ui: &C) {
         w.focus_window();
     });
     let weak = ui.as_weak();
-    slint::Timer::single_shot(Duration::from_millis(400), move || {
+    slint::Timer::single_shot(RAISE_FOR, move || {
         if let Some(ui) = weak.upgrade() {
             ui.window().with_winit_window(|w| {
                 w.set_visible(true);

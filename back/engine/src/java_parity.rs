@@ -8,7 +8,9 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::{cookies, failure, fetch, links, progress, Link, Progress, Quality, Request, Site, Tools};
+use crate::fetch::Request;
+use crate::progress::Progress;
+use crate::{cookies, failure, fetch, links, progress, Link, Quality, Site, Tools};
 
 fn esc(s: Option<&str>) -> String {
     let Some(s) = s else { return "<null>".into() };
@@ -72,8 +74,8 @@ fn answer(f: &[&str]) -> String {
                 e(&links::base_domain(&links::host(&x))),
                 fetch::is_leftover(&x),
                 fetch::is_cookie_copy(&x),
-                esc(fetch::upload_date(Some(&x)).as_deref()),
-                esc(fetch::author(Some(&x)).as_deref()),
+                esc(fetch::upload_date(&x).as_deref()),
+                esc(fetch::author(&x).as_deref()),
                 fetch::is_absolute_path(&x)
             )
         }

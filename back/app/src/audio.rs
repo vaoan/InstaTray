@@ -2,22 +2,20 @@
 //! quality it was downloaded with, in the smallest file that keeps it. Sound already compressed (AAC, Opus, MP3…:
 //! nearly every download) is copied as it is; any encoder would either lose quality or make it bigger. Sound
 //! without loss (PCM, FLAC, ALAC…) is encoded with every lossless encoder ffmpeg has and the smallest file stays.
-//! Never a lossy encoder; never overwrites. (Port of AudioExtract.java.)
+//! Never a lossy encoder; never overwrites.
 
 use crate::names;
 use crate::proc;
 use crate::replies::{AudioOutcome, AudioResult};
+use crate::toolsetup::ffmpeg_reading;
 use instatray_engine::fetch;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 const COPY: &str = "copy";
 
 /// The longest one encoder may run.
 const ENCODE_LIMIT: Duration = Duration::from_mins(30);
-/// How often a running encoder is checked.
-const ENCODE_POLL: Duration = Duration::from_millis(100);
 
 /// One way of writing the sound: name to show, file extension, ffmpeg's codec arguments.
 #[derive(Clone, Debug, PartialEq)]
@@ -83,21 +81,17 @@ fn candidates(codec: &str) -> Vec<Candidate> {
 
 /// "video.mp4" + "m4a" → "video.m4a", next to the video.
 fn target(video: &Path, extension: &str) -> PathBuf {
-    let name = names::file_name(video);
-    let (mut base, ext) = match name.rfind('.') {
-        Some(d) if d > 0 => (name[..d].to_string(), name[d + 1..].to_string()),
-        _ => (name.clone(), name.clone()),
-    };
-    if ext.eq_ignore_ascii_case(extension) {
-        base.push_str(".audio"); // never the video's own name
+    let mut base = video.file_stem().unwrap_or_default().to_os_string();
+    if video.extension().is_some_and(|e| e.eq_ignore_ascii_case(extension)) {
+        base.push(".audio"); // never the video's own name
     }
-    video.with_file_name(format!("{base}.{extension}"))
+    base.push(format!(".{extension}"));
+    video.with_file_name(base)
 }
 
 /// ffmpeg's arguments to write one candidate (first audio track only; no video, subtitles or data).
 fn command(ffmpeg: &str, video: &Path, c: &Candidate, out: &Path) -> Vec<String> {
-    let mut cmd = proc::strings(&[ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-i"]);
-    cmd.push(video.to_string_lossy().into_owned());
+    let mut cmd = ffmpeg_reading(ffmpeg, video);
     cmd.extend(proc::strings(&["-map", "0:a:0", "-vn", "-sn", "-dn"]));
     cmd.extend(c.codec_args.iter().map(ToString::to_string));
     cmd.push(out.to_string_lossy().into_owned());
@@ -184,13 +178,9 @@ fn sound_codec(probe: &Path, video: &Path, env: &[(String, String)]) -> Option<S
 
 /// Writes the sound into temp with one candidate (at most `ENCODE_LIMIT`): the file's size, -1 when it failed.
 fn encode(ffmpeg: &str, video: &Path, c: &Candidate, temp: &Path, env: &[(String, String)]) -> i64 {
-    let mut p = proc::command(&command(ffmpeg, video, c, temp), env);
-    p.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let Ok(mut child) = p.spawn() else { return -1 };
-    if proc::wait_or_kill(&mut child, ENCODE_LIMIT, ENCODE_POLL).is_some_and(|s| s.success()) {
-        std::fs::metadata(temp).map_or(-1, |m| m.len() as i64)
-    } else {
-        -1
+    match proc::run_lines(&command(ffmpeg, video, c, temp), env, Some(ENCODE_LIMIT), &mut |_| {}) {
+        Ok(0) => std::fs::metadata(temp).map_or(-1, |m| m.len() as i64),
+        _ => -1,
     }
 }
 
@@ -224,6 +214,8 @@ mod tests {
     fn target_never_takes_the_video_name() {
         assert_eq!(target(Path::new("/v/a.mp4"), "m4a"), PathBuf::from("/v/a.m4a"));
         assert_eq!(target(Path::new("/v/a.m4a"), "m4a"), PathBuf::from("/v/a.audio.m4a"));
+        assert_eq!(target(Path::new("/v/a.b.M4A"), "m4a"), PathBuf::from("/v/a.b.audio.m4a"));
+        assert_eq!(target(Path::new("/v/clip"), "opus"), PathBuf::from("/v/clip.opus"));
         assert_eq!(smallest(&[-1, 30, 20, 0]), Some(2));
         assert_eq!(smallest(&[-1, 0]), None);
     }

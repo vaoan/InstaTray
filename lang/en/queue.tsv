@@ -11,10 +11,7 @@ Cancelado: %s	Cancelled: %s
 Guardado en %s	Saved to %s
 Listo: %s	Done: %s
 Ese post no tiene video ni animación (solo imágenes)	That post has no video or animation (images only)
-Pixiv pide conectar tu cuenta (solo una vez): sigue los pasos en la Terminal y reintenta	Pixiv needs your account connected (one time only): follow the steps in Terminal and retry
-%s pide sesión: exporta cookies nuevas de %s a Descargas	%s needs you signed in: export fresh cookies from %s to Downloads
 El sitio bloquea las descargas automáticas (Cloudflare)	The site blocks automated downloads (Cloudflare)
-A yt-dlp le falta su componente para YouTube: pulsa «Instalar o actualizar» en Ajustes y reintenta	yt-dlp is missing its YouTube component: press “Install or update” in Settings and retry
 El sitio no deja bajar este video fuera de su página (403): usa «Abrir página»	The site doesn't allow downloading this video outside its page (403): use “Open page”
 No se encontró ningún video en la página	No video found on the page
 No existe, se borró o es privado	It doesn't exist, was deleted or is private
@@ -28,5 +25,8 @@ Reintentará %s en %s	Will retry %s in %s
 Falló %s — mira Fallidas en la ventana	%s failed — see Failed in the window
 No se pudo descargar %s	Could not download %s
 %s — abre la ventana (Fallidas) para ver qué pasó o reintentar	%s — open the window (Failed) to see what happened or retry
-El disco está lleno: libera espacio y reintenta	The disk is full: free up space and retry
+Tardó más de lo permitido y se detuvo	It took longer than allowed and was stopped
+Error interno (mira el registro)	Internal error (see the log)
 No se guardó ningún archivo	No file was saved
+%d s	%d s
+%d min	%d min

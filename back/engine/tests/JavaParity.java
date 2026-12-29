@@ -12,7 +12,7 @@ import java.util.*;
  * java -cp /tmp/jp instatray.core.JavaParity back/engine/tests/java_parity.tsv > /tmp/new.tsv
  * </pre>
  */
-public class JavaParity {
+final class JavaParity {
     static String esc(String s) {
         if (s == null) return "<null>";
         StringBuilder b = new StringBuilder();
@@ -22,7 +22,11 @@ public class JavaParity {
         }
         return b.toString();
     }
-    static String list(List<String> l) { StringBuilder b = new StringBuilder("["); for (String s : l) b.append(esc(s)).append(';'); return b.append("]").toString(); }
+    static String list(List<String> l) {
+        StringBuilder b = new StringBuilder("[");
+        for (String s : l) b.append(esc(s)).append(';');
+        return b.append("]").toString();
+    }
 
     public static void main(String[] a) throws Exception {
         for (String full : Files.readAllLines(Path.of(a[0]))) {
@@ -38,9 +42,11 @@ public class JavaParity {
                     case "text" -> {
                         List<String> links = new ArrayList<>();
                         for (Link l : Links.find(x)) links.add(l.site() + " " + l.key() + " " + l.url());
-                        yield "find=" + list(links) + " other=" + list(Links.otherCandidates(x)) + " html=" + Links.looksLikeHtml(x)
+                        yield "find=" + list(links) + " other=" + list(Links.otherCandidates(x))
+                            + " html=" + Links.looksLikeHtml(x)
                             + " host=" + esc(Links.host(x)) + " base=" + esc(Links.baseDomain(Links.host(x)))
-                            + " left=" + Fetch.isLeftover(x) + " cc=" + Fetch.isCookieCopy(x) + " up=" + esc(Fetch.uploadDate(x)) + " au=" + esc(Fetch.author(x))
+                            + " left=" + Fetch.isLeftover(x) + " cc=" + Fetch.isCookieCopy(x)
+                            + " up=" + esc(Fetch.uploadDate(x)) + " au=" + esc(Fetch.author(x))
                             + " abs=" + Fetch.isAbsolutePath(x);
                     }
                     case "key" -> {
@@ -49,21 +55,26 @@ public class JavaParity {
                     }
                     case "page" -> {
                         Links.PageVideos pv = Links.pageVideos(x);
-                        yield "media=" + list(pv.media()) + " players=" + list(pv.players()) + " page=" + esc(pv.page());
+                        yield "media=" + list(pv.media()) + " players=" + list(pv.players())
+                            + " page=" + esc(pv.page());
                     }
                     case "resolve" -> "r=" + esc(Links.resolveUrl(y, x));
                     case "best" -> "b=" + list(Links.bestQualities(Arrays.asList(x.split("\n", -1))));
                     case "num" -> {
                         double d = Double.parseDouble(x);
-                        yield "speed=" + Progress.formatSpeed(d) + " eta=" + Progress.formatEta((long) d) + " pct=" + Progress.percent(d / 1000);
+                        yield "speed=" + Progress.formatSpeed(d) + " eta=" + Progress.formatEta((long) d)
+                            + " pct=" + Progress.percent(d / 1000);
                     }
                     case "prog" -> {
                         Progress p = new Progress();
                         StringBuilder b = new StringBuilder();
                         for (String l : x.split("\n", -1)) {
                             Progress.Update u = p.ytDlp(l);
-                            if (u == null) { p.onLine(l); Progress.Update g = Progress.galleryDl(l); b.append(g == null ? "-" : Progress.percent(g.fraction()) + "/" + g.speed()); }
-                            else b.append(Progress.percent(u.fraction()) + "/" + u.speed() + "/" + u.eta());
+                            if (u == null) {
+                                p.onLine(l);
+                                Progress.Update g = Progress.galleryDl(l);
+                                b.append(g == null ? "-" : Progress.percent(g.fraction()) + "/" + g.speed());
+                            } else b.append(Progress.percent(u.fraction()) + "/" + u.speed() + "/" + u.eta());
                             b.append(',');
                         }
                         yield esc(b.toString());
@@ -71,23 +82,27 @@ public class JavaParity {
                     case "cookie" -> {
                         StringBuilder b = new StringBuilder();
                         for (Site s : Site.values()) if (s.matchesCookieFile(x)) b.append(s).append(',');
-                        yield "sites=" + b + " in=" + Cookies.lineIn(x, "youtube.com", "x.com") + " isLine=" + Cookies.isCookieLine(x);
+                        yield "sites=" + b + " in=" + Cookies.lineIn(x, "youtube.com", "x.com")
+                            + " isLine=" + Cookies.isCookieLine(x);
                     }
                     case "site" -> {
                         Site s = Site.valueOf(x);
                         yield "engine=" + s.engine() + " label=" + esc(s.label()) + " template=" + esc(s.template())
-                            + " domains=" + list(s.domains()) + " catchAll=" + s.isCatchAll() + " named=" + Site.named().contains(s)
+                            + " domains=" + list(s.domains()) + " catchAll=" + s.isCatchAll()
+                            + " named=" + Site.named().contains(s)
                             + " ownsHost=" + s.ownsHost("m." + (s.domains().isEmpty() ? "x" : s.domains().get(0)));
                     }
                     case "quality" -> {
                         Quality q = Quality.parse(x);
-                        yield "q=" + q + " height=" + q.height() + " label=" + q.label() + " format=" + esc(q.ytDlpFormat());
+                        yield "q=" + q + " height=" + q.height() + " label=" + q.label()
+                            + " format=" + esc(q.ytDlpFormat());
                     }
                     case "cmd" -> {
                         // y: "SITE QUALITY FRAGMENTS TAG(- = none) FFMPEG(0/1) COOKIES(0/1)"
                         String[] o = y.split(" ", -1);
                         Link l = new Link(Site.valueOf(o[0]), "k:1", x);
-                        Fetch.Request r = new Fetch.Request(l, Path.of("out"), o[3].equals("-") ? null : o[3], null, null,
+                        String tag = o[3].equals("-") ? null : o[3];
+                        Fetch.Request r = new Fetch.Request(l, Path.of("out"), tag, null, null,
                                 Quality.parse(o[1]), Integer.parseInt(o[2]));
                         String ff = o[4].equals("1") ? "bin/ffmpeg" : null;
                         Tools t = new Tools() {
@@ -103,7 +118,8 @@ public class JavaParity {
                         // y: "SITE EXIT"; x: the output, its last line is the tail
                         String[] o = y.split(" ", -1);
                         String[] lines = x.split("\n", -1);
-                        Fetch.Result r = Failure.classify(Site.valueOf(o[0]), Integer.parseInt(o[1]), lines[lines.length - 1], x, "T");
+                        Fetch.Result r = Failure.classify(Site.valueOf(o[0]), Integer.parseInt(o[1]),
+                                lines[lines.length - 1], x, "T");
                         yield "outcome=" + r.outcome() + " reason=" + esc(r.reason());
                     }
                     case "env" -> {
@@ -115,10 +131,14 @@ public class JavaParity {
                             public String ffmpeg() { return o[2].equals("-") ? null : o[2]; }
                         };
                         Map<String, String> env = t.environment();
-                        String path = env.get("PATH"), inherited = Objects.requireNonNullElse(System.getenv("PATH"), "");
-                        if (!inherited.isEmpty() && path.endsWith(inherited)) path = path.substring(0, path.length() - inherited.length());
+                        String path = env.get("PATH");
+                        String inherited = Objects.requireNonNullElse(System.getenv("PATH"), "");
+                        if (!inherited.isEmpty() && path.endsWith(inherited)) {
+                            path = path.substring(0, path.length() - inherited.length());
+                        }
                         path = path.replace(System.getProperty("path.separator"), ";");
-                        yield "dirs=" + esc(path) + " utf8=" + env.get("PYTHONUTF8") + " io=" + env.get("PYTHONIOENCODING");
+                        yield "dirs=" + esc(path) + " utf8=" + env.get("PYTHONUTF8")
+                            + " io=" + env.get("PYTHONIOENCODING");
                     }
                     default -> "?";
                 };

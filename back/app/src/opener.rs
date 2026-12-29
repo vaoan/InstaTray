@@ -1,5 +1,4 @@
 //! Opening things outside the app: a video in its player, a folder, a web page, a file shown in its folder.
-//! (Port of Opener.java.)
 
 use crate::platform::{self, shell_open};
 use std::path::{Path, PathBuf};
@@ -22,12 +21,9 @@ pub fn reveal(file: &Path) {
     platform::reveal(&file.to_string_lossy());
 }
 
-/// A file path or a web address. On macOS a file goes through `playable_path`, off the calling thread.
+/// A file path or a web address. A file goes through `playable_path` (macOS may link it; never on Windows), off the
+/// calling thread.
 pub fn open(target: &str) {
-    if platform::WINDOWS {
-        shell_open(target);
-        return;
-    }
     if instatray_engine::fetch::is_absolute_path(target) {
         let file = PathBuf::from(target);
         std::thread::spawn(move || shell_open(&playable_path(&file).to_string_lossy()));

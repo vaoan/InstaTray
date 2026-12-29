@@ -1,21 +1,21 @@
 //! The downloads: the list the window shows (saved in jobs.tsv), the ordered queue of the ones that wait, and the
 //! one worker thread that runs them through fetch, retries the ones that fail for a passing reason and records the
-//! finished ones in the history (downloaded.txt). (Port of DownloadQueue.java.) Its parts: `history` (the
-//! downloaded.txt keys), `details` (dates and authors looked up later), `reasons` (failures in the user's words).
+//! finished ones in the history (downloaded.txt). Its parts: `history` (the downloaded.txt keys), `details` (dates
+//! and authors looked up later), `reasons` (failures in the user's words).
 
 mod details;
 mod history;
 mod reasons;
 
 use crate::cookiefiles::CookieFiles;
-use crate::hosts::QueueHost;
+use crate::hosts::{QueueHost, QueueStatus};
 use crate::job::{self, Job, JobRef, Status};
 use crate::lang;
 use crate::message::Message;
 use crate::names;
 use crate::opener;
 use crate::prefs::{BackPrefs, Prefs};
-use crate::residues::Running;
+use crate::residues::{Running, RunningDownload};
 use crate::time::now_ms;
 use crate::toolsetup::{self, Gate, ToolSetup};
 use crate::tray::{Source, Ui};
@@ -24,7 +24,7 @@ use history::History;
 use instatray_engine::fetch::{self, FetchResult, Listener, Outcome, Request};
 use instatray_engine::Cancel;
 use instatray_engine::{links, progress, Link, Quality, Site};
-pub use reasons::reason_text;
+pub use reasons::reason_message;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
@@ -40,6 +40,9 @@ const FETCH_START_MARGIN_MS: i64 = 1000;
 struct Pending {
     list: VecDeque<JobRef>,
     current: Option<JobRef>,
+    /// The current job's cancel switch, new with each job: a cancel at any moment of its run (while tools are
+    /// installed, before or during the tool) reaches `fetch::run`, which then stops or doesn't start.
+    cancel: Cancel,
 }
 
 impl Pending {
@@ -86,8 +89,9 @@ pub struct DownloadQueue {
     queued: Mutex<HashSet<String>>,
     active_site: Mutex<Option<Site>>,
     active_percent: AtomicI32,
-    /// The running fetch's cancel switch; a cancel reaches the worker only while it is inside `fetch::run`.
-    fetching: Mutex<Option<Cancel>>,
+    /// True while the download tool runs (`fetch::run`): what an install waits for. Set and cleared under its lock
+    /// after a look at `tools_busy`, so a tool never starts while another is being replaced.
+    fetching: Mutex<bool>,
     /// When the running download started (its temporary cookie copy is newer): Limpiar residuos leaves it.
     fetch_started_at: AtomicI64,
     /// The date/author lookups (details.rs): whether their thread runs, and the rows asked about this session.
@@ -115,7 +119,7 @@ impl DownloadQueue {
             queued: Mutex::new(HashSet::new()),
             active_site: Mutex::new(None),
             active_percent: AtomicI32::new(-1),
-            fetching: Mutex::new(None),
+            fetching: Mutex::new(false),
             fetch_started_at: AtomicI64::new(0),
             details_running: AtomicBool::new(false),
             details_asked: Mutex::new(HashSet::new()),
@@ -189,7 +193,7 @@ impl DownloadQueue {
     // ---------------------------------------------------------------- what is there
 
     /// The link was downloaded before (it is in the history).
-    pub fn is_done(&self, key: &str) -> bool {
+    pub fn was_downloaded(&self, key: &str) -> bool {
         self.history.contains(key)
     }
 
@@ -198,21 +202,11 @@ impl DownloadQueue {
         self.queued.lock().unwrap().contains(key)
     }
 
-    pub fn jobs_snapshot(&self) -> Vec<JobRef> {
+    fn jobs_snapshot(&self) -> Vec<JobRef> {
         self.jobs.lock().unwrap().clone()
     }
 
-    pub fn running(&self) -> Running {
-        let mut busy = Vec::new();
-        for j in self.jobs_snapshot() {
-            if j.status() == Status::DOWNLOADING {
-                busy.extend(j.destinations.lock().unwrap().iter().cloned());
-            }
-        }
-        let active = self.fetching.lock().unwrap().is_some() || !busy.is_empty();
-        Running { active, started_at: self.fetch_started_at.load(Ordering::Relaxed), destinations: busy }
-    }
-
+    /// A job is being worked on (its tool running, or about to).
     pub fn downloading(&self) -> bool {
         self.pending.lock().unwrap().current.is_some()
     }
@@ -246,7 +240,7 @@ impl DownloadQueue {
         job.clear_output();
         self.active_site.lock().unwrap().get_or_insert(job.link.site);
         self.ui.refresh();
-        self.ui.status("En cola: %s", &[names::job_name(&job.link)]);
+        self.ui.status(&Message::new("En cola: %s").arg(names::job_name(&job.link)));
         self.save();
         self.wake(Some(job.clone()));
     }
@@ -294,13 +288,28 @@ impl DownloadQueue {
         loop {
             let next = self.take_next();
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.download(&next)));
-            if r.is_err() {
-                crate::log::write("ERROR worker: panic");
+            if let Err(panic) = r {
+                self.after_panic(&next, panic.as_ref());
             }
             self.pending.lock().unwrap().current = None;
             self.ui.refresh(); // tooltip back to "sin descargas" / next in queue
             self.details_when_idle();
         }
+    }
+
+    /// A bug stopped the download half-way: logged with its words, and the row fails instead of staying
+    /// "downloading" for good.
+    fn after_panic(&self, job: &JobRef, panic: &(dyn std::any::Any + Send)) {
+        let what = panic
+            .downcast_ref::<&str>()
+            .map(ToString::to_string)
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        crate::log::write(format!("ERROR worker: panic on {}: {what}", job.link.url));
+        *self.fetching.lock().unwrap() = false;
+        let name = names::job_name(&job.link);
+        self.fail(job, &name, &Message::new("Error interno (mira el registro)"), Failure::Permanent);
+        self.end_job(job);
     }
 
     /// Waits for the first job in the queue whose time has come and makes it the current one. It sleeps until
@@ -311,7 +320,7 @@ impl DownloadQueue {
         loop {
             let now = now_ms();
             let mut wait: Option<i64> = None; // None = until notified
-            if !self.paused.load(Ordering::Relaxed) && !self.tools_busy.load(Ordering::Relaxed) {
+            if !self.paused.load(Ordering::Relaxed) && !self.tools_busy.load(Ordering::SeqCst) {
                 let mut found = None;
                 for (i, j) in p.list.iter().enumerate() {
                     let nb = j.state().not_before;
@@ -325,6 +334,7 @@ impl DownloadQueue {
                 if let Some(i) = found {
                     let j = p.list.remove(i).unwrap();
                     p.current = Some(j.clone());
+                    p.cancel = Cancel::new();
                     return j;
                 }
             }
@@ -336,11 +346,8 @@ impl DownloadQueue {
     }
 
     fn download(&self, job: &JobRef) {
-        let link = &job.link;
-        let name = names::job_name(link);
-        let engine = link.site.engine();
-        let originals = job::keeps_originals(link.site);
-        job.cancel_requested.store(false, Ordering::Relaxed);
+        let name = names::job_name(&job.link);
+        let engine = job.link.site.engine();
         {
             let mut s = job.state();
             s.title.clear();
@@ -348,53 +355,24 @@ impl DownloadQueue {
             s.eta.clear();
         }
         let mut paths = self.locate();
-        if paths.for_engine(engine).is_none() && self.tools().ensure_tools() {
-            paths = self.locate(); // just installed
+        if paths.for_engine(engine).is_none() {
+            self.tools().ensure_tools();
+            paths = self.locate(); // installed, or still missing
         }
         if paths.for_engine(engine).is_some() {
-            let out_dir = self.prefs.out_dir(link.site);
-            let result = self.fetch(job, &name, &out_dir, &paths, originals);
-            match result.outcome {
-                Outcome::CANCELLED => {
-                    crate::log::write(format!(
-                        "Cleaned partials of {} in {}",
-                        links::short_key(&link.key),
-                        out_dir.display()
-                    ));
-                    job.destinations.lock().unwrap().clear();
-                    self.mark_cancelled(job);
-                    self.ui.status("Cancelado: %s", std::slice::from_ref(&name));
-                }
-                Outcome::DONE => {
-                    let ffmpeg = paths.ffmpeg.as_deref();
-                    if let Err(e) = self.finish(job, &name, &out_dir, &result.files, originals, ffmpeg) {
-                        let line = format!("ERROR {}", e.text());
-                        crate::log::write(&line);
-                        job.add_output(&line);
-                        self.fail(job, &name, &e, Failure::Retry);
-                    }
-                }
-                _ => {
-                    let permanent = result.outcome == Outcome::FAILED_PERMANENT;
-                    let reason = result.reason.as_str();
-                    if permanent && reason == fetch::PIXIV_LOGIN {
-                        self.tools().connect_pixiv();
-                    }
-                    let (msg, how) = if !permanent {
-                        (Message::new(reason), Failure::Retry)
-                    } else if reason == fetch::NO_VIDEO_ON_PAGE {
-                        (reason_text(reason, link), Failure::PermanentSilent)
-                    } else {
-                        (reason_text(reason, link), Failure::Permanent)
-                    };
-                    self.fail(job, &name, &msg, how);
-                }
-            }
+            let out_dir = self.prefs.out_dir(job.link.site);
+            let result = self.fetch(job, &name, &out_dir, &paths);
+            self.after_fetch(job, &name, &out_dir, &paths, &result);
         } else {
             let msg =
                 Message::new("Falta %s y no se pudo instalar (mira el registro)").arg(toolsetup::tool_name(engine));
             self.fail(job, &name, &msg, Failure::Permanent);
         }
+        self.end_job(job);
+    }
+
+    /// The run is over (a retry waits in the queue): the tray, the list and jobs.tsv follow.
+    fn end_job(&self, job: &JobRef) {
         if job.status() != Status::QUEUED {
             self.unqueue(job); // a retry keeps its place
         }
@@ -403,20 +381,58 @@ impl DownloadQueue {
         self.save();
     }
 
-    /// Runs the tool for the job. A cancel asked before it starts (e.g. while tools were installed) counts too.
-    /// originals: a gallery-dl site (the site's own files: no quality cap, no percentage until a file starts).
-    fn fetch(
-        &self,
-        job: &JobRef,
-        name: &str,
-        out_dir: &Path,
-        paths: &toolsetup::Located,
-        originals: bool,
-    ) -> FetchResult {
+    /// What the tool's run comes to: cancelled, saved, or failed (for now or for good).
+    fn after_fetch(&self, job: &JobRef, name: &str, out_dir: &Path, paths: &toolsetup::Located, r: &FetchResult) {
+        match r.outcome {
+            Outcome::CANCELLED => {
+                crate::log::write(format!(
+                    "Cleaned partials of {} in {}",
+                    links::short_key(&job.link.key),
+                    out_dir.display()
+                ));
+                job.destinations.lock().unwrap().clear();
+                self.mark_cancelled(job);
+                self.ui.status(&Message::new("Cancelado: %s").arg(name));
+            }
+            Outcome::DONE => {
+                let convert = job::keeps_originals(job.link.site);
+                if let Err(e) = self.finish(job, name, out_dir, &r.files, convert, paths.ffmpeg.as_deref()) {
+                    let line = format!("ERROR {}", e.text());
+                    crate::log::write(&line);
+                    job.add_output(&line);
+                    self.fail(job, name, &e, Failure::Retry);
+                }
+            }
+            _ => self.fetch_failed(job, name, r),
+        }
+    }
+
+    /// A failed run: retried when the reason may pass, else failed for good (silently for a page without video).
+    fn fetch_failed(&self, job: &JobRef, name: &str, r: &FetchResult) {
+        let permanent = r.outcome == Outcome::FAILED_PERMANENT;
+        let reason = r.reason.as_str();
+        if permanent && reason == fetch::PIXIV_LOGIN {
+            self.tools().connect_pixiv();
+        }
+        let how = if !permanent {
+            Failure::Retry
+        } else if reason == fetch::NO_VIDEO_ON_PAGE {
+            Failure::PermanentSilent
+        } else {
+            Failure::Permanent
+        };
+        self.fail(job, name, &reason_message(reason, &job.link), how);
+    }
+
+    /// Runs the tool for the job, once no tool is being replaced. A cancel asked before it starts (e.g. while tools
+    /// were installed) counts too: the job's cancel switch is already on, and `fetch::run` doesn't start.
+    fn fetch(&self, job: &JobRef, name: &str, out_dir: &Path, paths: &toolsetup::Located) -> FetchResult {
         let link = &job.link;
+        // gallery-dl sites keep the site's own files: no quality cap, and no percentage while it reads the post
+        // (until then the site-colored tile shows the arrow)
+        let originals = job::keeps_originals(link.site);
         let cookie_file = self.cookies.of_link(link);
         *self.active_site.lock().unwrap() = Some(link.site);
-        // gallery-dl prints no percentage while it reads the post: until then the site-colored tile shows the arrow
         let percent = if originals { -1 } else { 0 };
         self.active_percent.store(percent, Ordering::Relaxed);
         {
@@ -425,7 +441,7 @@ impl DownloadQueue {
             s.percent = percent;
         }
         self.ui.refresh();
-        self.ui.status("Descargando %s…", &[name.to_string()]);
+        self.ui.status(&Message::new("Descargando %s…").arg(name));
         let cap = if originals { Quality::BEST } else { self.prefs.quality_for(link.site) };
         crate::log::write(format!(
             "Downloading {}{}{}",
@@ -436,15 +452,7 @@ impl DownloadQueue {
             },
             if cap == Quality::BEST { String::new() } else { format!(", up to {}", cap.label()) }
         ));
-        let cancel = Cancel::new();
-        {
-            let mut f = self.fetching.lock().unwrap();
-            if job.cancel_requested.load(Ordering::Relaxed) {
-                return FetchResult::new(Outcome::CANCELLED, fetch::CANCELLED.into(), Vec::new(), String::new());
-            }
-            *f = Some(cancel.clone());
-            self.fetch_started_at.store(now_ms() - FETCH_START_MARGIN_MS, Ordering::Relaxed);
-        }
+        let cancel = self.start_fetching();
         let req = Request::new(
             link.clone(),
             out_dir.to_path_buf(),
@@ -456,8 +464,29 @@ impl DownloadQueue {
         );
         let mut listener = JobListener { queue: self, job: job.clone(), name: name.to_string() };
         let result = fetch::run(&req, paths, &mut listener, &cancel);
-        *self.fetching.lock().unwrap() = None;
+        *self.fetching.lock().unwrap() = false;
         result
+    }
+
+    /// Marks the tool as running once no tool is being replaced (an install that held the queue after this job
+    /// was taken), or at once when the job was cancelled meanwhile. Gives the job's cancel switch.
+    fn start_fetching(&self) -> Cancel {
+        loop {
+            let cancel = {
+                let mut p = self.pending.lock().unwrap();
+                while self.tools_busy.load(Ordering::SeqCst) && !p.cancel.is_cancelled() {
+                    p = self.wakeup.wait(p).unwrap(); // hold(false) and cancel() notify
+                }
+                p.cancel.clone()
+            };
+            let mut running = self.fetching.lock().unwrap();
+            // looked at again under this lock: an install sets tools_busy first, then waits on this flag
+            if !self.tools_busy.load(Ordering::SeqCst) || cancel.is_cancelled() {
+                *running = true;
+                self.fetch_started_at.store(now_ms() - FETCH_START_MARGIN_MS, Ordering::Relaxed);
+                return cancel;
+            }
+        }
     }
 
     /// The download ended well. gallery-dl keeps the site's own format (webm, gif…): with `convert` those become
@@ -491,7 +520,7 @@ impl DownloadQueue {
         s.files = files;
         s.status = Status::DONE;
         drop(s);
-        self.ui.status("Listo: %s", &[name.to_string()]); // success is silent: only failures notify
+        self.ui.status(&Message::new("Listo: %s").arg(name)); // success is silent: only failures notify
         Ok(())
     }
 
@@ -503,7 +532,7 @@ impl DownloadQueue {
         if how == Failure::Retry && attempt < max {
             let attempt = attempt + 1;
             let wait = i64::from(self.prefs.retry_delay_sec()) * i64::from(attempt);
-            let when = if wait < 60 { format!("{wait} s") } else { format!("{} min", wait / 60) };
+            let when = wait_message(wait);
             {
                 let mut s = job.state();
                 s.attempt = attempt;
@@ -513,14 +542,14 @@ impl DownloadQueue {
                     .nested(msg.clone())
                     .arg(attempt)
                     .arg(max)
-                    .arg(&when);
+                    .nested(when.clone());
                 s.not_before = now_ms() + wait * 1000;
             }
             job.add_output(&wire::note(
                 &Message::new("reintento automático %d/%d en %d s").arg(attempt).arg(max).arg(wait),
             ));
             crate::log::write(format!("Auto-retry {attempt}/{max} in {wait}s: {}", job.link.url));
-            self.ui.status("Reintentará %s en %s", &[name.to_string(), when]);
+            self.ui.status(&Message::new("Reintentará %s en %s").arg(name).nested(when));
             self.wake(Some(job.clone()));
             return;
         }
@@ -534,7 +563,7 @@ impl DownloadQueue {
             s.status = Status::FAILED;
             s.message.clone_from(&message);
         }
-        self.ui.status("Falló %s — mira Fallidas en la ventana", &[name.to_string()]);
+        self.ui.status(&Message::new("Falló %s — mira Fallidas en la ventana").arg(name));
         if how == Failure::PermanentSilent {
             return;
         }
@@ -570,7 +599,7 @@ impl Listener for JobListener<'_> {
             self.queue.active_percent.store(pct, Ordering::Relaxed);
             self.queue.ui.refresh();
             if pct % 10 == 0 {
-                self.queue.ui.status("Descargando %s… %d%%", &[self.name.clone(), pct.to_string()]);
+                self.queue.ui.status(&Message::new("Descargando %s… %d%%").arg(&self.name).arg(pct));
             }
         }
     }
@@ -663,10 +692,6 @@ impl QueueHost for DownloadQueue {
         self.jobs_snapshot().into_iter().filter(|j| j.is_finished()).collect()
     }
 
-    fn tools_busy(&self) -> bool {
-        self.tools_busy.load(Ordering::Relaxed)
-    }
-
     fn to_top(&self, job: &JobRef) {
         {
             let mut p = self.pending.lock().unwrap();
@@ -679,18 +704,20 @@ impl QueueHost for DownloadQueue {
     }
 
     fn cancel(&self, job: &JobRef) {
-        let (was_pending, is_current) = self.pending.lock().unwrap().take(job);
+        let (was_pending, is_current) = {
+            let mut p = self.pending.lock().unwrap();
+            let (was_pending, is_current) = p.take(job);
+            if is_current {
+                // fetch::run kills the tool (ffmpeg children too), deletes partial files and returns CANCELLED; not
+                // started yet, it returns CANCELLED at once
+                p.cancel.cancel();
+                self.wakeup.notify_all(); // a job waiting for the tools to be done
+            }
+            (was_pending, is_current)
+        };
         if was_pending {
             self.mark_cancelled(job);
-            return;
-        }
-        if is_current {
-            // seen by fetch() before fetch::run starts
-            job.cancel_requested.store(true, Ordering::Relaxed);
-            // fetch::run kills the tool (ffmpeg children too), deletes partial files and returns CANCELLED
-            if let Some(c) = self.fetching.lock().unwrap().as_ref() {
-                c.cancel();
-            }
+        } else if is_current {
             crate::log::write(format!("Cancel requested {}", job.link.url));
         }
     }
@@ -730,12 +757,15 @@ impl QueueHost for DownloadQueue {
     }
 
     fn remove_finished(&self, which: &dyn Fn(&JobRef) -> bool) {
-        self.jobs.lock().unwrap().retain(|j| !(j.is_finished() && which(j)));
+        let removed = {
+            let mut jobs = self.jobs.lock().unwrap();
+            let before = jobs.len();
+            jobs.retain(|j| !(j.is_finished() && which(j)));
+            before - jobs.len()
+        };
         self.save();
-    }
-
-    fn is_paused(&self) -> bool {
-        self.paused.load(Ordering::Relaxed)
+        self.ui.refresh();
+        crate::log::write(format!("Removed {removed} finished rows"));
     }
 
     fn set_paused(&self, on: bool) {
@@ -743,7 +773,7 @@ impl QueueHost for DownloadQueue {
         self.wake(None);
         crate::log::write(format!("Queue {}", if on { "paused" } else { "resumed" }));
         if on {
-            self.ui.status("Cola en pausa (lo que se está bajando termina)", &[]);
+            self.ui.status(&Message::new("Cola en pausa (lo que se está bajando termina)"));
         } else {
             self.ui.status_idle();
         }
@@ -783,15 +813,17 @@ impl QueueHost for DownloadQueue {
     }
 }
 
-impl Source for DownloadQueue {
+impl QueueStatus for DownloadQueue {
     fn is_paused(&self) -> bool {
-        QueueHost::is_paused(self)
+        self.paused.load(Ordering::Relaxed)
     }
 
     fn tools_busy(&self) -> bool {
-        QueueHost::tools_busy(self)
+        self.tools_busy.load(Ordering::SeqCst)
     }
+}
 
+impl Source for DownloadQueue {
     fn pending_count(&self) -> usize {
         self.queued.lock().unwrap().len()
     }
@@ -811,7 +843,7 @@ impl Source for DownloadQueue {
 
 impl Gate for DownloadQueue {
     fn hold(&self, hold: bool) {
-        self.tools_busy.store(hold, Ordering::Relaxed);
+        self.tools_busy.store(hold, Ordering::SeqCst);
         self.ui.refresh();
         if !hold {
             self.wake(None);
@@ -819,15 +851,41 @@ impl Gate for DownloadQueue {
         }
     }
 
-    fn downloading(&self) -> bool {
-        DownloadQueue::downloading(self)
+    fn fetching(&self) -> bool {
+        *self.fetching.lock().unwrap()
+    }
+}
+
+impl RunningDownload for DownloadQueue {
+    fn running(&self) -> Running {
+        let mut busy = Vec::new();
+        for j in self.jobs_snapshot() {
+            if j.status() == Status::DOWNLOADING {
+                busy.extend(j.destinations.lock().unwrap().iter().cloned());
+            }
+        }
+        let active = *self.fetching.lock().unwrap() || !busy.is_empty();
+        Running { active, started_at: self.fetch_started_at.load(Ordering::Relaxed), destinations: busy }
+    }
+}
+
+/// How long until a retry, as the row and the status line word it: "30 s", "2 min" (data: worded where shown).
+fn wait_message(seconds: i64) -> Message {
+    if seconds < 60 {
+        Message::new("%d s").arg(seconds)
+    } else {
+        Message::new("%d min").arg(seconds / 60)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::prefs::key;
     use crate::prefs::Prefs;
+    #[cfg(unix)]
+    use crate::testkit::Kept;
     use crate::testkit::{temp_dir, Said};
 
     fn queue(dir: &Path) -> Arc<DownloadQueue> {
@@ -916,27 +974,32 @@ mod tests {
         std::fs::write(&tool, format!("#!/bin/sh\nOUT='{}'\n{script}", videos.display())).unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut start = crate::prefs::Props::new();
-        start.insert("videosDir".into(), videos.to_string_lossy().into_owned());
-        start.insert("retryDelaySec".into(), "10".into());
+        start.insert(key::VIDEOS_DIR.into(), videos.to_string_lossy().into_owned());
+        start.insert(key::RETRY_DELAY_SEC.into(), "10".into());
         let prefs = Arc::new(Prefs::memory(start));
         let cookies = Arc::new(CookieFiles::new(prefs.clone(), dir.join("Downloads")));
         let said = Arc::new(Said::default());
         let q = DownloadQueue::new(dir, prefs, cookies, said.clone());
-        q.set_tools(ToolSetup::new(said.clone(), q.clone()));
+        q.set_tools(ToolSetup::with_store(said.clone(), q.clone(), Box::new(Kept::default())));
         q.use_tools(toolsetup::Located { yt_dlp: Some(tool.to_string_lossy().into_owned()), ..Default::default() });
         q.start();
         (q, said)
     }
 
     #[cfg(unix)]
-    fn wait_for(j: &JobRef, status: Status) {
+    fn wait_until(what: &str, f: impl Fn() -> bool) {
         for _ in 0..500 {
-            if j.status() == status {
+            if f() {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("{} never became {status:?}: {:?} {}", j.link.key, j.status(), j.output_text());
+        panic!("timed out waiting for {what}");
+    }
+
+    #[cfg(unix)]
+    fn wait_for(j: &JobRef, status: Status) {
+        wait_until(&format!("{} to become {status:?}: {}", j.link.key, j.output_text()), || j.status() == status);
     }
 
     #[cfg(unix)]
@@ -965,7 +1028,7 @@ echo "$f"
         );
         assert_eq!(s.files, [dir.join("Videos").join("clip.mp4").to_string_lossy()]);
         assert_eq!(s.bytes, 5);
-        assert!(q.is_done("yt:ok") && !q.is_queued("yt:ok"));
+        assert!(q.was_downloaded("yt:ok") && !q.is_queued("yt:ok"));
         assert!(std::fs::read_to_string(dir.join("downloaded.txt")).unwrap().contains("yt:ok"));
         assert!(!said.any("notify"), "success never notifies");
         assert_eq!(q.pending_count(), 0);
@@ -974,7 +1037,7 @@ echo "$f"
         q.delete_files(&j);
         assert!(!dir.join("Videos").join("clip.mp4").exists());
         q.check_files();
-        assert!(j.state().missing);
+        wait_until("the check to see it gone", || j.state().missing);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1006,11 +1069,57 @@ echo "$f"
         q.add(link("b"), None);
         std::thread::sleep(Duration::from_millis(100));
         assert!(q.queue_snapshot().iter().all(|j| j.status() == Status::QUEUED), "paused: nothing starts");
-        assert!(QueueHost::is_paused(&*q) && !q.downloading());
+        assert!(q.is_paused() && !q.downloading());
         q.cancel_all();
         assert!(q.queue_snapshot().is_empty());
         assert!(q.finished_snapshot().iter().all(|j| j.status() == Status::CANCELLED));
         q.set_paused(false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A download whose tool is gone installs it from the worker itself: the install must not wait for that
+    /// download to end (it waited for itself, forever, and the queue stopped).
+    #[cfg(unix)]
+    #[test]
+    fn an_install_from_the_worker_does_not_wait_for_itself() {
+        let dir = temp("install-from-worker");
+        let q = queue(&dir);
+        let tools = ToolSetup::with_store(Arc::new(Said::default()), q.clone(), Box::new(Kept::default()));
+        q.add(link("a"), None);
+        let _job = q.take_next(); // the worker's job, before its tool runs: where download() installs
+        assert!(q.downloading() && !Gate::fetching(&*q));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(tools.run_install(&crate::proc::strings(&["sh", "-c", "exit 0"]), "nothing"));
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(true), "the install waited for its own caller");
+        assert!(!q.tools_busy(), "the queue goes on");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// "fetching" (what an install waits for) is true exactly while the tool runs.
+    #[cfg(unix)]
+    #[test]
+    fn fetching_is_while_the_tool_runs() {
+        let dir = temp("worker-fetching");
+        let (q, _) = working_queue(&dir, "sleep 5\n");
+        q.add(link("slow"), None);
+        let j = q.queue_snapshot()[0].clone();
+        wait_until("the tool to run", || Gate::fetching(&*q));
+        assert!(q.running().active);
+        q.cancel(&j);
+        wait_for(&j, Status::CANCELLED);
+        wait_until("the tool to stop", || !Gate::fetching(&*q));
+
+        // held for an install: nothing starts, and a waiting job can still be cancelled
+        Gate::hold(&*q, true);
+        q.add(link("held"), None);
+        let held = q.queue_snapshot().into_iter().find(|j| j.link.key == "yt:held").unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(held.status(), Status::QUEUED, "nothing starts while tools are replaced");
+        q.cancel(&held);
+        assert_eq!(held.status(), Status::CANCELLED);
+        Gate::hold(&*q, false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

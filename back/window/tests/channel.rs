@@ -5,10 +5,11 @@
 use instatray::backlink::{Back, BackLink};
 use instatray::channel::{self, Handoff};
 use instatray::cookiefiles::CookieFiles;
-use instatray::hosts::QueueHost;
+use instatray::hosts::QueueStatus;
 use instatray::intake::LinkIntake;
 use instatray::job::{Job, Status};
 use instatray::jobfiles::JobFiles;
+use instatray::message::Message;
 use instatray::ops::Event;
 use instatray::prefs::Prefs;
 use instatray::query::Request;
@@ -18,6 +19,7 @@ use instatray::thumbs::Thumbs;
 use instatray::toolsetup::ToolSetup;
 use instatray::tray::Ui;
 use instatray_engine::{Link, Quality, Site};
+use instatray_shared::prefs::key;
 use instatray_window::remote::{Remote, Task};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -29,7 +31,7 @@ use std::time::Duration;
 struct Quiet;
 
 impl Ui for Quiet {
-    fn status(&self, _: &str, _: &[String]) {}
+    fn status(&self, _: &Message) {}
     fn status_idle(&self) {}
     fn notify(&self, _: &str, _: &str) {}
     fn refresh(&self) {}
@@ -95,7 +97,7 @@ fn world_with(name: &str, earlier: &[&instatray::job::JobRef]) -> World {
     std::fs::write(dir.join("downloaded.txt"), "tt:3\n").unwrap();
 
     let mut start = instatray_shared::prefs::Props::new();
-    start.insert("videosDir".into(), dir.join("Videos").to_string_lossy().into_owned());
+    start.insert(key::VIDEOS_DIR.into(), dir.join("Videos").to_string_lossy().into_owned());
     let prefs = Arc::new(Prefs::memory(start));
     let cookies = Arc::new(CookieFiles::new(prefs.clone(), dir.join("Downloads")));
     let ui: Arc<dyn Ui> = Arc::new(Quiet);
@@ -147,7 +149,7 @@ fn key_status(r: &Remote, key: &str) -> Option<Status> {
 }
 
 fn id_of(r: &Remote, key: &str) -> u64 {
-    r.with_mirror(|m| m.by_key(key).map(|j| j.id)).expect(key)
+    r.id_by_key(key).expect(key)
 }
 
 #[test]

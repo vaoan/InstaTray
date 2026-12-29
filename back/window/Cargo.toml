@@ -11,7 +11,7 @@ instatray-shared.workspace = true
 instatray-engine.workspace = true
 instatray-icon.workspace = true
 serde_json.workspace = true
-slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "unstable-winit-030", "accessibility"] }
+slint = { workspace = true, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "unstable-winit-030", "accessibility"] }
 # (unstable-winit-030: the winit Slint runs on, for the macOS activation policy (no Dock icon) and raising the window;
 # accessibility: AccessKit, so VoiceOver / Narrator read the window. Its tree is built only once a screen reader asks)
 # the --preview PNGs: the version Slint already builds
@@ -30,10 +30,10 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphic
 instatray.workspace = true
 regex.workspace = true
 # Slint's headless testing platform (same release as slint): the UI tests drive the real windows with no screen
-i-slint-backend-testing = "=1.19.1"
+i-slint-backend-testing.workspace = true
 
 [build-dependencies]
-slint-build = "1.19"
+slint-build.workspace = true
 
 [lints]
 workspace = true

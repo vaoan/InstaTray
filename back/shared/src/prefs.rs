@@ -98,29 +98,14 @@ impl Store for Memory {
     fn save(&self, _key: &str, _value: Option<&str>) {}
 }
 
-/// Ajustes → Apariencia → Tema (painted by the front; kept here because the back owns the choices).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Appearance {
-    System,
-    Light,
-    Dark,
-}
-
-impl Appearance {
-    pub fn name(self) -> &'static str {
-        match self {
-            Appearance::System => "system",
-            Appearance::Light => "light",
-            Appearance::Dark => "dark",
-        }
-    }
-
-    pub fn parse(s: &str) -> Appearance {
-        match s.to_ascii_lowercase().as_str() {
-            "light" => Appearance::Light,
-            "dark" => Appearance::Dark,
-            _ => Appearance::System,
-        }
+channel_enum! {
+    /// Ajustes → Apariencia → Tema (painted by the front; kept here because the back owns the choices).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+    pub enum Appearance {
+        #[default]
+        System = "system",
+        Light = "light",
+        Dark = "dark",
     }
 }
 
@@ -180,7 +165,10 @@ pub struct Prefs {
 }
 
 /// Most automatic retries of a failed download (Ajustes offers 0–5).
-pub const MAX_RETRIES: u32 = 5;
+pub const RETRIES_CAP: u32 = 5;
+/// Automatic retries of a failed download, and the first wait before one, until Ajustes says otherwise.
+const DEFAULT_RETRIES: u32 = 2;
+const DEFAULT_RETRY_DELAY_SEC: u32 = 30;
 
 /// The choices in `p`, the defaults for what it lacks (the one place the defaults are written; the window reads its
 /// copy of the back's choices with it too).
@@ -213,15 +201,15 @@ pub fn read(p: &Props) -> Values {
         embeds: flag(key::EMBEDS, false),
         fast: flag(key::FAST, true),
         details_open: flag(key::DETAILS, false),
-        max_retries: number(key::MAX_RETRIES, 2).min(MAX_RETRIES),
-        retry_delay_sec: number(key::RETRY_DELAY_SEC, 30),
+        max_retries: number(key::MAX_RETRIES, DEFAULT_RETRIES).min(RETRIES_CAP),
+        retry_delay_sec: number(key::RETRY_DELAY_SEC, DEFAULT_RETRY_DELAY_SEC),
         videos_dir: value::path(get(key::VIDEOS_DIR)).unwrap_or_else(crate::paths::default_videos_dir),
         quality: Quality::parse(text(key::QUALITY)),
         site_qualities,
         sites_off,
         chosen_cookies,
-        language: lang::Choice::parse(text(key::LANGUAGE)),
-        appearance: Appearance::parse(text(key::APPEARANCE)),
+        language: lang::Choice::parse(text(key::LANGUAGE)).unwrap_or_default(),
+        appearance: Appearance::parse(text(key::APPEARANCE)).unwrap_or_default(),
         thumbnails: Thumbnails::parse(text(key::THUMBNAILS)).unwrap_or_default(),
         // off by default (2026-12-26): the hidden front cost ~45 MB at rest; the user chose memory
         front_at_start: flag(key::FRONT_AT_START, false),
@@ -232,7 +220,7 @@ pub fn read(p: &Props) -> Values {
 impl Prefs {
     pub fn new(store: Box<dyn Store>) -> Prefs {
         let mut saved = store.load();
-        saved.remove(key::WATCHING); // every start watches
+        saved.retain(|k, _| is_saved(k)); // every start watches
         let v = read(&saved);
         Prefs { store, v: RwLock::new(v), listeners: Mutex::new(Vec::new()) }
     }
@@ -255,19 +243,6 @@ impl Prefs {
         f(&self.v.read().unwrap())
     }
 
-    /// Changes the value, saves the key (None: removes it) and tells the listeners.
-    fn change(&self, key: &str, saved: Option<&str>, f: impl FnOnce(&mut Values)) {
-        f(&mut self.v.write().unwrap());
-        self.store.save(key, saved);
-        self.tell(key);
-    }
-
-    /// Changes a session-only value (not saved) and tells the listeners.
-    fn change_unsaved(&self, key: &str, f: impl FnOnce(&mut Values)) {
-        f(&mut self.v.write().unwrap());
-        self.tell(key);
-    }
-
     fn tell(&self, key: &str) {
         let ls: Vec<Arc<Listener>> = self.listeners.lock().unwrap().clone();
         for l in ls {
@@ -282,7 +257,7 @@ impl Prefs {
     }
 
     pub fn set_watching(&self, on: bool) {
-        self.change_unsaved(key::WATCHING, |v| v.watching = on);
+        self.apply(key::WATCHING, Some(&on.to_string()));
     }
 
     pub fn notifications(&self) -> bool {
@@ -290,7 +265,7 @@ impl Prefs {
     }
 
     pub fn set_notifications(&self, on: bool) {
-        self.change(key::NOTIFICATIONS, Some(&on.to_string()), |v| v.notifications = on);
+        self.apply(key::NOTIFICATIONS, Some(&on.to_string()));
     }
 
     pub fn subfolders(&self) -> bool {
@@ -298,7 +273,7 @@ impl Prefs {
     }
 
     pub fn set_subfolders(&self, on: bool) {
-        self.change(key::SUBFOLDERS, Some(&on.to_string()), |v| v.subfolders = on);
+        self.apply(key::SUBFOLDERS, Some(&on.to_string()));
     }
 
     pub fn embeds(&self) -> bool {
@@ -306,7 +281,7 @@ impl Prefs {
     }
 
     pub fn set_embeds(&self, on: bool) {
-        self.change(key::EMBEDS, Some(&on.to_string()), |v| v.embeds = on);
+        self.apply(key::EMBEDS, Some(&on.to_string()));
     }
 
     pub fn fast(&self) -> bool {
@@ -314,7 +289,7 @@ impl Prefs {
     }
 
     pub fn set_fast(&self, on: bool) {
-        self.change(key::FAST, Some(&on.to_string()), |v| v.fast = on);
+        self.apply(key::FAST, Some(&on.to_string()));
     }
 
     pub fn details_open(&self) -> bool {
@@ -322,7 +297,7 @@ impl Prefs {
     }
 
     pub fn set_details_open(&self, open: bool) {
-        self.change(key::DETAILS, Some(&open.to_string()), |v| v.details_open = open);
+        self.apply(key::DETAILS, Some(&open.to_string()));
     }
 
     // ------------------------------------------------------------ retries
@@ -331,10 +306,9 @@ impl Prefs {
         self.get(|v| v.max_retries)
     }
 
-    /// At most `MAX_RETRIES`.
+    /// At most [`RETRIES_CAP`].
     pub fn set_max_retries(&self, n: u32) {
-        let n = n.min(MAX_RETRIES);
-        self.change(key::MAX_RETRIES, Some(&n.to_string()), |v| v.max_retries = n);
+        self.apply(key::MAX_RETRIES, Some(&n.to_string()));
     }
 
     pub fn retry_delay_sec(&self) -> u32 {
@@ -342,7 +316,7 @@ impl Prefs {
     }
 
     pub fn set_retry_delay_sec(&self, sec: u32) {
-        self.change(key::RETRY_DELAY_SEC, Some(&sec.to_string()), |v| v.retry_delay_sec = sec);
+        self.apply(key::RETRY_DELAY_SEC, Some(&sec.to_string()));
     }
 
     // ------------------------------------------------------------ quality
@@ -352,7 +326,7 @@ impl Prefs {
     }
 
     pub fn set_quality(&self, q: Quality) {
-        self.change(key::QUALITY, Some(q.name()), |v| v.quality = q);
+        self.apply(key::QUALITY, Some(q.name()));
     }
 
     /// The site's own cap, None when it follows the general one.
@@ -362,14 +336,7 @@ impl Prefs {
 
     /// q None: back to the general one.
     pub fn set_site_quality(&self, site: Site, q: Option<Quality>) {
-        self.change(&key::of(key::QUALITY, site), q.map(|q| q.name()), |v| match q {
-            Some(q) => {
-                v.site_qualities.insert(site, q);
-            }
-            None => {
-                v.site_qualities.remove(&site);
-            }
-        });
+        self.apply(&key::of(key::QUALITY, site), q.map(|q| q.name()));
     }
 
     // ------------------------------------------------------------ folder
@@ -379,8 +346,7 @@ impl Prefs {
     }
 
     pub fn set_videos_dir(&self, chosen: &Path) {
-        let s = chosen.to_string_lossy().into_owned();
-        self.change(key::VIDEOS_DIR, Some(&s), |v| v.videos_dir = chosen.to_path_buf());
+        self.apply(key::VIDEOS_DIR, Some(&chosen.to_string_lossy()));
     }
 
     // ------------------------------------------------------------ sites and their cookies
@@ -391,14 +357,7 @@ impl Prefs {
 
     /// Off: the clipboard watcher ignores the site's links (with or without cookies); the window field still works.
     pub fn set_site_on(&self, site: Site, on: bool) {
-        let saved = if on { None } else { Some(value::OFF) };
-        self.change(&key::of(key::SITE, site), saved, |v| {
-            if on {
-                v.sites_off.remove(&site);
-            } else {
-                v.sites_off.insert(site);
-            }
-        });
+        self.apply(&key::of(key::SITE, site), (!on).then_some(value::OFF));
     }
 
     /// The cookie file picked for the site, or None: then the one in Downloads is used.
@@ -409,14 +368,7 @@ impl Prefs {
     /// file None: forgets the choice.
     pub fn set_chosen_cookies(&self, site: Site, file: Option<&Path>) {
         let saved = file.map(|f| f.to_string_lossy().into_owned());
-        self.change(&key::of(key::COOKIES, site), saved.as_deref(), |v| match file {
-            Some(f) => {
-                v.chosen_cookies.insert(site, f.to_path_buf());
-            }
-            None => {
-                v.chosen_cookies.remove(&site);
-            }
-        });
+        self.apply(&key::of(key::COOKIES, site), saved.as_deref());
     }
 
     // ------------------------------------------------------------ look
@@ -427,7 +379,7 @@ impl Prefs {
 
     /// Saves the choice; each side applies it itself (the back's listener, the window's `look`).
     pub fn set_language(&self, choice: lang::Choice) {
-        self.change(key::LANGUAGE, Some(choice.name()), |v| v.language = choice);
+        self.apply(key::LANGUAGE, Some(choice.name()));
     }
 
     pub fn appearance(&self) -> Appearance {
@@ -435,7 +387,7 @@ impl Prefs {
     }
 
     pub fn set_appearance(&self, mode: Appearance) {
-        self.change(key::APPEARANCE, Some(mode.name()), |v| v.appearance = mode);
+        self.apply(key::APPEARANCE, Some(mode.name()));
     }
 
     pub fn thumbnails(&self) -> Thumbnails {
@@ -443,7 +395,7 @@ impl Prefs {
     }
 
     pub fn set_thumbnails(&self, t: Thumbnails) {
-        self.change(key::THUMBNAILS, Some(t.name()), |v| v.thumbnails = t);
+        self.apply(key::THUMBNAILS, Some(t.name()));
     }
 
     // ------------------------------------------------------------ the front (PROTOCOL.md: "prefs" and "set")
@@ -453,7 +405,7 @@ impl Prefs {
     }
 
     pub fn set_front_at_start(&self, on: bool) {
-        self.change(key::FRONT_AT_START, Some(&on.to_string()), |v| v.front_at_start = on);
+        self.apply(key::FRONT_AT_START, Some(&on.to_string()));
     }
 
     pub fn sort(&self) -> Sort {
@@ -461,7 +413,7 @@ impl Prefs {
     }
 
     pub fn set_sort(&self, s: Sort) {
-        self.change(key::SORT, Some(s.name()), |v| v.sort = s);
+        self.apply(key::SORT, Some(s.name()));
     }
 
     /// Every choice as settings.properties writes it ("watching" too, which is not saved).
@@ -469,9 +421,10 @@ impl Prefs {
         props_of(&self.v.read().unwrap())
     }
 
-    /// A choice in settings.properties form (the front's "set"; value None or blank = back to the default): read
-    /// as the file is read (`read`: a value it can't read is the default), saved in the form it reads back as and
-    /// told to the listeners, as the setters do. Unknown keys and values that change nothing are ignored.
+    /// A choice in settings.properties form (the front's "set", and every setter's; value None or blank = back to
+    /// the default): read as the file is read (`read`: a value it can't read is the default), saved in the form it
+    /// reads back as and told to the listeners. Unknown keys and values that change nothing are ignored (no save,
+    /// no "set" sent).
     pub fn apply(&self, k: &str, value: Option<&str>) {
         let value = value.filter(|t| !t.trim().is_empty());
         let saved = {
@@ -491,11 +444,16 @@ impl Prefs {
             // removed (the default from now on), else as read back
             value.and(after)
         };
-        if k != key::WATCHING {
+        if is_saved(k) {
             self.store.save(k, saved.as_deref());
         }
         self.tell(k);
     }
+}
+
+/// Whether a choice is kept in settings.properties: all but "watching" (every start watches).
+fn is_saved(k: &str) -> bool {
+    k != key::WATCHING
 }
 
 /// The values in settings.properties form ("watching" too).
@@ -595,10 +553,10 @@ mod tests {
         assert_eq!(again.insert("watching".into(), "false".into()).as_deref(), Some("true"));
         assert_eq!(again, snap);
         p.set_max_retries(9);
-        assert_eq!(p.max_retries(), MAX_RETRIES);
+        assert_eq!(p.max_retries(), RETRIES_CAP);
         let mut many = Props::new();
         many.insert("maxRetries".into(), "9".into());
-        assert_eq!(read(&many).max_retries, MAX_RETRIES);
+        assert_eq!(read(&many).max_retries, RETRIES_CAP);
         // replace: every value at once, nothing saved or told
         let before = rec.0.lock().unwrap().len();
         p.replace(read(&Props::new()));
@@ -658,7 +616,7 @@ mod tests {
         p.apply("maxRetries", Some("x"));
         assert_eq!(p.max_retries(), 2);
         p.apply("maxRetries", Some("9"));
-        assert_eq!(p.max_retries(), MAX_RETRIES);
+        assert_eq!(p.max_retries(), RETRIES_CAP);
         // the rows' pictures: on unless chosen otherwise
         assert_eq!(p.thumbnails(), Thumbnails::On);
         p.apply("thumbnails", Some("both"));

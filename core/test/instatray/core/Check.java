@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Comparator;
 import java.util.Objects;
 import java.util.stream.Stream;
@@ -39,6 +40,14 @@ final class Check {
      * tests that need it call {@link #skip} there instead of failing for the wrong reason.
      */
     static final boolean POSIX = FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
+
+    /** An executable shell script standing in for a tool ({@link #POSIX} systems only). */
+    static Path script(Path dir, String name, String body) throws IOException {
+        Path p = dir.resolve(name);
+        Files.writeString(p, "#!/bin/sh\n" + body);
+        Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwx------"));
+        return p;
+    }
 
     /** A test that cannot run on this system: said out loud, never counted as passed or failed. */
     static void skip(String name, String why) {

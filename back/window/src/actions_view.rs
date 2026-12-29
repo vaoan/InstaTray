@@ -1,7 +1,7 @@
 //! What Acciones says about a download (its pure half): the file line, the three qualities,
 //! why "Volver a bajar" is or isn't offered, and the sound's line. Tested; actions.rs only shows them.
 
-use crate::view::{height_text, quality_text};
+use crate::words::{checking, height_text, quality_text};
 use instatray_engine::Site;
 use instatray_shared::lang::{self, t};
 use instatray_shared::names;
@@ -40,7 +40,7 @@ pub struct FileView {
 pub fn file_view(i: Option<&Inspection>, finished: bool) -> FileView {
     let mut v = FileView { state: String::new(), path: String::new(), tip: String::new(), gone: false };
     match i {
-        None => v.state = t("Revisando…"),
+        None => v.state = checking(),
         Some(Inspection { file: None, .. }) => {
             v.state = if finished { t("No dejó ningún archivo") } else { t("Todavía no se ha bajado") };
         }
@@ -85,7 +85,7 @@ pub fn quality_view(i: Option<&Inspection>, site: Site) -> QualityView {
         } else {
             t("La general (esta red no tiene una propia).")
         },
-        planned: if i.asking() { t("Revisando…") } else { height_text(i.planned_height) },
+        planned: if i.asking() { checking() } else { height_text(i.planned_height) },
     }
 }
 
@@ -94,7 +94,7 @@ pub fn redownload_reason(i: Option<&Inspection>, finished: bool) -> String {
     if !finished {
         return t("Todavía no ha terminado de bajar.");
     }
-    let Some(i) = i else { return t("Revisando…") };
+    let Some(i) = i else { return checking() };
     if i.original {
         return t("Esta red siempre baja el archivo original.");
     }
@@ -112,6 +112,15 @@ pub fn redownload_reason(i: Option<&Inspection>, finished: bool) -> String {
         return t("Revisando qué ofrece el sitio…");
     }
     t("El archivo ya tiene la calidad de Ajustes.")
+}
+
+/// "Delete the file and download it again?" naming it (`file_name`); asked with No by default.
+pub fn redownload_question(file_name: &str) -> crate::Question {
+    crate::view::question(
+        t("¿Borrar el archivo y volver a bajarlo?"),
+        file_name,
+        t("Se borra para siempre (no va a la Papelera) y se baja otra vez con la calidad de Ajustes."),
+    )
 }
 
 /// The grey line under "Extraer sonido": what it does, then what it did.
@@ -168,7 +177,7 @@ mod tests {
     #[test]
     fn file_and_reasons() {
         let _l = crate::LANG.lock().unwrap();
-        lang::force(false);
+        crate::look::set_english(false);
         assert_eq!(file_view(None, true).state, "Revisando…");
         let none = Inspection { file: None, ..ins(false, 0, Quality::P720, 0, false) };
         assert_eq!(file_view(Some(&none), true).state, "No dejó ningún archivo");
@@ -222,7 +231,7 @@ mod tests {
     #[test]
     fn qualities() {
         let _l = crate::LANG.lock().unwrap();
-        lang::force(false);
+        crate::look::set_english(false);
         let q = quality_view(None, Site::TWITCH);
         assert_eq!((q.file.as_str(), q.setting.as_str(), q.planned.as_str()), ("…", "…", "…"));
         let q = quality_view(Some(&ins(true, 1080, Quality::P720, 720, false)), Site::TWITCH);
@@ -242,7 +251,7 @@ mod tests {
     #[test]
     fn sound() {
         let _l = crate::LANG.lock().unwrap();
-        lang::force(false);
+        crate::look::set_english(false);
         assert!(sound_text(None).starts_with("Guarda solo el sonido"));
         let saved = |encoder: &str, tried| AudioResult {
             outcome: AudioOutcome::SAVED,

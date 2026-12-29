@@ -1,8 +1,12 @@
 // InstaTrayBar: the menu-bar item, drawn natively so it is as narrow as Apple's own: the icon plus macOS's own item
-// spacing, no margin of ours. The back (back/app, Rust) starts it and drives it through stdin, one tab-separated command per line:
-//   icon <base64 png> [template]   44×44 px, shown at 22×22 pt (2x); template = macOS tints it to suit the bar
+// spacing, no margin of ours. The back (back/app, Rust) starts it and drives it through stdin, one tab-separated
+// command per line:
+//   icon <base64 png> [template]   44×44 px (instatray_icon::TRAY_PX), shown at 22×22 pt (2x); template = macOS
+//                         tints it to suit the bar
 //   tip <text>            tooltip
-//   menu <n>              followed by n lines, each "item <tag> <enabled 0|1> <checked -1|0|1> <label>" or "sep"
+//   menu <n>              followed by n lines, each "item <tag> <enabled 0|1> <checked -1|0|1> <label>" or "sep";
+//                         checked: 1 = a check mark, 0 = a switch that is off, -1 = no switch (0 and -1 look the same:
+//                         no mark)
 //   open                  opens the menu as a click would, or closes it if it is open (for tests)
 //   read                  answers "clipboard <base64 text> <base64 html>" (the pasteboard's plain text and the HTML of
 //                         a rich copy, each "" when absent)
@@ -19,6 +23,7 @@ func say(_ line: String) {
 }
 
 final class Bar: NSObject, NSMenuDelegate {
+    /// The icon's size in points: the back's PNGs are instatray_icon::TRAY_PX (44) pixels, drawn at 2x.
     static let size: CGFloat = 22
     /// Variable length: macOS sizes the item to the image and centres it (a fixed length left it off-centre).
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -39,7 +44,9 @@ final class Bar: NSObject, NSMenuDelegate {
         let parts = line.components(separatedBy: "\t")
         switch parts[0] {
         case "icon":
-            guard parts.count > 1, let data = Data(base64Encoded: parts[1]), let image = NSImage(data: data) else { return }
+            guard parts.count > 1, let data = Data(base64Encoded: parts[1]), let image = NSImage(data: data) else {
+                return
+            }
             image.size = NSSize(width: Bar.size, height: Bar.size)
             image.isTemplate = parts.count > 2 && parts[2] == "template"
             item.button?.image = image
@@ -51,7 +58,8 @@ final class Bar: NSObject, NSMenuDelegate {
             let html = pb.string(forType: .html) ?? ""
             say("clipboard\t\(Data(text.utf8).base64EncodedString())\t\(Data(html.utf8).base64EncodedString())")
         case "copy":
-            guard parts.count > 1, let data = Data(base64Encoded: parts[1]), let text = String(data: data, encoding: .utf8) else { return }
+            guard parts.count > 1, let data = Data(base64Encoded: parts[1]),
+                  let text = String(data: data, encoding: .utf8) else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         case "tip":
@@ -76,14 +84,15 @@ final class Bar: NSObject, NSMenuDelegate {
         if !sameShape {
             menu.removeAllItems()
             for p in incoming {
-                menu.addItem(p[0] == "sep" ? .separator() : NSMenuItem(title: "", action: #selector(pick(_:)), keyEquivalent: ""))
+                menu.addItem(p[0] == "sep"
+                    ? .separator() : NSMenuItem(title: "", action: #selector(pick(_:)), keyEquivalent: ""))
             }
         }
         for (mi, p) in zip(menu.items, incoming) where p[0] == "item" && p.count >= 5 {
             mi.target = self
             mi.tag = Int(p[1]) ?? -1
             mi.isEnabled = p[2] == "1"
-            mi.state = p[3] == "1" ? .on : .off
+            mi.state = p[3] == "1" ? .on : .off // "0" and "-1" (no switch) both show no mark
             mi.title = p[4]
         }
         expected = 0
@@ -112,12 +121,17 @@ let clipTimer = Timer(timeInterval: 1.0, repeats: true) { _ in
 }
 clipTimer.tolerance = 0.3 // lets macOS group the wakeup with others
 RunLoop.main.add(clipTimer, forMode: .common)
+/// Runs `work` on the main thread. Not DispatchQueue.main: it waits while the menu is open; these modes also run
+/// during menu tracking.
+func onMain(_ work: @escaping () -> Void) {
+    RunLoop.main.perform(inModes: [.common, .eventTracking], block: work)
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+}
+
 Thread {
     while let line = readLine() {
-        // not DispatchQueue.main: it waits while the menu is open; these modes also run during menu tracking
-        RunLoop.main.perform(inModes: [.common, .eventTracking]) { bar.handle(line) }
-        CFRunLoopWakeUp(CFRunLoopGetMain())
+        onMain { bar.handle(line) }
     }
-    DispatchQueue.main.async { exit(0) }
+    onMain { exit(0) } // stdin closed: the app quit or died (also with the menu open)
 }.start()
 app.run()

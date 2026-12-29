@@ -1,6 +1,6 @@
-// The layout of Ajustes and Acciones, after macOS System Settings: a grey caps header over a rounded
-// card per section, one row per option (title + grey help on the left, the control on the right), pages that
-// scroll with the thin glass bar, and the tabs as pills.
+// The layout of Ajustes and Acciones, after macOS System Settings: a bold header over a rounded card per section,
+// one row per option (title + grey help on the left, the control on the right), pages that scroll with the thin
+// glass bar, and the tabs as pills.
 
 import { Theme, Glass, Fonts, Grid } from "theme.slint";
 import { Glyph, GlyphKind } from "glyph.slint";
@@ -143,7 +143,7 @@ export component Option inherits Rectangle {
                 }
             }
 
-            if help != "": help-text := Text {
+            if help != "": Text {
                 text: help;
                 font-size: Fonts.help;
                 color: Theme.c.secondary;
@@ -209,7 +209,7 @@ export component OptionButton inherits Option {
     callback clicked;
 
     PillButton {
-        description: root.title;
+        description: root.help != "" ? root.title + ". " + root.help : root.title;
         width: max(self.preferred-width, root.control-w);
         text: root.text;
         glyph: root.glyph;
@@ -235,7 +235,8 @@ export component Tab inherits PillButton {
     in property <bool> on;
     primary: on;
     tab-stop: false;
-    width: self.preferred-width + 8px;
+    pad-x: 18px;
+    width: self.preferred-width;
     height: Grid.control-h;
     accessible-role: tab;
     accessible-label: self.text;
@@ -261,7 +262,7 @@ export component FormPage inherits Rectangle {
             y: 0;
             width: scroll.content-width;
             height: self.preferred-height;
-            padding-bottom: 20px;
+            padding-bottom: Form.side;
             @children
         }
     }

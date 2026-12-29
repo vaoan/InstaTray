@@ -1,12 +1,9 @@
-//! What differs between macOS and Windows: folders, where the download tools live, how to open things.
-//! Everything takes the OS as an argument so both sides are testable on either system; the no-argument
-//! shortcuts use the running OS. (Port of Platform.java.)
-//!
-//! macOS: tools from Homebrew. Windows: Python, ffmpeg and deno from winget; yt-dlp and gallery-dl in the
-//! app's own Python venv (the catch-all probes import their Python packages).
+//! What differs between macOS and Windows: folders, where the download tools live, the commands that open things
+//! or install them. What decides between the systems takes the OS (and the environment) as an argument where it
+//! can, so both sides are testable on either system; the no-argument shortcuts use the running OS. Which tool
+//! comes from where (winget ids, the venv, pip) is toolsetup's.
 
 use crate::proc::strings;
-use crate::toolsetup::{DENO, FFMPEG, GALLERY_DL, YT_DLP};
 use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
@@ -15,6 +12,15 @@ pub use instatray_shared::paths::{home, WINDOWS};
 
 /// The app's name: its folders, the tray's first tooltip, the title of its notifications.
 pub const APP_NAME: &str = "InstaTray";
+/// Windows: the back's program (= windows/common.ps1 `$backExe`).
+pub const BACK_EXE: &str = "InstaTray.exe";
+/// Windows: the installed name of the front's program (= windows/common.ps1 `$windowExe`).
+pub const WINDOW_EXE: &str = "InstaTrayWindow.exe";
+/// Windows: the app's icon next to the programs (= windows/common.ps1 `$iconFile`).
+pub const ICON_FILE: &str = "InstaTray.ico";
+/// Windows: the shortcut in the Startup folder that opens the app at login (= windows/common.ps1's Startup
+/// shortcut).
+pub const STARTUP_LNK: &str = "InstaTray.lnk";
 
 pub fn env_map() -> HashMap<String, String> {
     env::vars().collect()
@@ -42,6 +48,16 @@ pub fn state_dir() -> PathBuf {
 /// Windows: %LOCALAPPDATA% (winget's links and packages, the Python installs).
 fn local_app_data(home: &Path, env: &HashMap<String, String>) -> PathBuf {
     env.get("LOCALAPPDATA").map_or_else(|| home.join("AppData").join("Local"), PathBuf::from)
+}
+
+/// Windows: winget's own folder under %LOCALAPPDATA% (its links and portable packages).
+fn winget_dir(local: &Path) -> PathBuf {
+    local.join("Microsoft").join("WinGet")
+}
+
+/// Windows: winget.exe, an app-execution alias under WindowsApps (a link that ordinary file checks may not see).
+pub fn winget_alias() -> PathBuf {
+    local_app_data(home(), &env_map()).join("Microsoft").join("WindowsApps").join("winget.exe")
 }
 
 /// Windows only: %LOCALAPPDATA%\InstaTray (the tools venv lives in "tools").
@@ -129,7 +145,7 @@ pub fn downloads_dir() -> PathBuf {
 
 /// macOS: the home folders the system guards (TCC): this app may create and delete files there by exact path,
 /// but not list them, nor hand them to a sandboxed player.
-pub const GUARDED_HOME_FOLDERS: [&str; 3] = ["Documents", "Desktop", "Downloads"];
+const GUARDED_HOME_FOLDERS: [&str; 3] = ["Documents", "Desktop", "Downloads"];
 /// Home folders other apps write into too: never searched for leftovers.
 pub const SHARED_HOME_FOLDERS: [&str; 5] =
     [GUARDED_HOME_FOLDERS[0], GUARDED_HOME_FOLDERS[1], GUARDED_HOME_FOLDERS[2], "Movies", "Library"];
@@ -150,7 +166,7 @@ pub fn needs_play_link(windows: bool, home: &Path, file: &Path) -> bool {
 /// name (install.ps1 copies it next to InstaTray.exe), then cargo's; on macOS Contents/MacOS/, as cargo names it.
 pub fn window_exes(dir: &Path, windows: bool) -> Vec<PathBuf> {
     if windows {
-        vec![dir.join("InstaTrayWindow.exe"), dir.join("instatray-window.exe")]
+        vec![dir.join(WINDOW_EXE), dir.join("instatray-window.exe")]
     } else {
         vec![dir.join("instatray-window")]
     }
@@ -170,7 +186,7 @@ pub fn running_under_rosetta() -> bool {
         && crate::proc::run(&strings(&ROSETTA_QUERY), &[]).is_ok_and(|o| o.text.trim() == "1")
 }
 
-/// Homebrew's two homes, Apple Silicon first, then Intel.
+/// Homebrew's two homes, Apple Silicon first, then Intel (the same two as src/common.sh `find_brew`: keep in sync).
 pub const BREW_BIN_DIRS: [&str; 2] = [ARM_BREW_BIN, "/usr/local/bin"];
 const MAC_BIN_DIRS: [&str; 4] = [BREW_BIN_DIRS[0], BREW_BIN_DIRS[1], "/usr/bin", "/bin"];
 
@@ -182,7 +198,7 @@ fn bin_dirs_for(windows: bool, home: &Path, env: &HashMap<String, String>) -> Ve
     }
     let mut dirs = vec![venv_for(true, home, env).unwrap().join("Scripts")];
     let local = local_app_data(home, env);
-    dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
+    dirs.push(winget_dir(&local).join("Links"));
     dirs.push(home.join("scoop").join("shims"));
     let path = env.get("PATH").or_else(|| env.get("Path")).cloned().unwrap_or_default();
     for d in path.split(';') {
@@ -198,7 +214,7 @@ pub fn bin_dirs() -> Vec<PathBuf> {
     let mut dirs = bin_dirs_for(WINDOWS, home(), &env);
     if WINDOWS {
         let local = local_app_data(home(), &env);
-        dirs.extend(winget_package_dirs(&local.join("Microsoft").join("WinGet").join("Packages")));
+        dirs.extend(winget_package_dirs(&winget_dir(&local).join("Packages")));
     }
     dirs
 }
@@ -240,18 +256,36 @@ pub fn path_env(dirs: &[PathBuf], windows: bool) -> String {
     dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect::<Vec<_>>().join(if windows { ";" } else { ":" })
 }
 
-/// Python installs that can create the venv (Windows), newest first. The python.exe under WindowsApps is only a
-/// Microsoft Store shortcut, so it is never used.
+/// The oldest Python that may create the venv (yt-dlp needs 3.10; keep in sync with windows/install.ps1).
+const MIN_PYTHON_MINOR: u32 = 10;
+
+/// Python installs that can create the venv (Windows), newest first: every `Python3NN` folder (3.10 or newer) of
+/// the per-user and the all-users installs. The python.exe under WindowsApps is only a Microsoft Store shortcut,
+/// so it is never used.
 pub fn python_candidates(home: &Path, env: &HashMap<String, String>) -> Vec<PathBuf> {
     let local = local_app_data(home, env);
     let pf = env.get("ProgramFiles").cloned().unwrap_or_else(|| "C:\\Program Files".into());
     let mut found = Vec::new();
     for base in [local.join("Programs").join("Python"), PathBuf::from(pf)] {
-        for minor in (9..=14).rev() {
-            found.push(base.join(format!("Python3{minor}")).join("python.exe"));
-        }
+        let names: Vec<String> = std::fs::read_dir(&base)
+            .map(|entries| entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .unwrap_or_default();
+        found.extend(python_folders(&names).into_iter().map(|n| base.join(n).join("python.exe")));
     }
     found
+}
+
+/// Of a folder's names, the Python installs new enough (`Python312`), newest first.
+fn python_folders(names: &[String]) -> Vec<&str> {
+    let mut found: Vec<(u32, &str)> = names
+        .iter()
+        .filter_map(|n| {
+            let minor: u32 = n.strip_prefix("Python3")?.parse().ok()?;
+            (minor >= MIN_PYTHON_MINOR).then_some((minor, n.as_str()))
+        })
+        .collect();
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
+    found.into_iter().map(|(_, n)| n).collect()
 }
 
 /// The venv's interpreter (Windows): the probes run with it.
@@ -262,7 +296,11 @@ pub fn venv_python(venv: &Path) -> PathBuf {
 // ---------------------------------------------------------------- opening things
 
 /// Shows the file selected in Finder (macOS).
-pub fn reveal_command(file: &str) -> Vec<String> {
+#[cfg_attr(
+    all(windows, not(test)),
+    expect(dead_code, reason = "Windows reveals through ShellExecute; the tests still check it")
+)]
+fn reveal_command(file: &str) -> Vec<String> {
     strings(&["open", "-R", file])
 }
 
@@ -270,7 +308,8 @@ pub fn reveal_command(file: &str) -> Vec<String> {
 /// backslashes only. It has to reach Explorer exactly so: as an argument of a started program Rust quotes all of
 /// it and escapes the quotes inside, which Explorer doesn't understand (it opened Documents instead), so it goes
 /// as `ShellExecute`'s parameters, which are passed on as they are (`reveal`).
-pub fn explorer_select(file: &str) -> String {
+#[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "Windows only; the tests check it everywhere"))]
+fn explorer_select(file: &str) -> String {
     format!("/select,\"{}\"", file.replace('/', "\\"))
 }
 
@@ -425,6 +464,20 @@ pub fn link_count(m: &std::fs::Metadata) -> u64 {
     }
 }
 
+/// Windows: a PowerShell script, passed base64-encoded (UTF-16LE) so no quoting can break it.
+pub fn powershell(script: &str) -> Vec<String> {
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    strings(&[
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-EncodedCommand",
+        &crate::b64::encode(&bytes),
+    ])
+}
+
 /// A visible console running a command and staying open (the Pixiv login), Windows.
 pub fn console_command(title: &str, command: &[&str]) -> Vec<String> {
     let mut cmd = strings(&["cmd.exe", "/c", "start", title, "cmd.exe", "/k"]);
@@ -434,21 +487,6 @@ pub fn console_command(title: &str, command: &[&str]) -> Vec<String> {
 
 // ---------------------------------------------------------------- Windows installs
 
-/// winget package of each tool that winget installs (yt-dlp and gallery-dl go in the venv with pip).
-pub fn winget_id(tool: &str) -> Option<&'static str> {
-    match tool {
-        FFMPEG => Some("Gyan.FFmpeg"),
-        DENO => Some("DenoLand.Deno"),
-        "python" => Some("Python.Python.3.12"),
-        _ => None,
-    }
-}
-
-/// Tools that live in the venv on Windows.
-pub fn in_venv(tool: &str) -> bool {
-    tool == YT_DLP || tool == GALLERY_DL
-}
-
 pub fn winget_install(winget: &str, id: &str) -> Vec<String> {
     winget_cmd(winget, "install", id)
 }
@@ -457,6 +495,7 @@ pub fn winget_upgrade(winget: &str, id: &str) -> Vec<String> {
     winget_cmd(winget, "upgrade", id)
 }
 
+/// The flags are install.ps1's `Winget-Install` (keep in sync with windows/install.ps1).
 fn winget_cmd(winget: &str, verb: &str, id: &str) -> Vec<String> {
     strings(&[
         winget,
@@ -469,26 +508,6 @@ fn winget_cmd(winget: &str, verb: &str, id: &str) -> Vec<String> {
         "--accept-source-agreements",
         "--accept-package-agreements",
     ])
-}
-
-/// yt-dlp is installed as "yt-dlp[default]": the extra brings yt-dlp-ejs, the scripts that solve YouTube's JS
-/// challenges with deno. Without it YouTube offers only storyboards.
-pub fn pip_install(venv: &Path, upgrade: bool, packages: &[&str]) -> Vec<String> {
-    let mut cmd = vec![
-        venv_python(venv).to_string_lossy().into_owned(),
-        "-m".into(),
-        "pip".into(),
-        "install".into(),
-        "--disable-pip-version-check".into(),
-        "--quiet".into(),
-    ];
-    if upgrade {
-        cmd.push("--upgrade".into());
-    }
-    for p in packages {
-        cmd.push(if *p == YT_DLP { format!("{YT_DLP}[default]") } else { p.to_string() });
-    }
-    cmd
 }
 
 #[cfg(test)]
@@ -504,9 +523,9 @@ mod tests {
         let home = Path::new("/Users/me");
         assert_eq!(
             state_dir_for(false, home, &env(&[])),
-            home.join("Library").join("Application Support").join("InstaTray")
+            home.join("Library").join("Application Support").join(APP_NAME)
         );
-        assert_eq!(state_dir_for(true, home, &env(&[("APPDATA", "C:/R")])), PathBuf::from("C:/R").join("InstaTray"));
+        assert_eq!(state_dir_for(true, home, &env(&[("APPDATA", "C:/R")])), PathBuf::from("C:/R").join(APP_NAME));
         assert!(venv_for(false, home, &env(&[])).is_none());
     }
 
@@ -535,8 +554,6 @@ mod tests {
         assert_eq!(open_command("https://a.example/?x=1&y=2"), strings(&["open", "https://a.example/?x=1&y=2"]));
         assert_eq!(exe_names(true, "deno"), strings(&["deno.exe", "deno.cmd", "deno.bat"]));
         assert_eq!(path_env(&[PathBuf::from("a"), PathBuf::from("b")], true), "a;b");
-        let pip = pip_install(Path::new("v"), true, &["yt-dlp", "gallery-dl"]);
-        assert!(pip.contains(&"yt-dlp[default]".to_string()) && pip.contains(&"--upgrade".to_string()));
         assert_eq!(apple_script_text("a\"b\\"), "a\\\"b\\\\");
         assert_eq!(curl(&["-o", "f"])[4..], strings(&["-o", "f"]));
         assert!(install_pkg_as_admin("/t/H\"b.pkg")[2].contains("quoted form of \"/t/H\\\"b.pkg\""));
@@ -562,7 +579,7 @@ mod tests {
         assert!(GUARDED_HOME_FOLDERS.iter().all(|f| SHARED_HOME_FOLDERS.contains(f)));
         let dir = Path::new("/b");
         assert_eq!(window_exes(dir, false), [dir.join("instatray-window")]);
-        assert_eq!(window_exes(dir, true), [dir.join("InstaTrayWindow.exe"), dir.join("instatray-window.exe")]);
+        assert_eq!(window_exes(dir, true), [dir.join(WINDOW_EXE), dir.join("instatray-window.exe")]);
     }
 
     /// Ported from `PlatformTest` (the Java back's tool lookup and installs).
@@ -584,17 +601,20 @@ mod tests {
 
         assert_eq!(exe_names(false, "ffmpeg"), strings(&["ffmpeg"]));
         assert_eq!(path_env(&[PathBuf::from("a"), PathBuf::from("b")], false), "a:b");
-        let home = Path::new("/C/Users/ana");
-        let e = env(&[("LOCALAPPDATA", "/C/Users/ana/AppData/Local"), ("ProgramFiles", "/C/Program Files")]);
-        let pythons = python_candidates(home, &e);
-        assert!(pythons.iter().all(|p| !p.to_string_lossy().contains("WindowsApps")));
-        assert!(pythons[0].to_string_lossy().contains("Python"), "{pythons:?}");
+        // every Python 3.10 or newer, newest first; never the Store shortcut
+        let names = strings(&["Python39", "Python313", "Python310", "Python3x", "Launcher", "Python314"]);
+        assert_eq!(python_folders(&names), ["Python314", "Python313", "Python310"]);
+        let local = crate::testkit::temp_dir("pythons");
+        std::fs::create_dir_all(local.join("Programs").join("Python").join("Python312")).unwrap();
+        std::fs::create_dir_all(local.join("Microsoft").join("WindowsApps")).unwrap();
+        let e = env(&[("LOCALAPPDATA", &local.to_string_lossy()), ("ProgramFiles", "/no/such/folder")]);
+        let pythons = python_candidates(Path::new("/C/Users/ana"), &e);
+        assert_eq!(pythons, [local.join("Programs").join("Python").join("Python312").join("python.exe")]);
+        let _ = std::fs::remove_dir_all(&local);
         let w = winget_install("winget", "Gyan.FFmpeg");
         for flag in ["--silent", "--accept-package-agreements", "--accept-source-agreements", "-e"] {
             assert!(w.contains(&flag.to_string()), "{flag}");
         }
-        assert!(in_venv("yt-dlp") && in_venv("gallery-dl") && winget_id("yt-dlp").is_none());
-        assert!(winget_id("ffmpeg").is_some() && winget_id("deno").is_some());
         assert_eq!(
             console_command("t", &["gdl.exe", "oauth:pixiv"]),
             strings(&["cmd.exe", "/c", "start", "t", "cmd.exe", "/k", "gdl.exe", "oauth:pixiv"])
@@ -608,7 +628,7 @@ mod tests {
             Path::new("C:/Users/me"),
             &env(&[("LOCALAPPDATA", "C:/L"), ("Path", "C:\\x;;\"C:\\y\"")]),
         );
-        assert_eq!(d[0], PathBuf::from("C:/L").join("InstaTray").join("tools").join("Scripts"));
+        assert_eq!(d[0], PathBuf::from("C:/L").join(APP_NAME).join("tools").join("Scripts"));
         assert!(d.contains(&PathBuf::from("C:\\y")));
         assert_eq!(bin_dirs_for(false, Path::new("/"), &env(&[]))[0], PathBuf::from("/opt/homebrew/bin"));
     }

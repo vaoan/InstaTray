@@ -12,12 +12,13 @@ This document is the contract between them. Both are Rust crates that never depe
 the port and the text commands' listener, `main.rs` the text commands), the front is `back/window`,
 `instatray-window`, Rust + Slint (`remote.rs` sends the ops, `mirror.rs` keeps the copy of the state, `front.rs` acts
 on the events). What both read is the `back/shared` crate: `ops.rs` (`Op` and `Event`: every op and event name, never
-spelled as a free string; a test checks `Op` against the table below), `wire.rs` (every shape, its writer `x` next
+spelled as a free string; a test checks `Op` against the table below and `Event` against Lifecycle), `wire.rs` (every shape, its writer `x` next
 to its reader `read_x`, each with a round-trip test: the hello lines, the requests and their fields, the replies,
-the `state` (`wire::State`), the rows, the filter, the notes of a row's output; no field name is spelled elsewhere), `channel.rs` (the port),
-`replies.rs` (the answers' data), `message.rs` (`Message`: a text as data, see Messages), `job.rs` (`Row`: a row
-as it crosses), `query.rs` (`Request`: the filter, and the
-search), `prefs.rs` (the choices, their keys: `prefs::key`), `lang.rs` (the texts). The back sends data, never texts
+the `state` (`wire::State`), the rows, the filter, the notes of a row's output; no field name is spelled elsewhere;
+`wire::Side` names the two ends), `channel.rs` (the port), `replies.rs` (the answers' data), `message.rs`
+(`Message`: a text as data, see Messages), `job.rs` (`Row`: a row as it crosses), `query.rs` (`Request`: the filter,
+and the search), `prefs.rs` (the choices, their keys: `prefs::key`), `lang.rs` (the texts), `names.rs` and `time.rs`
+(site names, paths, sizes and dates, as both word them), `b64.rs` (the thumbnails' PNGs). The back sends data, never texts
 for the window: the window words everything itself. The window's tests (`remote.rs`, against a fake listener) check the front's half,
 `back/window/tests/channel.rs` runs it against the real back;
 `back/app/examples/fake_back.rs` (real channel code, fake hosts; `fake_back 0` prints its port) serves a live
@@ -73,6 +74,8 @@ only needs the front to connect.
 - `author`: who posted the video (yt-dlp's uploader, else channel, creator, uploader id); `""` not known yet (the back
   may still look it up), `"-"` the site doesn't say or it can't be asked (gallery-dl sites).
 - `notBefore`: epoch ms before which a waiting retry won't start (same clock: same machine).
+- In a later `state` a row's fields replace the copy's; an absent or unknown `status` keeps the one it had (a newer
+  back's status), any other absent field is its empty value.
 - `message`: why the row ended as it did, or waits for a retry: a message (see Messages), `""` none.
 
 ## Messages
@@ -83,7 +86,7 @@ re-words it). A message is either
 
 - a string: a Spanish text with no arguments, translated through the shared tables (`lang/en/*.tsv`) if it is a
   whole entry, else shown as it is (a tool's own words); or
-- `{"t":"Falló (%s). Reintento %d/%d en %s","a":[{"t":"No existe, se borró o es privado"},"1","2","30 s"]}`: `t`,
+- `{"t":"Falló (%s). Reintento %d/%d en %s","a":[{"t":"No existe, se borró o es privado"},"1","2",{"t":"%d s","a":["30"]}]}`: `t`,
   the Spanish template (the key of its English line, `%s`/`%d` filled in order, `%%` = `%`), and `a`, its
   arguments, each one
   - a string: plain text (a number, a file name, a tool's words), never translated;
@@ -98,8 +101,8 @@ words them (`Message::text`); `wire::message` / `read_message` write and read th
 | op | request fields | reply |
 |---|---|---|
 | `state` | `filter` (optional): `{"status","text","site","author","sort"}` | see below |
-| `output` | `job` | `{"text"}` the tool output of the row (only asked while Detalles shows it; see "Output") |
-| `submit` | `text` | *async*, handled in the order sent: `{"found":true|false}` (false: no supported link in it) |
+| `output` | `job` | `{"text"}` the tool output of the row (only asked while Detalles shows it; see "Output"); an unknown `job`: `{"text":""}` |
+| `submit` | `text` | *async*, handled in the order sent: `{"found":true|false}` (false: no supported link in it; absent is read as false) |
 | `submitCopied` | — | *async*, in the same order as `submit`: the same with what is on the clipboard (its text, and the page of a rich copy): `{"found":true|false}` (false: nothing to download there; the window then asks for a link) |
 | `acceptNotice`, `dismissNotice` | — | `{}` |
 | `top` | `job` | `{}` moves a waiting row to the top of the queue (next to start) |
@@ -113,7 +116,7 @@ words them (`Message::text`); `wire::message` / `read_message` write and read th
 | `copy` | `text` | `{}` puts it on the clipboard without the watcher downloading it |
 | `checkFiles` | — | `{}` re-checks finished rows' files (→ `missing`, `bytes` in later states) |
 | `thumbnail` | `job` | *async*: `{"png":base64}` the picture of the row's video, a PNG of 128 × 72 (`replies::THUMB_W`/`THUMB_H`: 64 × 36 pt at 2x, cut to fill), the system's own (macOS Quick Look; else ffmpeg's frame), or `""` when there is none (no file, not a video, an unknown `job`). The back makes them one at a time and keeps them in its state folder (`thumbs/`), never in memory; the front asks only while its window shows, for the rows the list shows |
-| `inspect` | `job` | *async multi*: `{"file","exists","fileHeight","setting","ownSetting","plannedHeight","original"}`, first with `plannedHeight` -1 (`Inspection::ASKING`: the site not asked yet), then the site's answer (`"end":true`); an unknown `job` gets only `{"end":true}` |
+| `inspect` | `job` | *async multi*: `{"file","exists","fileHeight","setting","ownSetting","plannedHeight","original"}`, first with `plannedHeight` -1 (`Inspection::ASKING`: the site not asked yet), then the site's answer (`"end":true`); a gallery-dl site (`"original":true`: the site's own files, nothing to ask) gets only the first, with `plannedHeight` 0, then `{"end":true}`; an unknown `job` gets only `{"end":true}` (a reply without `exists` is no inspection) |
 | `extractAudio` | `job` | *async*: `{"outcome":"SAVED|ALREADY_THERE|NO_AUDIO|NO_FFMPEG|NO_FILE|FAILED","file","codec","encoder","tried"}`; an unknown `job` = `NO_FILE` |
 | `findResidue` | — | *async*: `{"files":[paths],"bytes","folderUnreadable"}` |
 | `deleteResidue` | `files` | *async*: `{"count","bytes"}` what was deleted; the back re-checks every path |
@@ -131,7 +134,7 @@ the front logs it.
 `output`'s `text` is the row's tool output, one line each, as the tool printed it (the tool's own words, never
 translated), except two kinds of lines the front words in its own language:
 
-- `FOUND …` (the engine's `fetch::FOUND_PREFIX`, the catch-all's probe: `extractor · format · protocol · resolution ·
+- `FOUND …` (`wire::FOUND_PREFIX` = the engine's `fetch::FOUND_PREFIX`, the catch-all's probe: `extractor · format · protocol · resolution ·
   bytes · url`): "Encontrado por …";
 - `[InstaTray] ` + a message's JSON object (`wire::note`, see Messages): what InstaTray adds (an automatic retry, a
   conversion to mp4). A line with that prefix that isn't JSON (an older one) is shown as it is.
@@ -146,7 +149,9 @@ translated), except two kinds of lines the front words in its own language:
           "cookies.X":"/Users/me/x.txt","videosDir":"/Users/me/Documents/Videos","appearance":"system",
           "thumbnails":"on","language":"system","details":"false","frontAtStart":"false","sort":"NEWEST"},
  "queue":[17,18],"finished":[12,9,4],"jobs":[{…row…}],
- "filtered":{"shown":[18,9],"counts":{"ALL":2,"DOWNLOADING":0,"QUEUED":1,"DONE":1,"FAILED":0}}}
+ "filtered":{"shown":[18,9],"counts":{"ALL":2,"DOWNLOADING":0,"QUEUED":1,"DONE":1,"FAILED":0},
+             "sites":[{"site":"YOUTUBE","count":1},{"site":"TIKTOK","count":1}],
+             "authors":[{"name":"horse dentist","count":1}]}}
 ```
 
 - `queue`: downloading first, then waiting, in order. `finished`: newest first.
@@ -177,7 +182,8 @@ The window's list is decided by the back. The front sends what the user chose wi
     or file name.
 - `site`: a `Site` name, or `""` = all (the window's site menu).
 - `author`: an exact `author`, or `""` = all (the window's author menu).
-- `sort`: `NEWEST`, `OLDEST` (by `created`), `PUBLISHED_NEWEST`, `PUBLISHED_OLDEST` (rows without a date last),
+- `sort`: `NEWEST`, `OLDEST` (by `created`), `PUBLISHED_NEWEST`, `PUBLISHED_OLDEST` (rows without a date, `""` or
+  `"-"` alike, last, newest download first),
   `TITLE` (empty titles last), `SIZE` (largest first). Only finished rows are sorted; unfinished ones stay on top in
   queue order.
 

@@ -218,11 +218,11 @@ fn outcome(
     if exit == 0 && !out.files.is_empty() {
         return FetchResult::new(Outcome::DONE, String::new(), out.files.clone(), out.title.clone());
     }
-    failure(r, exit, out, l)
+    classify_failure(r, exit, out, l)
 }
 
 /// Why the run failed: the tool's words classified, then what only the request and the disk can tell.
-fn failure(r: &Request, exit: i32, out: &FetchOutput, l: &mut dyn Listener) -> FetchResult {
+fn classify_failure(r: &Request, exit: i32, out: &FetchOutput, l: &mut dyn Listener) -> FetchResult {
     let all: Vec<&str> = out.all.iter().map(String::as_str).collect();
     let failed = failure::classify(r.link.site, exit, &out.tail, &all.join("\n"), &out.title);
     // X shows a sensitive post's video only to a logged-in account: to a guest the post has "no video"
@@ -283,17 +283,18 @@ pub fn details_command(r: &Request, tools: &dyn Tools, cookies_copy: Option<&Pat
     commands::details(r, tools, cookies_copy)
 }
 
-/// The author as yt-dlp printed it, or None when it gave none (blank, "NA").
-pub fn author(text: Option<&str>) -> Option<String> {
-    let t = jre::strip(text.unwrap_or(""));
+/// The author as yt-dlp printed it, or None when it gave none (blank, "NA"; Java's null reads as "").
+pub fn author(text: &str) -> Option<String> {
+    let t = jre::strip(text);
     (!t.is_empty() && t != "NA").then(|| t.to_string())
 }
 
 static UPLOAD_DATE: LazyLock<Regex> = LazyLock::new(|| jre::full(r"(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])"));
 
-/// "20261220" when the text is a plausible yt-dlp `upload_date`, else None ("NA", empty, noise; None = Java's null).
-pub fn upload_date(text: Option<&str>) -> Option<String> {
-    let t = jre::strip(text.unwrap_or(""));
+/// "20261220" when the text is a plausible yt-dlp `upload_date`, else None ("NA", empty, noise; Java's null reads as
+/// "").
+pub fn upload_date(text: &str) -> Option<String> {
+    let t = jre::strip(text);
     UPLOAD_DATE.is_match(t).then(|| t.to_string())
 }
 

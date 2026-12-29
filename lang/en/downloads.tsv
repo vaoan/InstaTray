@@ -43,8 +43,6 @@ sin «%s»	without «%s»
 %d de %d	%d of %d
 Nada coincide con la búsqueda.	Nothing matches the search.
 Todas	All
-Descargando	Downloading
-En cola	Queued
 Listas	Done
 Fallidas	Failed
 Cancelar	Cancel
@@ -56,9 +54,6 @@ Reintentar	Retry
 Borrar de la lista	Delete from list
 reintento en %d s	retry in %d s
 en cola (%s)	queued (%s)
-Listo	Done
-Falló	Failed
-Cancelado	Cancelled
 ahora	just now
 hace %d min	%d min ago
 hace %d h	%d h ago
@@ -95,3 +90,12 @@ Filtro	Filter
 Buscando el video…	Looking for the video…
 Baja el enlace copiado; si no hay ninguno, pide uno	Downloads the copied link; if there is none, asks for one
 Ver cookies	See cookies
+Abre %s en tu navegador con tu sesión iniciada, exporta sus cookies a un archivo .txt (por ejemplo con la extensión «Get cookies.txt LOCALLY») y guárdalo en Descargas con «%s» en el nombre. Luego pulsa Reintentar.	Open %s in your browser while signed in, export its cookies to a .txt file (for example with the “Get cookies.txt LOCALLY” extension) and save it in Downloads with “%s” in its name. Then press Retry.
+Se movió o se borró fuera de InstaTray. Reintentar lo baja otra vez.	It was moved or deleted outside InstaTray. Retry downloads it again.
+Reintentar lo intenta de nuevo. Lo que dijo la herramienta está en Detalles, abajo a la derecha.	Retry tries again. What the tool said is in Details, bottom right.
+Abrir Ajustes	Open Settings
+Ocultar este aviso	Hide this alert
+%s (%d descargas)	%s (%d downloads)
+Abre Ajustes y pulsa «Instalar o actualizar» (en Requisitos). Cuando termine, pulsa Reintentar.	Open Settings and press “Install or update” (under Requirements). When it finishes, press Retry.
+Libera espacio en el disco (borra lo que ya no quieras y vacía la Papelera) y pulsa Reintentar.	Free some disk space (delete what you no longer want and empty the Trash), then press Retry.
+Pulsa Reintentar: se abre la Terminal; sigue sus pasos para conectar tu cuenta de Pixiv (solo una vez).	Press Retry: Terminal opens; follow its steps to connect your Pixiv account (only once).

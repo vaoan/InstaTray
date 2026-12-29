@@ -69,8 +69,14 @@ mod tests {
             .collect()
     }
 
+    /// The events PROTOCOL.md's Lifecycle lists: `{"ev":"…"}` in it.
+    fn documented_events() -> BTreeSet<String> {
+        let doc = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../PROTOCOL.md"));
+        doc.split("{\"ev\":\"").skip(1).filter_map(|rest| rest.split('"').next()).map(str::to_string).collect()
+    }
+
     #[test]
-    fn every_op_is_documented_and_every_documented_op_exists() {
+    fn every_op_and_event_is_documented_and_every_documented_one_exists() {
         let ours: BTreeSet<String> = Op::VALUES.iter().map(|o| o.name().to_string()).collect();
         assert_eq!(ours, documented());
         for o in Op::VALUES {
@@ -81,5 +87,7 @@ mod tests {
             assert_eq!(Event::parse(e.name()), Some(e));
         }
         assert_eq!(Event::parse("close"), None);
+        let events: BTreeSet<String> = Event::VALUES.iter().map(|e| e.name().to_string()).collect();
+        assert_eq!(events, documented_events());
     }
 }

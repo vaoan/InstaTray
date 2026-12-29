@@ -335,6 +335,14 @@ Todas las filas llenan las mismas cuatro columnas (⋯, ícono, azul y normal), 
 pareja que termina justo en el borde de la ventana; la que está bajando no
 tiene botón azul. Las dos primeras columnas son solo un ícono (al pasar el mouse dicen qué hacen): **⋯** abre
 *Acciones*; ✕ saca de la cola.
+**Avisos importantes:** cuando una descarga falla por algo que solo tú puedes arreglar (el sitio pide sesión, falta
+una herramienta, el disco está lleno, Pixiv pide conectar la cuenta), arriba de la lista aparece un aviso en rojo
+con lo que pasó, **qué hacer**, paso a paso, y el botón que lo arregla (*Ver cookies*, *Abrir Ajustes* o
+*Reintentar*, que reintenta todas las descargas con ese mismo problema). Si varias descargas tienen el mismo
+problema, se avisa una sola vez. La ✕ lo oculta para esas descargas; si otra falla, vuelve a aparecer. Los fallos
+pasajeros (la red, el sitio) no dan aviso: se reintentan solos y quedan en su fila.
+Además, al pasar el mouse por una fila fallida se ve el motivo completo y qué hacer, y lo mismo aparece en
+*Acciones*.
 Con la lista vacía (filtro *Todas*, sin búsqueda) la ventana dice qué hacer y ofrece **Pegar enlace**, que abre el
 cuadro para pegarlo; con el portapapeles en pausa no dice «cópialo», porque copiar no haría nada. La 🗑 de una descarga terminada va en dos pasos, y cada uno pregunta antes:
 1. Si el video sigue en la carpeta, **borra el archivo** para siempre (no va a la Papelera; Enter = No). La fila
@@ -342,6 +350,8 @@ cuadro para pegarlo; con el portapapeles en pausa no dice «cópialo», porque c
 2. Otro clic en la 🗑 (o en una fallida o cancelada) **la quita de la lista** (Enter = Sí; no borra nada).
 
 **Acciones** (⋯ en cada fila, o clic derecho → *Acciones…*): una ventana con el estilo de Ajustes que muestra
+- **Problema** (solo si la descarga falló o el video ya no está): el motivo completo, qué hacer y el botón que lo
+  arregla: *Ver cookies* (abre Ajustes → Cookies) cuando el sitio pide sesión, o *Reintentar*.
 - **Video:** *Ver* lo abre y *Mostrar en Finder* lo señala. Debajo, el **enlace** de donde se bajó y *Copiar enlace* (no dispara otra descarga).
 - **Archivo:** si sigue en la ruta donde se bajó (o si ya no está) y la ruta. **Borrar archivo** lo borra para
   siempre (no va a la Papelera) pero deja la descarga en la lista, que pasa a mostrarse como «El video ya no está
@@ -419,7 +429,9 @@ En `~/Library/Application Support/InstaTray/`:
 **Cookies:**
 - Por cada sitio se usa el `*cookie*.txt` más reciente de Descargas cuyo nombre menciona el sitio. Si no hay, se usa un export general que tenga cookies de ese sitio.
 - yt-dlp siempre recibe una **copia filtrada** con solo las cookies de ese sitio (un archivo temporal que se borra al terminar la descarga), y el original no se modifica.
-- *Ajustes → Cookies* tiene una fila por red social: muestra qué archivo se usa y, con **Elegir…**, deja indicar otro que esté en cualquier carpeta (**Quitar** vuelve al de Descargas). El archivo elegido gana sobre el de Descargas.
+- *Ajustes → Cookies* explica cómo conseguirlas: con tu sesión iniciada en el navegador, exportar las cookies de
+  la red a un `.txt` (por ejemplo con la extensión «Get cookies.txt LOCALLY») y guardarlo en Descargas con el nombre
+  de la red en el nombre del archivo. Tiene una fila por red social: muestra qué archivo se usa y, con **Elegir…**, deja indicar otro que esté en cualquier carpeta (**Quitar** vuelve al de Descargas). El archivo elegido gana sobre el de Descargas.
 - Cada fila tiene además un interruptor para **apagar esa red social**, tenga o no cookies: sus enlaces copiados se
   ignoran (en silencio, solo queda en el registro). Copiarlo y pulsar *Descargar* en la ventana lo baja igual, porque
   ahí lo pides explícitamente. Encendidas por defecto; se guarda como `site.<RED>=off` en `settings.properties`.

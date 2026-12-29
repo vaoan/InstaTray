@@ -33,8 +33,7 @@ pub fn no_window(c: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        c.creation_flags(CREATE_NO_WINDOW);
+        c.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     }
     #[cfg(not(windows))]
     let _ = c;
@@ -69,9 +68,9 @@ pub(crate) fn read_all(out: &mut impl Read) -> Vec<u8> {
 /// How a watched run ended.
 pub(crate) struct Watched<R> {
     /// Some when the run was stopped (cancelled or past its limit): the tool and its children are gone.
-    pub stop: Option<Stop>,
-    pub status: Option<ExitStatus>,
-    pub value: R,
+    pub(crate) stop: Option<Stop>,
+    pub(crate) status: Option<ExitStatus>,
+    pub(crate) value: R,
 }
 
 /// The tool's exit code as Java reports it (128 + signal for a killed process); -1 when unknown.

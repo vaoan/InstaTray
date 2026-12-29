@@ -1,14 +1,14 @@
 //! What Ajustes says (its pure half): the menus' options and texts, the cookie rows' lines, the login entry's help,
 //! the leftovers' question and the tools' line. Tested; settings.rs only shows them.
 
-use crate::view::quality_text;
+use crate::words::quality_text;
 use crate::GlyphKind;
-use instatray_engine::{Engine, Quality, Site};
+use instatray_engine::{Quality, Site};
 use instatray_shared::lang::{self, t};
-use instatray_shared::names;
-use instatray_shared::prefs::{Appearance, Prefs, Thumbnails};
+use instatray_shared::prefs::{self, Appearance, Prefs, Thumbnails};
 use instatray_shared::replies::{AutostartState as State, AutostartStatus as Status};
 use instatray_shared::replies::{CookieRow, Freed, Residue};
+use instatray_shared::{job, names};
 
 /// The most of a cookie file's name its row shows.
 const COOKIE_NAME_CHARS: usize = 44;
@@ -16,15 +16,16 @@ const COOKIE_NAME_CHARS: usize = 44;
 const OTHER_COPY_CHARS: usize = 52;
 
 /// "Si falla, reintentar": how many times.
-pub const RETRIES: [u32; 6] = [0, 1, 2, 3, 4, 5];
+/// Ajustes → Reintentos' menu: 0 up to the most the back allows.
+pub fn retries() -> Vec<u32> {
+    (0..=prefs::RETRIES_CAP).collect()
+}
 /// "Espera entre reintentos", in seconds.
 pub const DELAYS: [u32; 4] = [10, 30, 60, 300];
-pub const APPEARANCES: [Appearance; 3] = [Appearance::System, Appearance::Light, Appearance::Dark];
-pub const LANGUAGES: [lang::Choice; 3] = [lang::Choice::System, lang::Choice::Es, lang::Choice::En];
 
 /// The sites Calidad has a menu for: yt-dlp's (gallery-dl takes the original file).
 pub fn quality_sites() -> Vec<Site> {
-    Site::values().iter().copied().filter(|s| s.engine() == Engine::YT_DLP).collect()
+    Site::values().iter().copied().filter(|s| !job::keeps_originals(*s)).collect()
 }
 
 /// "Documentos/Videos" (+ "/<red social>" with subfolders): the Carpeta line and the downloads window's footer.
@@ -217,29 +218,29 @@ mod tests {
     #[test]
     fn texts() {
         let _l = crate::LANG.lock().unwrap();
-        lang::force(false);
-        assert_eq!(RETRIES.map(retries_text)[..3], ["0 veces", "1 vez", "2 veces"]);
+        crate::look::set_english(false);
+        assert_eq!(retries().into_iter().map(retries_text).collect::<Vec<_>>()[..3], ["0 veces", "1 vez", "2 veces"]);
         assert_eq!(DELAYS.map(delay_text), ["10 s", "30 s", "1 min", "5 min"]);
         assert_eq!(site_picks().len(), Quality::values().len() + 1);
         assert_eq!(site_pick_text(None, Quality::P1080), "Predeterminada (1080p)");
         assert_eq!(site_pick_text(Some(Quality::P720), Quality::P1080), "720p");
         assert_eq!(appearance_text(Appearance::Dark), "Oscuro");
         assert_eq!(thumbnails_text(Thumbnails::Both), "Sitio y miniatura");
-        assert_eq!(LANGUAGES.map(language_text), ["Sistema", "Español", "English"]);
+        assert_eq!(lang::Choice::VALUES.map(language_text), ["Sistema", "Español", "English"]);
         assert_eq!(tools_text(&[]), (GlyphKind::Check, "Todo instalado".to_string()));
         assert_eq!(tools_text(&["ffmpeg".into(), "deno".into()]), (GlyphKind::None, "Falta: ffmpeg, deno".to_string()));
         assert!(tools_help(true).contains("winget") && tools_help(false).contains("Homebrew"));
-        lang::force(true);
+        crate::look::set_english(true);
         assert_eq!(retries_text(3), "3 times");
         assert_eq!(site_pick_text(None, Quality::BEST), "Default (Best)");
-        assert_eq!(LANGUAGES.map(language_text), ["System", "Español", "English"]);
-        lang::force(false);
+        assert_eq!(lang::Choice::VALUES.map(language_text), ["System", "Español", "English"]);
+        crate::look::set_english(false);
     }
 
     #[test]
     fn cookie_lines() {
         let _l = crate::LANG.lock().unwrap();
-        lang::force(false);
+        crate::look::set_english(false);
         assert_eq!(
             cookie_file_text(&row(Some("/tmp/www.instagram.com_cookies.txt"), false, true)),
             "En Descargas: www.instagram.com_cookies.txt"
@@ -259,7 +260,7 @@ mod tests {
     #[test]
     fn login_entry() {
         let _l = crate::LANG.lock().unwrap();
-        lang::force(false);
+        crate::look::set_english(false);
         let st = |state, other: &str| Status { state, other: other.into() };
         let (on, help, tip) = autostart_view(&st(State::ON, ""));
         assert!(on && help == "InstaTray se abre sola cuando inicias sesión." && tip.is_empty());
@@ -279,7 +280,7 @@ mod tests {
     #[test]
     fn leftovers() {
         let _l = crate::LANG.lock().unwrap();
-        lang::force(false);
+        crate::look::set_english(false);
         let none = Residue::default();
         assert_eq!(residue_question(&none), None);
         assert_eq!(unreadable_note(&none), "");

@@ -57,8 +57,9 @@ impl Message {
         self
     }
 
+    /// No text at all (blank counts as none).
     pub fn is_empty(&self) -> bool {
-        self.template.is_empty()
+        self.template.trim().is_empty()
     }
 
     /// Exactly this Spanish text, without arguments.

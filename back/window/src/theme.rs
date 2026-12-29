@@ -89,7 +89,7 @@ const LIGHT: Palette = Palette {
     chip_off: with_alpha(BLACK, 0x0D),
     field: with_alpha(WHITE, 0xFF),
     field_rim: with_alpha(BLACK, 0x70),
-    selection: with_alpha(ACCENT_LIGHT, 30),
+    selection: with_alpha(ACCENT_LIGHT, 0x1E),
     focus: with_alpha(ACCENT_LIGHT, 0xE0),
     track: with_alpha(BLACK, 0x12),
     bar: ACCENT_LIGHT,
@@ -122,7 +122,7 @@ const DARK: Palette = Palette {
     chip_off: with_alpha(WHITE, 0x14),
     field: with_alpha(WHITE, 0x12),
     field_rim: with_alpha(WHITE, 0x5C),
-    selection: with_alpha(ACCENT_DARK, 56),
+    selection: with_alpha(ACCENT_DARK, 0x38),
     focus: with_alpha(BRIGHT_BLUE, 0xE0),
     track: with_alpha(WHITE, 0x1A),
     bar: BRIGHT_BLUE,
@@ -281,8 +281,8 @@ mod tests {
 
     #[test]
     fn choices() {
-        assert_eq!(Appearance::parse("dark"), Appearance::Dark);
-        assert_eq!(Appearance::parse(""), Appearance::System);
+        assert_eq!(Appearance::parse("dark"), Some(Appearance::Dark));
+        assert_eq!(Appearance::parse(""), None);
         assert_eq!(
             (mode(Appearance::System), mode(Appearance::Light), mode(Appearance::Dark)),
             (ThemeMode::System, ThemeMode::Light, ThemeMode::Dark)

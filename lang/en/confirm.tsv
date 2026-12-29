@@ -1,5 +1,5 @@
-# The yes/no sheets of every window (back/window: ui/confirm.slint; their questions from view.rs, downloads.rs,
-# actions.rs, settings_view.rs): spanish<TAB>english
+# The sheets of every window, yes/no and the link sheet (back/window: ui/confirm.slint; their questions from
+# view.rs, downloads.rs, actions.rs, actions_view.rs, settings_view.rs): spanish<TAB>english
 Sí	Yes
 No	No
 ¿Quitar %d descargas de la lista?	Remove %d downloads from the list?

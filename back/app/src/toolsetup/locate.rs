@@ -1,12 +1,12 @@
-//! Where the tools are: the app's tool folders (`platform::bin_dirs`), never the caller's PATH (a Finder launch
-//! has a minimal one).
+//! Where the tools are: the app's tool folders (`platform::bin_dirs`: Homebrew's on macOS, where a Finder launch's
+//! minimal PATH would not look; on Windows the venv, winget's, scoop's, then PATH).
 
 use super::{FFMPEG, GALLERY_DL, TOOLS, YT_DLP};
 use crate::platform;
 use instatray_engine::{probe, Engine, Tools};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// Where the tools are right now (for fetch), with the app's tool environment.
+/// Where the tools are right now (for fetch); its `environment()` is the app's tool environment.
 #[derive(Clone, Debug, Default)]
 pub struct Located {
     pub yt_dlp: Option<String>,
@@ -81,13 +81,12 @@ pub(super) fn find_brew() -> Option<String> {
         .map(|b| b.to_string_lossy().into_owned())
 }
 
-/// winget.exe is an app-execution alias under WindowsApps: a link that ordinary file checks may not see.
+/// winget, on the tool folders or as its app-execution alias (which ordinary file checks may not see).
 pub(super) fn find_winget() -> Option<String> {
     if let Some(b) = find_bin("winget") {
         return Some(b);
     }
-    let local = std::env::var_os("LOCALAPPDATA")?;
-    let alias = PathBuf::from(local).join("Microsoft").join("WindowsApps").join("winget.exe");
+    let alias = platform::winget_alias();
     std::fs::symlink_metadata(&alias).is_ok().then(|| alias.to_string_lossy().into_owned())
 }
 

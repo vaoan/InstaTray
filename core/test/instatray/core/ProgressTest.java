@@ -1,6 +1,6 @@
 package instatray.core;
 
-public class ProgressTest {
+final class ProgressTest {
     public static void main(String[] args) {
         Progress p = new Progress();
         Progress.Update u = p.ytDlp("PROG 512 1024 2097152 75");

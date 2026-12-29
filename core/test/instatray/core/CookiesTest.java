@@ -5,7 +5,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.List;
 
-public class CookiesTest {
+final class CookiesTest {
     static final String YT = ".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tyt-secret";
     static final String VIMEO = "#HttpOnly_.vimeo.com\tTRUE\t/\tTRUE\t0\tvuid\tvimeo-secret";
     static final String NICO = ".nicovideo.jp\tTRUE\t/\tTRUE\t0\tuser_session\tnico-secret";

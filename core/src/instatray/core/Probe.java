@@ -49,7 +49,8 @@ public final class Probe {
                       and (ie._RETURN_TYPE == 'video'
                            or ie._RETURN_TYPE == 'any' and not any(w in ie.ie_key().lower() for w in lists)))
                 generic = ie is not None and ie.ie_key() == 'Generic'
-                print(ie.ie_key() + '\t' + str(ie.get_temp_id(url) or '') if ok else '*' if generic else '-', flush=True)
+                print(ie.ie_key() + '\t' + str(ie.get_temp_id(url) or '') if ok else '*' if generic else '-',
+                      flush=True)
             """;
 
     /** Asks gallery-dl whether each URL is a single post on one of the platforms in argv[1]. Prints category or "-". */
@@ -189,12 +190,13 @@ public final class Probe {
         cmd.addAll(args);
         cmd.addAll(urls);
         try {
-            ProcessBuilder pb = new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD);
+            ProcessBuilder pb = Processes.builder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD);
             pb.environment().putAll(environment);
             Process p = pb.start();
             CompletableFuture.delayedExecutor(PROBE_LIMIT_SECONDS, TimeUnit.SECONDS).execute(p::destroyForcibly);
             List<String> out = new ArrayList<>();
-            try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+            try (BufferedReader r =
+                         new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = r.readLine()) != null) out.add(line.strip());
             }

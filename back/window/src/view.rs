@@ -1,14 +1,19 @@
 //! What the downloads window shows for a row: its buttons, its grey status line, its bar; the chips' and footer's
-//! labels; the notice card's lines; Detalles' text and the row's menu; the quality texts Ajustes and Acciones share.
+//! labels and the search menus; the notice card's lines; Detalles' text and the row's menu.
 //! Pure functions over the front's rows, tested headless.
 
 use crate::{words, Bar, FooterItem, GlyphKind, MenuEntry, Tone};
-use instatray_engine::{links, Quality};
-use instatray_shared::job::{Filter, Notice, NoticeKind, Row, Status, ALREADY_THERE};
+use instatray_engine::{links, Site};
+use instatray_shared::job::{
+    Filter, JobState, Notice, NoticeKind, Row, Status, ALREADY_THERE, COOKIES_NEEDED, DISK_FULL, PIXIV_CONNECT,
+    TOOL_MISSING, YOUTUBE_PART_MISSING,
+};
 use instatray_shared::lang::{self, key, t};
+use instatray_shared::message::Message;
 use instatray_shared::names;
 use instatray_shared::query::Sort;
 use instatray_shared::time;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,7 +122,7 @@ pub fn primary(j: &Row) -> Option<Action> {
         Status::DONE if gone(j) => Some(Action::OPEN_PAGE),
         Status::DONE => Some(Action::PLAY),
         // the page wouldn't help: new cookies would, then Reintentar
-        Status::FAILED if j.needs_cookies() => Some(Action::COOKIES),
+        Status::FAILED if needs_cookies(j) => Some(Action::COOKIES),
         Status::FAILED | Status::CANCELLED => Some(Action::OPEN_PAGE),
     }
 }
@@ -139,7 +144,7 @@ pub fn dismiss(j: &Row) -> Action {
     match j.status {
         Status::DOWNLOADING => Action::CANCEL,
         Status::QUEUED => Action::REMOVE,
-        _ if can_delete_file(j) => Action::DELETE_FILE,
+        _ if file_there(j) => Action::DELETE_FILE,
         _ => Action::DELETE,
     }
 }
@@ -149,9 +154,119 @@ fn gone(j: &Row) -> bool {
     j.files.is_empty() || j.missing
 }
 
-/// 🗑's first step ("Borrar archivo"): a finished download whose file is still there.
-fn can_delete_file(j: &Row) -> bool {
+/// A finished download whose file is still there: 🗑's first step ("Borrar archivo") and a row with a video picture
+/// to ask the back for (Ajustes → Miniaturas).
+pub fn file_there(j: &Row) -> bool {
     j.status == Status::DONE && !gone(j)
+}
+
+/// Failed because the site wants a session: new cookies, then a retry.
+fn needs_cookies(j: &JobState) -> bool {
+    j.status == Status::FAILED && j.message.template == COOKIES_NEEDED
+}
+
+/// How to get the cookies a `COOKIES_NEEDED` failure asks for; its arguments are that message's (the site, then
+/// what the file's name must say).
+const COOKIES_HOW: &str = key("Abre %s en tu navegador con tu sesión iniciada, exporta sus cookies a un archivo .txt (por ejemplo con la extensión «Get cookies.txt LOCALLY») y guárdalo en Descargas con «%s» en el nombre. Luego pulsa Reintentar.");
+
+/// What fixes a problem: the button of Acciones' "Problema" card and of the alert over the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fix {
+    /// Ajustes → Cookies.
+    Cookies,
+    /// Ajustes → General, where "Instalar o actualizar" is.
+    Tools,
+    Retry,
+}
+
+impl Fix {
+    pub fn text(self) -> String {
+        match self {
+            Fix::Cookies => Action::COOKIES.text(),
+            Fix::Tools => t("Abrir Ajustes"),
+            Fix::Retry => Action::RETRY.text(),
+        }
+    }
+}
+
+/// What went wrong with a download and what to do about it: Acciones' "Problema" card, the row's tip, the alert.
+#[derive(Debug, PartialEq)]
+pub struct Problem {
+    /// The reason, whole.
+    pub what: String,
+    /// What to do.
+    pub help: String,
+    /// The button that does it.
+    pub fix: Fix,
+    /// Only the user can fix it (a session, a tool, the disk…): the window says so over the list too. A passing
+    /// failure (the network, the site) is only on its row.
+    pub urgent: bool,
+}
+
+/// The problem of a failed row, or of a finished one whose file is gone; None for the others (a cancelled row
+/// was the user's choice).
+pub fn problem(j: &Row) -> Option<Problem> {
+    let p = |what: String, help: String, fix, urgent| Some(Problem { what, help, fix, urgent });
+    if j.status == Status::DONE && j.missing {
+        let help = t("Se movió o se borró fuera de InstaTray. Reintentar lo baja otra vez.");
+        return p(t("El video ya no está en la carpeta"), help, Fix::Retry, false);
+    }
+    if j.status != Status::FAILED {
+        return None;
+    }
+    let what = if j.message.is_empty() { t("Falló") } else { j.message.text() };
+    let template = j.message.template.as_str();
+    match template {
+        COOKIES_NEEDED => {
+            let how = Message { template: COOKIES_HOW.into(), args: j.message.args.clone() };
+            p(what, how.text(), Fix::Cookies, true)
+        }
+        TOOL_MISSING | YOUTUBE_PART_MISSING => {
+            let help =
+                t("Abre Ajustes y pulsa «Instalar o actualizar» (en Requisitos). Cuando termine, pulsa Reintentar.");
+            p(what, help, Fix::Tools, true)
+        }
+        DISK_FULL => {
+            let help =
+                t("Libera espacio en el disco (borra lo que ya no quieras y vacía la Papelera) y pulsa Reintentar.");
+            p(what, help, Fix::Retry, true)
+        }
+        PIXIV_CONNECT => {
+            let help = t("Pulsa Reintentar: se abre la Terminal; sigue sus pasos para conectar tu cuenta de Pixiv (solo una vez).");
+            p(what, help, Fix::Retry, true)
+        }
+        _ => {
+            let help =
+                t("Reintentar lo intenta de nuevo. Lo que dijo la herramienta está en Detalles, abajo a la derecha.");
+            p(what, help, Fix::Retry, false)
+        }
+    }
+}
+
+/// The alert over the list: the newest urgent problem the user hasn't dismissed, said once for every download it
+/// stopped (the same message).
+#[derive(Debug, PartialEq)]
+pub struct Alert {
+    pub headline: String,
+    pub help: String,
+    pub fix: Fix,
+    /// The downloads it is about (its ✕ dismisses them, "Reintentar" retries them all).
+    pub rows: Vec<u64>,
+}
+
+/// `finished`: newest first; `dismissed`: rows whose alert was closed (a new failure brings it back).
+pub fn alert(finished: &[&Row], dismissed: &HashSet<u64>) -> Option<Alert> {
+    let urgent = |j: &&&Row| problem(j).is_some_and(|p| p.urgent);
+    let first = finished.iter().filter(urgent).find(|j| !dismissed.contains(&j.id))?;
+    let rows: Vec<u64> = finished
+        .iter()
+        .filter(urgent)
+        .filter(|j| j.message == first.message && !dismissed.contains(&j.id))
+        .map(|j| j.id)
+        .collect();
+    let p = problem(first)?;
+    let headline = if rows.len() > 1 { lang::f("%s (%d descargas)", &[&p.what, &rows.len()]) } else { p.what };
+    Some(Alert { headline, help: p.help, fix: p.fix, rows })
 }
 
 /// A menu entry (not a separator).
@@ -166,7 +281,7 @@ pub fn choice<T: Copy + PartialEq>(values: &[T], current: T, label: impl Fn(T) -
 }
 
 /// A menu's separator line.
-pub fn separator() -> MenuEntry {
+fn separator() -> MenuEntry {
     MenuEntry { label: "".into(), checked: false, separator: true }
 }
 
@@ -211,24 +326,6 @@ pub fn details_text(j: &Row, now: i64, out: &str) -> String {
         if out.is_empty() { t("(sin salida todavía, o de una sesión anterior)") } else { words::output_text(out) };
     _ = write!(text, "\n\n{out}");
     text
-}
-
-/// "Máxima", "1080p", "2160p (4K)": a quality cap as Ajustes and Acciones name it.
-pub fn quality_text(q: Quality) -> String {
-    match q {
-        Quality::BEST => t("Máxima"),
-        Quality::P2160 => "2160p (4K)".into(),
-        _ => q.label(),
-    }
-}
-
-/// A video's height ("1080p"), or that it could not be read.
-pub fn height_text(h: i32) -> String {
-    if h > 0 {
-        format!("{h}p")
-    } else {
-        t("No se pudo leer")
-    }
 }
 
 /// The most of a sheet's subject (a file name, a title) it shows.
@@ -298,13 +395,11 @@ pub fn title(j: &Row) -> String {
 /// being installed or replaced.
 pub fn subtitle(j: &Row, queue_position: usize, now: i64, tools_busy: bool) -> (GlyphKind, String) {
     let site = names::label(&j.link);
-    let text = match j.status {
-        Status::DOWNLOADING => format!("{site} · {}", j.progress_line(!lang::is_english())),
-        Status::QUEUED if j.not_before > now => {
-            format!("{site} · {}", lang::f("reintento en %d s", &[&((j.not_before - now) / 1000).max(1)]))
-        }
-        Status::QUEUED if tools_busy => format!("{site} · {}", t("actualizando herramientas…")),
-        Status::QUEUED => format!("{site} · {}", lang::f("en cola (%s)", &[&words::ordinal(queue_position as i64)])),
+    let state = match j.status {
+        Status::DOWNLOADING => j.progress_line(!lang::is_english()),
+        Status::QUEUED if j.not_before > now => lang::f("reintento en %d s", &[&((j.not_before - now) / 1000).max(1)]),
+        Status::QUEUED if tools_busy => t("actualizando herramientas…"),
+        Status::QUEUED => lang::f("en cola (%s)", &[&words::ordinal(queue_position as i64)]),
         Status::DONE if j.missing => {
             return (GlyphKind::Cross, format!("{} · {}", t("El video ya no está en la carpeta"), ago(j.created, now)));
         }
@@ -315,14 +410,11 @@ pub fn subtitle(j: &Row, queue_position: usize, now: i64, tools_busy: bool) -> (
         }
         // worded now, in the current language (a reason saved as words by an older version: if a whole entry)
         Status::FAILED => {
-            return (
-                GlyphKind::Cross,
-                if j.message.template.trim().is_empty() { t("Falló") } else { j.message.text() },
-            );
+            return (GlyphKind::Cross, if j.message.is_empty() { t("Falló") } else { j.message.text() });
         }
-        Status::CANCELLED => t("Cancelado"),
+        Status::CANCELLED => return (GlyphKind::None, t("Cancelado")),
     };
-    (GlyphKind::None, text)
+    (GlyphKind::None, format!("{site} · {state}"))
 }
 
 /// " · publicado 20/12/2026 por horse dentist", " · por …", " · publicado …" or "".
@@ -367,9 +459,9 @@ pub fn bar_mode(j: &Row) -> Bar {
     }
 }
 
-/// Whether a row has a video picture to ask the back for (Ajustes → Miniaturas): finished, its file still there.
-pub fn has_picture(j: &Row) -> bool {
-    j.status == Status::DONE && !j.missing && !j.files.is_empty()
+/// How full a downloading row's bar is, 0..1 (0 before the first percentage).
+pub fn fraction(j: &Row) -> f32 {
+    j.percent.clamp(0, 100) as f32 / 100.0
 }
 
 pub fn tone(j: &Row) -> Tone {
@@ -377,7 +469,6 @@ pub fn tone(j: &Row) -> Tone {
         Status::DONE if j.missing => Tone::Bad,
         Status::DONE => Tone::Ok,
         Status::FAILED => Tone::Bad,
-        Status::CANCELLED => Tone::Muted,
         _ => Tone::Normal,
     }
 }
@@ -410,8 +501,21 @@ pub fn footer_item(a: FooterAction, paused: bool, details_open: bool) -> FooterI
     FooterItem { label: label.into(), mark, mark_after: false }
 }
 
-/// What an empty list says; with the watcher off, copying does nothing, so the text points at pasting.
-pub fn empty_text(f: Filter, watching: bool) -> String {
+/// The footer's line next to the watch switch.
+pub fn watch_text(watching: bool) -> String {
+    if watching {
+        t("Vigilando portapapeles")
+    } else {
+        t("Portapapeles en pausa")
+    }
+}
+
+/// What an empty list says (`narrowed`: a search or a menu leaves rows out); with the watcher off, copying does
+/// nothing, so the text points at pasting.
+pub fn empty_text(f: Filter, watching: bool, narrowed: bool) -> String {
+    if narrowed {
+        return t("Nada coincide con la búsqueda.");
+    }
     match f {
         Filter::ALL if watching => t("Copia el enlace de un video y aparecerá aquí."),
         Filter::ALL => t("Pega el enlace de un video para descargarlo."),
@@ -434,6 +538,46 @@ pub fn queue_position(queue: &[&Row], id: u64) -> usize {
         }
     }
     0
+}
+
+// ---------------------------------------------------------------- the search's menus
+
+/// A menu of what the back counted (most first) after "all" (`all`, labelled `all_label`); the chosen value stays
+/// even at 0. (values in the menu's order, its entries, the chosen one's label)
+fn count_menu<T: PartialEq + Clone>(
+    all: &T,
+    all_label: &str,
+    chosen: &T,
+    found: &[(T, usize)],
+    name: impl Fn(&T) -> String,
+) -> (Vec<T>, Vec<MenuEntry>, String) {
+    let mut values = vec![all.clone()];
+    values.extend(found.iter().map(|(v, _)| v.clone()));
+    if !values.contains(chosen) {
+        values.push(chosen.clone());
+    }
+    let label = |v: &T| {
+        if v == all {
+            all_label.to_string()
+        } else {
+            let n = found.iter().find(|(x, _)| x == v).map_or(0, |(_, n)| *n);
+            format!("{} ({n})", name(v))
+        }
+    };
+    let entries = values.iter().map(|v| entry(&label(v), v == chosen)).collect();
+    let text = label(chosen);
+    (values, entries, text)
+}
+
+/// The site menu: "Todos los sitios", then the sites the back counted.
+pub fn site_menu(chosen: Option<Site>, found: &[(Site, usize)]) -> (Vec<Option<Site>>, Vec<MenuEntry>, String) {
+    let found: Vec<(Option<Site>, usize)> = found.iter().map(|(s, n)| (Some(*s), *n)).collect();
+    count_menu(&None, &t("Todos los sitios"), &chosen, &found, |s| s.map_or_else(String::new, names::display))
+}
+
+/// The author menu: "Todos los autores", then the authors the back counted.
+pub fn author_menu(chosen: &str, found: &[(String, usize)]) -> (Vec<String>, Vec<MenuEntry>, String) {
+    count_menu(&String::new(), &t("Todos los autores"), &chosen.to_string(), found, Clone::clone)
 }
 
 // ---------------------------------------------------------------- the notice card
@@ -479,7 +623,7 @@ pub fn detail(n: &Notice, title_of: impl Fn(&str) -> Option<String>) -> String {
 mod tests {
     use super::*;
     use crate::LANG;
-    use instatray_engine::{Link, Site};
+    use instatray_engine::Link;
     use instatray_shared::job::JobState; // lang is process-wide: every test that switches it takes this one lock
     use instatray_shared::message::Message;
     const NOW: i64 = 1_800_000_000_000;
@@ -495,6 +639,70 @@ mod tests {
     }
 
     #[test]
+    fn problems_say_what_to_do() {
+        let _l = LANG.lock().unwrap();
+        crate::look::set_english(false);
+        assert_eq!(problem(&job(Status::DONE)), None);
+        assert_eq!(problem(&job(Status::CANCELLED)), None, "the user's own choice");
+        let mut login = job(Status::FAILED);
+        login.message = Message::new(COOKIES_NEEDED).nested(Message::new("YouTube")).nested(Message::new("YouTube"));
+        let p = problem(&login).unwrap();
+        assert_eq!(p.what, "YouTube pide sesión: exporta cookies nuevas de YouTube a Descargas");
+        assert!(p.help.starts_with("Abre YouTube en tu navegador"), "{}", p.help);
+        assert!(p.help.contains("«YouTube» en el nombre"), "{}", p.help);
+        assert_eq!((p.fix, p.urgent), (Fix::Cookies, true));
+        let mut other = job(Status::FAILED);
+        other.message = Message::new("HTTP Error 500");
+        let p = problem(&other).unwrap();
+        assert_eq!((p.what.as_str(), p.fix, p.urgent), ("HTTP Error 500", Fix::Retry, false), "a passing failure");
+        let mut tool = job(Status::FAILED);
+        tool.message = Message::new(TOOL_MISSING).arg("ffmpeg");
+        let p = problem(&tool).unwrap();
+        assert_eq!((p.fix, p.urgent), (Fix::Tools, true));
+        assert!(p.help.contains("Instalar o actualizar"));
+        for urgent in [DISK_FULL, PIXIV_CONNECT, YOUTUBE_PART_MISSING] {
+            tool.message = Message::new(urgent);
+            assert!(problem(&tool).unwrap().urgent, "{urgent}");
+        }
+        assert_eq!(problem(&job(Status::FAILED)).unwrap().what, "Falló");
+        let mut gone = job(Status::DONE);
+        gone.missing = true;
+        assert_eq!(problem(&gone).unwrap().fix, Fix::Retry);
+        crate::look::set_english(true);
+        assert!(problem(&login).unwrap().help.starts_with("Open YouTube in your browser"));
+        crate::look::set_english(false);
+    }
+
+    #[test]
+    fn the_alert_says_the_newest_urgent_problem_once() {
+        let _l = LANG.lock().unwrap();
+        crate::look::set_english(false);
+        let failed = |id, m: Message| {
+            let mut j = job(Status::FAILED);
+            j.id = id;
+            j.message = m;
+            j
+        };
+        let login = || Message::new(COOKIES_NEEDED).nested(Message::new("YouTube")).nested(Message::new("YouTube"));
+        let rows = [
+            failed(1, Message::new("HTTP Error 500")),
+            failed(2, login()),
+            failed(3, Message::new(DISK_FULL)),
+            failed(4, login()),
+        ];
+        let refs: Vec<&Row> = rows.iter().collect();
+        let none = HashSet::new();
+        let a = alert(&refs, &none).unwrap();
+        assert_eq!(a.rows, [2, 4], "the newest urgent one, with every row it stopped");
+        assert_eq!(a.headline, "YouTube pide sesión: exporta cookies nuevas de YouTube a Descargas (2 descargas)");
+        assert_eq!(a.fix, Fix::Cookies);
+        let a = alert(&refs, &HashSet::from([2, 4])).unwrap();
+        assert_eq!((a.rows, a.fix), (vec![3], Fix::Retry), "dismissed: the next one");
+        assert_eq!(a.headline, "El disco está lleno: libera espacio y reintenta");
+        assert_eq!(alert(&refs, &HashSet::from([2, 3, 4])), None, "a passing failure gets no alert");
+    }
+
+    #[test]
     fn buttons_per_status() {
         let mut done = job(Status::DONE);
         done.files = vec!["/v/a.mp4".into()];
@@ -505,7 +713,7 @@ mod tests {
         assert_eq!(acts(&job(Status::CANCELLED)), "Some(OPEN_PAGE)/RETRY/DELETE");
         // a session the site wants: new cookies would fix it, the page wouldn't
         let mut login = job(Status::FAILED);
-        login.message = Message::new(instatray_shared::job::COOKIES_NEEDED).arg("YouTube").arg("YouTube");
+        login.message = Message::new(COOKIES_NEEDED).arg("YouTube").arg("YouTube");
         assert_eq!(acts(&login), "Some(COOKIES)/RETRY/DELETE");
         login.status = Status::CANCELLED;
         assert_eq!(acts(&login), "Some(OPEN_PAGE)/RETRY/DELETE", "cancelled by hand: nothing to fix");
@@ -528,17 +736,17 @@ mod tests {
         // 🗑: first the file (the row stays, gone), then the row
         assert_eq!(dismiss(&done), Action::DELETE_FILE);
         assert_eq!(dismiss(&gone), Action::DELETE);
-        assert!(!can_delete_file(&gone));
+        assert!(!file_there(&gone));
         gone.missing = false;
-        assert!(can_delete_file(&gone));
-        assert!(!can_delete_file(&job(Status::DONE)) && !can_delete_file(&job(Status::FAILED)));
+        assert!(file_there(&gone));
+        assert!(!file_there(&job(Status::DONE)) && !file_there(&job(Status::FAILED)));
         assert_eq!((primary(&gone), secondary(&gone), tone(&gone)), (Some(Action::PLAY), Action::REVEAL, Tone::Ok));
     }
 
     #[test]
     fn texts() {
         let _l = LANG.lock().unwrap();
-        lang::force(false);
+        crate::look::set_english(false);
         let mut done = job(Status::DONE);
         assert_eq!(title(&done), "https://youtu.be/DONE");
         done.title = "Pan casero".into();
@@ -587,9 +795,9 @@ mod tests {
         f.message =
             Message::new("%s (tras %d reintentos)").nested(Message::new("No existe, se borró o es privado")).arg(2);
         assert_eq!(subtitle(&f, 0, NOW, false).1, "No existe, se borró o es privado (tras 2 reintentos)");
-        lang::force(true);
+        crate::look::set_english(true);
         assert_eq!(subtitle(&f, 0, NOW, false).1, "It doesn't exist, was deleted or is private (after 2 retries)");
-        lang::force(false);
+        crate::look::set_english(false);
         assert_eq!(subtitle(&job(Status::CANCELLED), 0, NOW, false).1, "Cancelado");
         let mut gone = job(Status::DONE);
         gone.missing = true;
@@ -600,7 +808,7 @@ mod tests {
             .iter()
             .map(|s| tone(&job(*s)))
             .collect();
-        assert_eq!(tones, [Tone::Normal, Tone::Normal, Tone::Ok, Tone::Bad, Tone::Muted]);
+        assert_eq!(tones, [Tone::Normal, Tone::Normal, Tone::Ok, Tone::Bad, Tone::Normal]);
 
         // notices about links the watcher did not download
         let la = Link::new(Site::X, "x:1".into(), "https://x.com/a/status/1".into());
@@ -620,7 +828,7 @@ mod tests {
         assert_eq!(notice_action(before1.kind), "Descargar");
 
         // English: labels, ordinal, relative time, dates
-        lang::force(true);
+        crate::look::set_english(true);
         assert_eq!(Action::TOP.text(), "Move to top");
         assert_eq!(t(filter_label(Filter::FAILED)), "Failed");
         assert!(subtitle(&job(Status::QUEUED), 2, NOW, false).1.ends_with("queued (2nd)"));
@@ -632,7 +840,7 @@ mod tests {
         assert_eq!(notice_action(done1.kind), "Download again");
         assert_eq!(published_date("20261220"), "Dec 20, 2026");
         assert_eq!(t(sort_label(Sort::NEWEST)), "Newest");
-        lang::force(false);
+        crate::look::set_english(false);
         assert_eq!(Action::TOP.text(), "Poner primero");
         assert_eq!(published_date("x"), "x");
     }
@@ -641,44 +849,49 @@ mod tests {
     fn footer_texts() {
         use FooterAction::{CANCEL_ALL, DELETE_ALL_FAILED, DETAILS, PAUSE, REMOVE_ALL_DONE, RETRY_ALL};
         let _l = LANG.lock().unwrap();
-        lang::force(false);
+        crate::look::set_english(false);
         assert_eq!(footer(Filter::ALL), [PAUSE, DETAILS]);
         assert_eq!(footer(Filter::DOWNLOADING), [PAUSE, CANCEL_ALL, DETAILS]);
         assert_eq!(footer(Filter::QUEUED), [PAUSE, CANCEL_ALL, DETAILS]);
         assert_eq!(footer(Filter::FAILED), [RETRY_ALL, DELETE_ALL_FAILED, DETAILS]);
         assert_eq!(footer(Filter::DONE), [REMOVE_ALL_DONE, DETAILS]);
-        assert_eq!(empty_text(Filter::ALL, true), "Copia el enlace de un video y aparecerá aquí.");
-        assert_eq!(empty_text(Filter::ALL, false), "Pega el enlace de un video para descargarlo.");
+        assert_eq!(empty_text(Filter::ALL, true, false), "Copia el enlace de un video y aparecerá aquí.");
+        assert_eq!(empty_text(Filter::ALL, false, false), "Pega el enlace de un video para descargarlo.");
         assert_eq!(Action::COOKIES.text(), "Ver cookies");
-        assert_eq!(empty_text(Filter::FAILED, true), "No hay descargas fallidas.");
+        assert_eq!(empty_text(Filter::FAILED, true, false), "No hay descargas fallidas.");
+        assert_eq!(empty_text(Filter::FAILED, true, true), "Nada coincide con la búsqueda.", "a search says so");
+        assert_eq!(
+            (watch_text(true), watch_text(false)),
+            ("Vigilando portapapeles".into(), "Portapapeles en pausa".into())
+        );
         let resume = footer_item(PAUSE, true, false);
         assert_eq!((resume.label.as_str(), resume.mark, resume.mark_after), ("Reanudar", GlyphKind::Play, false));
         assert_eq!(footer_item(PAUSE, false, false).mark, GlyphKind::Pause);
         // Detalles' ▸ / ▾ after its label
-        lang::force(true);
+        crate::look::set_english(true);
         let details = footer_item(DETAILS, false, false);
         assert_eq!(
             (details.label.as_str(), details.mark, details.mark_after),
             ("Details", GlyphKind::ChevronRight, true)
         );
         assert_eq!(footer_item(DETAILS, false, true).mark, GlyphKind::Chevron);
-        lang::force(false);
+        crate::look::set_english(false);
     }
 
     #[test]
     fn dates() {
         let _l = LANG.lock().unwrap();
-        lang::force(false);
+        crate::look::set_english(false);
         assert_eq!(published_date("20261220"), "20/12/2026");
         assert_eq!(published_date("20260305"), "05/03/2026");
         assert_eq!((published_date(""), published_date("-")), (String::new(), "-".to_string()));
         // older than two days: the local date (NOW - 10 days is 5 Jan around the world, UTC-8 to UTC+15)
         assert_eq!(ago(NOW - 10 * 24 * 3_600_000, NOW), "05/01");
-        lang::force(true);
+        crate::look::set_english(true);
         assert_eq!(published_date("20260305"), "Mar 5, 2026");
         assert_eq!(ago(NOW - 10 * 24 * 3_600_000, NOW), "Jan 5");
         assert_eq!(ago(NOW - 30 * 3_600_000, NOW), "yesterday");
-        lang::force(false);
+        crate::look::set_english(false);
     }
 
     #[test]
@@ -689,19 +902,36 @@ mod tests {
         assert_eq!(bar_mode(&job(Status::DOWNLOADING)), Bar::Indeterminate);
         assert_eq!(bar_mode(&job(Status::QUEUED)), Bar::None);
         assert_eq!(bar_mode(&job(Status::DONE)), Bar::None);
+        assert!(fraction(&job(Status::DOWNLOADING)).abs() < f32::EPSILON, "no percentage yet: empty");
+        known.percent = 45;
+        assert!((fraction(&known) - 0.45).abs() < f32::EPSILON);
     }
 
     #[test]
     fn pictures_only_of_files_there() {
         let mut done = job(Status::DONE);
-        assert!(!has_picture(&done), "no file");
+        assert!(!file_there(&done), "no file");
         done.files = vec!["/v/a.mp4".into()];
-        assert!(has_picture(&done));
+        assert!(file_there(&done));
         done.missing = true;
-        assert!(!has_picture(&done));
+        assert!(!file_there(&done));
         let mut failed = job(Status::FAILED);
         failed.files = vec!["/v/a.mp4".into()];
-        assert!(!has_picture(&failed));
+        assert!(!file_there(&failed));
+    }
+
+    #[test]
+    fn menus_offer_what_the_back_counted() {
+        let _l = LANG.lock().unwrap();
+        crate::look::set_english(false);
+        let (values, entries, text) = site_menu(Some(Site::X), &[(Site::YOUTUBE, 3)]);
+        assert_eq!(values, [None, Some(Site::YOUTUBE), Some(Site::X)], "the chosen one stays even at 0");
+        assert_eq!(text, "X (0)");
+        assert!(entries[2].checked && !entries[0].checked);
+        assert_eq!(entries[1].label, "YouTube (3)");
+        let (values, entries, text) = author_menu("", &[("ana".into(), 2)]);
+        assert_eq!(values, ["", "ana"]);
+        assert_eq!((text.as_str(), entries[1].label.as_str()), ("Todos los autores", "ana (2)"));
     }
 
     #[test]
@@ -716,7 +946,7 @@ mod tests {
     fn details_and_menu() {
         use Action::{ACTIONS, DELETE, OPEN_PAGE, RETRY};
         let _l = LANG.lock().unwrap();
-        lang::force(false);
+        crate::look::set_english(false);
         let mut f = job(Status::FAILED);
         f.message = "Falló".into();
         f.files = vec!["/v/a.mp4".into(), "/v/b.mp4".into()];
@@ -742,11 +972,6 @@ mod tests {
         assert!(menu[4].1.separator && !menu[0].1.separator);
         assert_eq!((menu[0].1.label.as_str(), menu[3].1.label.as_str()), ("Abrir página", "Acciones…"));
         assert_eq!(row_menu(&job(Status::DOWNLOADING)).len(), 6, "no blue button while downloading");
-
-        assert_eq!(quality_text(Quality::BEST), "Máxima");
-        assert_eq!(quality_text(Quality::P2160), "2160p (4K)");
-        assert_eq!(quality_text(Quality::P720), "720p");
-        assert_eq!((height_text(1080), height_text(0)), ("1080p".to_string(), "No se pudo leer".to_string()));
     }
 
     #[test]

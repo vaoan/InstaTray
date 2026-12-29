@@ -1,5 +1,5 @@
 //! How sites are called on screen and on disk, and small texts built from numbers and paths, as both sides show
-//! them. (Port of SiteNames.java and Format.java.) The library's labels are English/tool words; these are the
+//! them. The library's labels are English/tool words; these are the
 //! app's. Each side has its own few more (the app's names.rs, the window's views).
 
 use crate::lang::{self, t};
@@ -40,21 +40,22 @@ pub fn bytes(b: f64) -> String {
     }
 }
 
+/// Keeps the start of s within max characters (its first max-1 + "…"; max 0 = just "…").
 pub fn shorten(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
     } else {
-        s.chars().take(max - 1).collect::<String>() + "…"
+        s.chars().take(max.saturating_sub(1)).collect::<String>() + "…"
     }
 }
 
-/// Keeps the end of s (a path's file name) within max characters ("…" + its last max-1).
+/// Keeps the end of s (a path's file name) within max characters ("…" + its last max-1; max 0 = just "…").
 pub fn keep_end(s: &str, max: usize) -> String {
     let chars: Vec<char> = s.chars().collect();
     if chars.len() <= max {
         s.to_string()
     } else {
-        format!("…{}", chars[chars.len() - (max - 1)..].iter().collect::<String>())
+        format!("…{}", chars[chars.len() - max.saturating_sub(1)..].iter().collect::<String>())
     }
 }
 
@@ -63,7 +64,8 @@ pub fn file_name(p: &Path) -> String {
     p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
-/// "~/Documents/Videos" -> "Documentos/Videos" (Finder's name for Documents in the current language).
+/// "~/Documents/Videos" -> "Documentos/Videos" (Finder's name for Documents in the current language; Windows:
+/// "Documentos\\Videos", and a folder elsewhere in the home without "~\\").
 pub fn path(p: &Path) -> String {
     path_from(p, crate::paths::home(), crate::paths::WINDOWS)
 }
@@ -71,7 +73,8 @@ pub fn path(p: &Path) -> String {
 fn path_from(p: &Path, home: &Path, windows: bool) -> String {
     let docs = home.join("Documents");
     if let Ok(rest) = p.strip_prefix(&docs) {
-        return format!("{}/{}", t("Documentos"), rest.to_string_lossy());
+        let separator = if windows { '\\' } else { '/' };
+        return format!("{}{separator}{}", t("Documentos"), rest.to_string_lossy());
     }
     if let Ok(rest) = p.strip_prefix(home) {
         return if windows { rest.to_string_lossy().into_owned() } else { format!("~/{}", rest.to_string_lossy()) };
@@ -95,6 +98,10 @@ mod tests {
         assert_eq!(path_from(Path::new("/Users/me/Documents/Videos"), home, false), "Documentos/Videos");
         assert_eq!(path_from(Path::new("/Users/me/Movies"), home, false), "~/Movies");
         assert_eq!(path_from(Path::new("/Volumes/X"), home, false), "/Volumes/X");
+        assert_eq!(path_from(Path::new("/Users/me/Documents/Videos"), home, true), "Documentos\\Videos");
+        assert_eq!(path_from(Path::new("/Users/me/Movies"), home, true), "Movies");
+        assert_eq!((shorten("abc", 0), keep_end("abc", 0)), ("…".to_string(), "…".to_string()));
+        assert_eq!((shorten("abc", 1), keep_end("abc", 1)), ("…".to_string(), "…".to_string()));
         // ported from FormatTest
         assert_eq!(shorten("corto", 10), "corto");
         assert_eq!(shorten("un título larguísimo", 10), "un título…");

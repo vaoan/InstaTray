@@ -1,8 +1,8 @@
-// The notice of links the watcher skipped, as a card: the site's tile, a bold line over a grey
+// The alert of a problem only the user can fix (AlertCard), and the notice of links the watcher skipped, as a card: the site's tile, a bold line over a grey
 // one (the earlier download's title when known), the action as a real button and a quiet ✕.
 
 import { Theme, Fonts, Grid } from "theme.slint";
-import { GlyphKind } from "glyph.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
 import { PillButton, IconButton, HoverTip, SiteTile } from "widgets.slint";
 
 export component NoticeCard inherits Rectangle {
@@ -24,7 +24,14 @@ export component NoticeCard inherits Rectangle {
 
     // the card's inner margin, left and right, and between its parts
     property <length> pad: 12px;
+    // its own text column (the card sits inside the bar's margin, so it doesn't line up with the rows' text)
     property <length> text-x: pad + Grid.tile + Grid.tile-gap;
+    property <length> text-w: button.x - root.pad - text-x;
+    // the two lines, from the card's middle
+    property <length> headline-y: root.height / 2 - 16px;
+    property <length> detail-y: root.height / 2 - 1px;
+    // between the action and the ✕
+    property <length> button-gap: 8px;
 
     SiteTile {
         x: root.pad;
@@ -34,8 +41,8 @@ export component NoticeCard inherits Rectangle {
 
     Text {
         x: text-x;
-        y: parent.height / 2 - 16px;
-        width: button.x - root.pad - text-x;
+        y: headline-y;
+        width: text-w;
         text: headline;
         font-size: Fonts.headline;
         font-weight: 700;
@@ -45,8 +52,8 @@ export component NoticeCard inherits Rectangle {
 
     Text {
         x: text-x;
-        y: parent.height / 2 - 1px;
-        width: button.x - root.pad - text-x;
+        y: detail-y;
+        width: text-w;
         text: detail;
         font-size: Fonts.small;
         color: Theme.c.secondary;
@@ -63,7 +70,7 @@ export component NoticeCard inherits Rectangle {
     }
 
     button := PillButton {
-        x: close.x - 8px - self.width;
+        x: close.x - button-gap - self.width;
         y: (parent.height - self.height) / 2;
         width: self.preferred-width;
         height: Grid.control-h;
@@ -71,7 +78,95 @@ export component NoticeCard inherits Rectangle {
         clicked => { root.accept(); }
     }
 
+    // the whole detail over the text (the buttons keep their own tips)
     HoverTip {
+        x: text-x;
+        width: text-w;
         tip: root.detail;
+    }
+}
+
+// A problem only the user can fix (view.rs's Alert): a red warning sign, what happened (bold, red), what to do
+// (grey, wrapping: the steps are the point), the button that fixes it and a quiet ✕.
+export component AlertCard inherits Rectangle {
+    in property <string> headline;
+    in property <string> help;
+    in property <string> action;
+    in property <string> dismiss-tip;
+    callback fix();
+    callback dismiss();
+    min-height: layout.preferred-height;
+    border-radius: 7px;
+    accessible-role: groupbox;
+    accessible-label: headline;
+    accessible-description: help;
+    background: Theme.c.row;
+    border-width: 1px;
+    border-color: Theme.c.bad;
+
+    // the card's inner margin, and between its parts
+    property <length> pad: 12px;
+    property <length> sign: 16px;
+
+    layout := HorizontalLayout {
+        padding: root.pad;
+        spacing: root.pad;
+
+        VerticalLayout {
+            alignment: start;
+            padding-top: 1px;
+
+            Glyph {
+                width: root.sign;
+                height: root.sign;
+                kind: GlyphKind.warning;
+                ink: Theme.c.bad;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.headline;
+                font-size: Fonts.base;
+                font-weight: 700;
+                color: Theme.c.bad;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: root.help;
+                font-size: Fonts.small;
+                color: Theme.c.secondary;
+                wrap: word-wrap;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+
+            PillButton {
+                height: Grid.control-h;
+                text: root.action;
+                primary: true;
+                clicked => { root.fix(); }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+
+            IconButton {
+                width: Grid.target;
+                glyph: GlyphKind.cross;
+                tip: root.dismiss-tip;
+                clicked => { root.dismiss(); }
+            }
+        }
     }
 }

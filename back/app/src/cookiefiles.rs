@@ -1,5 +1,5 @@
 //! Which cookie file each site uses: the one picked in Ajustes → Cookies while it still exists, else the newest
-//! one in Downloads that names the site. (Port of CookieFiles.java.) The first look into Downloads may trigger
+//! one in Downloads that names the site. The first look into Downloads may trigger
 //! the macOS privacy prompt: never from a thread that answers the window right away.
 
 use crate::prefs::Prefs;
@@ -8,7 +8,6 @@ use instatray_engine::fetch::Request;
 use instatray_engine::{cookies, Link, Quality, Site};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 pub struct CookieFiles {
     prefs: Arc<Prefs>,
@@ -37,9 +36,10 @@ impl CookieFiles {
     }
 
     /// A question to the site about the link that downloads nothing (its details, the height a download would
-    /// get): with the link's cookies, or private videos answer nothing.
-    pub fn probe_request(&self, link: &Link, timeout: Duration, quality: Quality) -> Request {
-        Request::new(link.clone(), self.prefs.videos_dir(), None, self.of_link(link), Some(timeout), quality, 1)
+    /// get): with the link's cookies, or private videos answer nothing. No limit of its own: each question has the
+    /// engine's.
+    pub fn probe_request(&self, link: &Link, quality: Quality) -> Request {
+        Request::new(link.clone(), self.prefs.videos_dir(), None, self.of_link(link), None, quality, 1)
     }
 
     /// One row per named site for Ajustes → Cookies.

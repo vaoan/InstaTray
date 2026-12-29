@@ -1,6 +1,6 @@
 // Reading the English tables (lang/en/*.tsv), shared by two build scripts through include!: back/shared/build.rs
 // (embeds them for lang.rs) and back/window/build.rs (makes the Slint catalog). Their lines: lang_lines.rs, which
-// lang.rs `parse` reads them with too.
+// lang.rs `parse_lines` reads them with too.
 // The including file imports `std::{fs, path::Path}`.
 
 /// The tables' texts, sorted by file name; tells cargo to build again when the folder, any table or the two reading

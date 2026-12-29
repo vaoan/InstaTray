@@ -5,6 +5,8 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
+use crate::util::lock;
+
 #[derive(Clone, Default, Debug)]
 pub struct Cancel(Arc<State>);
 
@@ -87,9 +89,4 @@ impl Cancel {
             }
         }
     }
-}
-
-/// The mutex's value, also when a thread panicked holding it (the values guarded in this crate stay usable).
-pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }

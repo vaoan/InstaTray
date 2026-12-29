@@ -9,6 +9,7 @@ use crate::downloads::{self, Downloads, Hooks};
 use crate::placement;
 use crate::remote::{Dispatch, Remote};
 use crate::settings::{self, Settings};
+use crate::SettingsTab;
 use instatray_shared::ops::Event;
 use slint::winit_030::{winit, EventLoopBuilder};
 use slint::ComponentHandle;
@@ -22,9 +23,8 @@ thread_local! {
 }
 
 /// What opens at start besides the downloads window (`--settings`, `--actions ID`: for checking them by hand).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Also {
-    #[default]
     Nothing,
     Settings,
     Actions(u64),
@@ -32,19 +32,19 @@ pub enum Also {
 
 pub fn run(port: u16, show: bool, also: Also) -> i32 {
     if let Err(e) = backend() {
-        eprintln!("InstaTray front: no window system: {e}");
+        crate::log!("no window system: {e}");
         return 1;
     }
     let dispatch: Dispatch = Arc::new(|task| {
         let _ = slint::invoke_from_event_loop(task);
     });
     let Some(remote) = Remote::connect(port, dispatch) else {
-        eprintln!("InstaTray front: no back on port {port}");
+        crate::log!("no back on port {port}");
         return 1;
     };
     remote.start(event, || std::process::exit(0)); // the back went away: so does the front
     if !remote.first_state() {
-        eprintln!("InstaTray front: the back did not answer");
+        crate::log!("the back did not answer");
         return 1;
     }
     REMOTE.with(|r| *r.borrow_mut() = Some(remote.clone()));
@@ -58,7 +58,7 @@ pub fn run(port: u16, show: bool, also: Also) -> i32 {
     }
     // runs with no window too: a hidden front waits for "show"
     if let Err(e) = slint::run_event_loop_until_quit() {
-        eprintln!("InstaTray front: {e}");
+        crate::log!("{e}");
         return 1;
     }
     0
@@ -96,7 +96,7 @@ fn show_window() {
         None => match Downloads::new(&remote, hooks(&remote)) {
             Ok(d) => d,
             Err(e) => {
-                eprintln!("InstaTray front: can't build the window: {e}");
+                crate::log!("can't build the window: {e}");
                 return;
             }
         },
@@ -126,19 +126,18 @@ fn close_window(remote: &Arc<Remote>) {
     }
 }
 
-/// Ajustes: one at a time (opened again = brought to the front), centred over the downloads window; on `tab`
-/// when given.
-fn open_settings(remote: &Arc<Remote>, tab: Option<i32>) {
-    if settings::is_open() {
-        settings::with(|s| {
-            s.show_tab(tab);
-            placement::raise(&s.ui);
-        });
+/// Ajustes: one at a time (opened again = read again and brought to the front), centred over the downloads
+/// window; on `tab` when given.
+fn open_settings(remote: &Arc<Remote>, tab: Option<SettingsTab>) {
+    if let Some(s) = settings::current() {
+        s.open();
+        s.show_tab(tab);
+        placement::raise(&s.ui);
         return;
     }
     let s = match Settings::new(remote, crate::settings_view::quality_sites(), Rc::new(settings::close)) {
         Ok(s) => s,
-        Err(e) => return eprintln!("InstaTray front: can't build Ajustes: {e}"),
+        Err(e) => return crate::log!("can't build Ajustes: {e}"),
     };
     s.open();
     s.show_tab(tab);
@@ -147,29 +146,31 @@ fn open_settings(remote: &Arc<Remote>, tab: Option<i32>) {
 
 /// Acciones of a row: one window at a time, showing the row asked for last.
 fn open_actions(remote: &Arc<Remote>, job: u64) {
-    if actions::is_open() {
-        actions::with(|a| {
-            if a.set_job(job) {
-                a.open();
-                placement::raise(&a.ui);
-            }
-        });
+    if let Some(a) = actions::current() {
+        if a.set_job(job) {
+            a.open();
+            placement::raise(&a.ui);
+        }
         return;
     }
-    let a = match Actions::new(remote, job, Rc::new(actions::close)) {
+    let r = remote.clone();
+    let a = match Actions::new(remote, job, Rc::new(actions::close), Rc::new(move |tab| open_settings(&r, tab))) {
         Ok(Some(a)) => a,
         Ok(None) => return, // the back doesn't list the row any more
-        Err(e) => return eprintln!("InstaTray front: can't build Acciones: {e}"),
+        Err(e) => return crate::log!("can't build Acciones: {e}"),
     };
     a.open();
     place(&a.ui);
 }
 
+/// How long a window just shown takes to get a place on screen.
+const PLACE_AFTER: Duration = Duration::from_millis(50);
+
 /// Centred over the downloads window (once both are on screen: a window just shown has no place yet), then to
 /// the front.
 fn place<C: ComponentHandle + 'static>(ui: &C) {
     let weak = ui.as_weak();
-    slint::Timer::single_shot(Duration::from_millis(50), move || {
+    slint::Timer::single_shot(PLACE_AFTER, move || {
         let Some(ui) = weak.upgrade() else { return };
         downloads::with(|d| placement::center_over(ui.window(), d.ui.window()));
     });

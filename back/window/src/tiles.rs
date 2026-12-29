@@ -15,7 +15,12 @@ const APP_ICON_PX: u32 = 128;
 
 fn image(size: u32, palette: Palette, mark: Mark) -> Image {
     let (w, h, rgba) = instatray_icon::render_rgba(size, palette, mark, None);
-    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, w, h))
+    rgba_image(w, h, &rgba)
+}
+
+/// Straight RGBA pixels, `w` × `h`, as an image.
+fn rgba_image(w: u32, h: u32, rgba: &[u8]) -> Image {
+    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba, w, h))
 }
 
 thread_local! {
@@ -35,7 +40,7 @@ pub fn tile(site: Site) -> Image {
 /// A video's picture (PNG, as the back sent it); None when it isn't one.
 pub fn picture(png: &[u8]) -> Option<Image> {
     let (w, h, rgba) = instatray_icon::decode_rgba(png)?;
-    Some(Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, w, h)))
+    Some(rgba_image(w, h, &rgba))
 }
 
 /// The app's icon (the idle tile with its arrow), for the window and the yes/no sheet.

@@ -1,5 +1,5 @@
 //! "Abrir al iniciar sesión" (Ajustes): whether the system opens InstaTray at login, and from which copy.
-//! (Port of Autostart.java.) Windows: a shortcut in the Startup folder (what install.ps1 creates); entries left by
+//! Windows: a shortcut in the Startup folder (what install.ps1 creates); entries left by
 //! other copies are found in that folder and in the registry's Run key. macOS: a LaunchAgent that opens the .app.
 //! Turning it on leaves exactly one entry, for the copy that is running; off removes every entry.
 //! The parsing is pure (tested); only current/set touch the system.
@@ -55,7 +55,7 @@ const LABEL: &str = "local.instatray";
 
 /// Prints "lnk<TAB>file<TAB>target arguments" per Startup shortcut and "run<TAB>name<TAB>command" per Run value.
 fn windows_list_command() -> Vec<String> {
-    powershell(concat!(
+    platform::powershell(concat!(
         "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'SilentlyContinue'; \
          $sh = New-Object -ComObject WScript.Shell; \
          Get-ChildItem ([Environment]::GetFolderPath('Startup')) -Filter *.lnk | ForEach-Object { \
@@ -68,34 +68,22 @@ fn windows_list_command() -> Vec<String> {
     ))
 }
 
-/// Creates Startup\InstaTray.lnk from the `IT_EXE` / `IT_ICO` environment variables (no quoting issues).
+/// Creates the Startup shortcut (`platform::STARTUP_LNK`) from the `IT_EXE` / `IT_ICO` environment variables (no
+/// quoting issues).
 fn windows_create_command() -> Vec<String> {
-    powershell(
+    platform::powershell(&format!(
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path \
-         ([Environment]::GetFolderPath('Startup')) 'InstaTray.lnk')); $s.TargetPath = $env:IT_EXE; $s.Arguments = ''; \
+         ([Environment]::GetFolderPath('Startup')) '{}')); $s.TargetPath = $env:IT_EXE; $s.Arguments = ''; \
          $s.WorkingDirectory = (Split-Path $env:IT_EXE); \
-         if (Test-Path $env:IT_ICO) { $s.IconLocation = $env:IT_ICO }; $s.Save()",
-    )
-}
-
-/// The script goes base64-encoded (UTF-16LE), so no quoting can break it.
-fn powershell(script: &str) -> Vec<String> {
-    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    proc::strings(&[
-        "powershell.exe",
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-EncodedCommand",
-        &crate::b64::encode(&bytes),
-    ])
+         if (Test-Path $env:IT_ICO) {{ $s.IconLocation = $env:IT_ICO }}; $s.Save()",
+        platform::STARTUP_LNK
+    ))
 }
 
 /// Whether an entry's command opens InstaTray: the back's exe, or the jar of an older copy.
 fn opens_instatray(command: &str) -> bool {
     let c = command.to_lowercase();
-    c.contains("instatray.jar") || c.contains("instatray.exe")
+    c.contains("instatray.jar") || c.contains(&platform::BACK_EXE.to_lowercase())
 }
 
 /// The entries of `windows_list_command`'s output that open InstaTray.
@@ -140,12 +128,12 @@ fn app_of(file: &Path) -> Option<PathBuf> {
 
 /// What to show of an entry: the exe, jar (or .app) it opens.
 fn target(command: &str) -> String {
-    const EXE: &str = "instatray.exe";
     static R: OnceLock<Regex> = OnceLock::new();
+    let exe = platform::BACK_EXE.to_ascii_lowercase();
     // the program is InstaTray itself: what follows are only arguments (2.0.0's installer left the Java version's
     // "-jar …InstaTray.jar" in the shortcut it rewrote, and the entry was read as another copy's)
-    if let Some(i) = command.to_ascii_lowercase().find(EXE) {
-        return command[..i + EXE.len()].trim_start_matches('"').trim().to_string();
+    if let Some(i) = command.to_ascii_lowercase().find(&exe) {
+        return command[..i + exe.len()].trim_start_matches('"').trim().to_string();
     }
     let r = R.get_or_init(|| Regex::new(r#"(?i)([^"]*instatray\.(?:jar|exe))"#).unwrap());
     let Some(found) = r.captures_iter(command).last().map(|c| c[1].trim().to_string()) else {
@@ -219,24 +207,43 @@ pub fn set(on: bool) -> Status {
     let Some(mine) = mine() else { return Status::of(State::UNAVAILABLE) };
     for e in entries() {
         if e.kind == Kind::Run {
-            let _ = proc::run(&platform::reg_delete_value(RUN_KEY, &e.id), &[]);
+            log_failed(
+                &format!("removing the Run value {}", e.id),
+                ran(&platform::reg_delete_value(RUN_KEY, &e.id), &[]),
+            );
         } else {
-            let _ = std::fs::remove_file(&e.id);
+            log_failed(&format!("removing {}", e.id), std::fs::remove_file(&e.id));
         }
     }
     if on && platform::WINDOWS {
-        let ico = Path::new(&mine).with_file_name("InstaTray.ico");
+        let ico = Path::new(&mine).with_file_name(platform::ICON_FILE);
         let env =
             vec![("IT_EXE".to_string(), mine.clone()), ("IT_ICO".to_string(), ico.to_string_lossy().into_owned())];
-        let _ = proc::run(&windows_create_command(), &env);
+        log_failed("creating the Startup shortcut", ran(&windows_create_command(), &env));
     } else if on {
         let f = agent_file();
-        if let Some(dir) = f.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(&f, agent_plist(&mine));
+        let written =
+            f.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&f, agent_plist(&mine)));
+        log_failed(&format!("writing {}", f.display()), written);
     }
     current() // what is really there
+}
+
+/// A command run to its end: an error unless it exited 0 (its words in the error).
+fn ran(cmd: &[String], env: &[(String, String)]) -> std::io::Result<()> {
+    let out = proc::run(cmd, env)?;
+    if out.ok() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("exit {}: {}", out.exit, out.text.trim())))
+    }
+}
+
+/// The system said no: the log says what and why (the status Ajustes shows is read again anyway).
+fn log_failed(what: &str, result: std::io::Result<()>) {
+    if let Err(e) = result {
+        crate::log::write(format!("ERROR login entry: {what}: {e}"));
+    }
 }
 
 #[cfg(test)]
@@ -261,7 +268,12 @@ mod tests {
         assert_eq!(target(&kept[0].command), "C:\\New\\InstaTray.exe");
         assert_eq!(status(&kept, Some("C:\\New\\InstaTray.exe"), true).state, State::ON);
         assert_eq!(status(&e, None, true).state, State::UNAVAILABLE);
-        assert!(windows_create_command().last().unwrap().len() > 100);
+        let created = crate::b64::decode(windows_create_command().last().unwrap());
+        let units: Vec<u16> = created.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let created = String::from_utf16(&units).unwrap();
+        assert!(
+            created.contains("'InstaTray.lnk')); $s.TargetPath = $env:IT_EXE") && created.contains("{ $s.IconLocation")
+        );
         let encoded = crate::b64::decode(windows_list_command().last().unwrap());
         let units: Vec<u16> = encoded.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         let script = String::from_utf16(&units).unwrap();

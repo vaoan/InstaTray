@@ -1,5 +1,5 @@
-# What back and window both word (back/shared: job.rs = a row's state and progress line, names.rs = catch-all
-# site names and folders): spanish<TAB>english
+# What back and window both word (back/shared: job.rs = a row's status, state, progress line and the failure
+# reasons both read, names.rs = catch-all site names and folders): spanish<TAB>english
 Documentos	Documents
 Reintento en %d s	Retry in %d s
 preparando…	preparing…
@@ -7,3 +7,13 @@ quedan %s	%s left
 Ya estaba en la carpeta	It was already in the folder
 Otros sitios	Other sites
 Video embebido	Embedded video
+Descargando	Downloading
+En cola	Queued
+Listo	Done
+Falló	Failed
+Cancelado	Cancelled
+%s pide sesión: exporta cookies nuevas de %s a Descargas	%s needs you signed in: export fresh cookies from %s to Downloads
+Pixiv pide conectar tu cuenta (solo una vez): sigue los pasos en la Terminal y reintenta	Pixiv needs your account connected (one time only): follow the steps in Terminal and retry
+A yt-dlp le falta su componente para YouTube: pulsa «Instalar o actualizar» en Ajustes y reintenta	yt-dlp is missing its YouTube component: press “Install or update” in Settings and retry
+El disco está lleno: libera espacio y reintenta	The disk is full: free up space and retry
+Falta %s: pulsa «Instalar o actualizar» en Ajustes y reintenta	%s is missing: press “Install or update” in Settings and retry

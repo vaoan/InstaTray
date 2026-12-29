@@ -26,7 +26,7 @@ pub(crate) fn delete_partials(destinations: &[String], fragments: u32, l: &mut d
         let mut deleted = 0;
         for i in 1..=fragments {
             for frag in [format!("{d}.part-Frag{i}"), format!("{d}.part-Frag{i}.part")] {
-                if fs::remove_file(&frag).is_ok() {
+                if matches!(jre::delete_if_exists(&frag), Ok(true)) {
                     deleted += 1;
                 }
             }
@@ -96,10 +96,7 @@ pub(crate) fn usable_space(dir: &Path) -> Option<i64> {
 #[cfg(windows)]
 pub(crate) fn usable_space(dir: &Path) -> Option<i64> {
     use std::os::windows::ffi::OsStrExt;
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetDiskFreeSpaceExW(dir: *const u16, available: *mut u64, total: *mut u64, free: *mut u64) -> i32;
-    }
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     if !dir.is_dir() {
         return None;
     }

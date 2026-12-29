@@ -3,6 +3,7 @@ package instatray.core;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /** The command lines the tools are run with. */
 final class Commands {
@@ -45,7 +46,8 @@ final class Commands {
                 // --print implies quiet mode, which hides progress: force it back on
                 "--newline", "--no-quiet", "--progress", "--no-overwrites", "--restrict-filenames",
                 "--progress-template",
-                "download:" + Progress.PREFIX + "%(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s"
+                "download:" + Progress.PREFIX + "%(progress.downloaded_bytes)s"
+                        + " %(progress.total_bytes,progress.total_bytes_estimate)s"
                         + " %(progress.speed)s %(progress.eta)s",
                 "--no-playlist",
                 "--match-filter", "!is_live", // never start recording a live stream
@@ -112,7 +114,8 @@ final class Commands {
 
     /** The command line of {@link Fetch#plannedHeight}: the download's format choice, printing only the height. */
     static List<String> plannedHeight(Fetch.Request r, Tools tools, Path cookiesCopy) {
-        return question(r, tools, cookiesCopy, "-f", r.quality().ytDlpFormat(), "-S", CODEC_ORDER, "--print", "%(height)s");
+        return question(r, tools, cookiesCopy,
+                "-f", r.quality().ytDlpFormat(), "-S", CODEC_ORDER, "--print", "%(height)s");
     }
 
     /** The command line of {@link Fetch#publishedDate}: only the upload date, nothing downloaded. */
@@ -131,8 +134,11 @@ final class Commands {
         return template.substring(0, template.length() - extension.length()) + " [" + tag + "]" + extension;
     }
 
+    /** Characters file names can't hold, on any system. */
+    private static final Pattern UNSAFE_IN_NAME = Pattern.compile("[\\\\/:*?\"<>|\\p{Cntrl}]");
+
     /** The tag with characters file names can't hold (on any system) replaced by "_". */
     private static String safeTag(String tag) {
-        return tag.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_");
+        return UNSAFE_IN_NAME.matcher(tag).replaceAll("_");
     }
 }

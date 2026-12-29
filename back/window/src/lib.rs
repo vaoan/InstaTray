@@ -11,6 +11,8 @@
 //! - front.rs: the process (connect, show/hide, quit); look.rs: the language; motion.rs: the system's "reduce
 //!   motion"; theme.rs: the palettes; frame.rs: what every window shares (its look, the choices followed after each
 //!   state, the yes/no sheet, Ajustes' and Acciones' height).
+//! - tiles.rs: the site tiles and the app icon (the icon crate's pictures); glass.rs: the bars' shimmer / sweep
+//!   clock; pickers.rs: the system's folder and file pickers (and the two choices they set).
 //! - preview.rs: `--preview DIR`, pictures drawn headless.
 
 // the code Slint generates from ui/*.slint (its paths are fully qualified on purpose)
@@ -19,6 +21,14 @@ mod generated {
     slint::include_modules!();
 }
 pub use generated::*;
+
+/// A line on stderr (the back keeps it in front.log), marked as the front's.
+macro_rules! log {
+    ($($arg:tt)*) => {
+        eprintln!("InstaTray front: {}", format_args!($($arg)*))
+    };
+}
+pub(crate) use log;
 
 /// Wires one of a window's callbacks (`on_x`) to its owner, held weakly so the window never keeps it alive:
 /// `on!(self, on_picked, |s, i| s.pick(i))`. The owner has the window in its `ui` field.
@@ -69,10 +79,6 @@ macro_rules! window_slot {
         /// Lets the window go.
         pub fn forget() {
             CURRENT.with(|c| *c.borrow_mut() = None);
-        }
-
-        pub fn is_open() -> bool {
-            CURRENT.with(|c| c.borrow().is_some())
         }
 
         /// Hides the window and lets it go once the current event is over (never from inside its own callback).

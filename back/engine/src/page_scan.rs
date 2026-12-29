@@ -15,56 +15,64 @@ const DELIMITERS: &str = r#"\s<>"'`()"#;
 /// The extension of a video file or stream manifest, with its dot.
 const VIDEO_FILE: &str = r"\.(?:mp4|m4v|mov|webm|m3u8|mpd)";
 
+/// `pattern!(NAME, re | re_i | full, "java pattern")`: a pattern compiled on first use (`jre`), with the doc comments
+/// written above it.
 macro_rules! pattern {
-    ($name:ident, $f:ident, $p:expr) => {
+    ($(#[$doc:meta])* $name:ident, $f:ident, $p:expr) => {
+        $(#[$doc])*
         static $name: LazyLock<Regex> = LazyLock::new(|| jre::$f($p));
     };
 }
 
 pattern!(HTML_TAG, re_i, r"<(video|source|iframe|embed|meta|link|base)\b([^>]*)>");
 pattern!(HTML_ATTR, re, r#"([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#);
-// Java: (?:https?:)?//[^D]+?\.(?:ext)(?:\?[^D]*)?(?=[D]|$) with D = \s<>"'`(). The lookahead becomes a consumed
-// delimiter after group 1; no match can start with a delimiter, so the next search finds the same matches.
 pattern!(
+    /// Java: `(?:https?:)?//[^D]+?\.(?:ext)(?:\?[^D]*)?(?=[D]|$)` with D = `DELIMITERS`. The lookahead becomes a
+    /// consumed delimiter after group 1; no match can start with a delimiter, so the next search finds the same
+    /// matches.
     MEDIA_URL,
     re_i,
     &format!(r"((?:https?:)?//[^{DELIMITERS}]+?{VIDEO_FILE}(?:\?[^{DELIMITERS}]*)?)(?:[{DELIMITERS}]|$)")
 );
 pattern!(JSON_VIDEO, re, r#""(contentUrl|embedUrl)"\s*:\s*"([^"]+)""#);
-// Media paths relative to the page: "/media/clip.mp4", './v/index.m3u8'. Java's "/(?!/)[^D]+?" is "/[^D/][^D]*?".
 pattern!(
+    /// Media paths relative to the page: "/media/clip.mp4", './v/index.m3u8'. Java's `/(?!/)[^D]+?` is `/[^D/][^D]*?`.
     RELATIVE_MEDIA,
     re_i,
     &format!(r#"["'](\.{{0,2}}/[^{DELIMITERS}/][^{DELIMITERS}]*?{VIDEO_FILE}(?:\?[^{DELIMITERS}]*)?)["']"#)
 );
-// Video attributes of any element: data-video="…", data-hls-src="…", data-mp4="…".
 pattern!(
+    /// Video attributes of any element: `data-video="…"`, `data-hls-src="…"`, `data-mp4="…"`.
     DATA_VIDEO_ATTR,
     re_i,
     r#"\sdata-(?:video|video-src|video-url|src-video|hls|hls-src|hls-url|dash|dash-src|mp4|stream|stream-url|stream-src)\s*=\s*(?:"([^"]*)"|'([^']*)')"#
 );
-// Player configs (JW Player, Clappr, custom ones): file: "…", hls: "…", videoUrl: "…".
 pattern!(
+    /// Player configs (JW Player, Clappr, custom ones): file: "…", hls: "…", videoUrl: "…".
     PLAYER_CONFIG_URL,
     re_i,
     r#"["']?(?:file|hls|hlsUrl|hls_url|dash|dashUrl|mp4|videoUrl|video_url|videoSrc|streamUrl|stream_url|manifestUrl|playbackUrl)["']?\s*:\s*["']((?:https?:)?/[^"'\s<>]+)["']"#
 );
-// Plyr players that wrap YouTube/Vimeo: data-plyr-provider="youtube" data-plyr-embed-id="ID" (either order).
 pattern!(
+    /// Plyr players that wrap YouTube/Vimeo: `data-plyr-provider="youtube" data-plyr-embed-id="ID"` (either order).
     PLYR_EMBED,
     re_i,
     r#"<[^>]*?data-plyr-provider\s*=\s*["'](youtube|vimeo)["'][^>]*>|<[^>]*?data-plyr-embed-id[^>]*>"#
 );
 pattern!(PLYR_ATTRS, re_i, r#"data-plyr-(provider|embed-id)\s*=\s*["']([^"']+)["']"#);
-// Quality lists of player configs: sources: [{file: "…", label: "720p"}, …] (Video.js, JW Player, Plyr).
-pattern!(SOURCE_LIST, re_i, r#"["']?(?:sources|qualities|renditions|levels)["']?\s*:\s*\[([^\[\]]*)\]"#);
+pattern!(
+    /// Quality lists of player configs: `sources: [{file: "…", label: "720p"}, …]` (Video.js, JW Player, Plyr).
+    SOURCE_LIST, re_i, r#"["']?(?:sources|qualities|renditions|levels)["']?\s*:\s*\[([^\[\]]*)\]"#
+);
 pattern!(SOURCE_ENTRY, re, r"\{([^{}]*)\}");
 pattern!(ENTRY_URL, re_i, r#"["']?(?:file|src|url)["']?\s*:\s*["']([^"']+)["']"#);
 pattern!(ENTRY_QUALITY, re_i, r#"["']?(?:label|quality|res|height|size)["']?\s*:\s*["']?(\d{3,4})"#);
-// Quality in a <source> attribute (Plyr size="720", res="1080", label="480p").
-pattern!(ATTR_QUALITY, re, r"\d{3,4}");
-// Files a page lists that are never video (JSON-LD contentUrl also names images, og:video can be a thumbnail).
 pattern!(
+    /// Quality in a `<source>` attribute (Plyr size="720", res="1080", label="480p").
+    ATTR_QUALITY, re, r"\d{3,4}"
+);
+pattern!(
+    /// Files a page lists that are never video (JSON-LD contentUrl also names images, og:video can be a thumbnail).
     NOT_VIDEO,
     re_i,
     r"\.(?:jpe?g|png|gif|webp|avif|svg|ico|bmp|mp3|m4a|aac|ogg|wav|flac|css|js|json|pdf|vtt|srt)(?:[?#].*)?$"

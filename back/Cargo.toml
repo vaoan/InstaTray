@@ -20,17 +20,21 @@ serde_json = { version = "1", features = ["preserve_order"] }
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 # each crate adds the Win32 features it calls
 windows-sys = "0.60"
+# Slint and its two companions pinned to one release: the build compiles the .slint files with slint-build, and the
+# UI tests drive the windows with i-slint-backend-testing, which only works with the same Slint (window's features)
+slint = { version = "=1.19.1", default-features = false }
+slint-build = "=1.19.1"
+i-slint-backend-testing = "=1.19.1"
 # ours
 instatray-engine = { path = "engine" }
 instatray-shared = { path = "shared" }
 instatray-icon = { path = "icon" }
 instatray = { path = "app" }
 
-
 [workspace.package]
 # the app's version (back, window, shared; build.sh puts it in Info.plist, Ajustes → Acerca de shows it); the engine
 # and the icon crate have their own
-version = "2.0.1"
+version = "2.1.0"
 edition = "2021"
 license = "0BSD"
 # none of these go to crates.io (cargo-deny then accepts the path dependencies between them)

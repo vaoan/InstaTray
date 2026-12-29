@@ -1,11 +1,24 @@
 package instatray.core;
 
+import java.io.File;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-/** Stopping the tools. */
+/** Starting and stopping the tools. */
 final class Processes {
     private Processes() {
+    }
+
+    /** The system's empty input ("NUL" on Windows), what a tool reads instead of the app's stdin. */
+    private static final File NO_INPUT =
+            new File(System.getProperty("os.name", "").startsWith("Windows") ? "NUL" : "/dev/null");
+
+    /**
+     * A command for a tool, reading nothing (Rust: {@code Stdio::null()}): a tool that asks something gets the end of
+     * its input at once instead of waiting on the app's.
+     */
+    static ProcessBuilder builder(List<String> command) {
+        return new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.from(NO_INPUT));
     }
 
     /** How long a stopping tool gets, in seconds, before it (and then each child) is killed by force. */
