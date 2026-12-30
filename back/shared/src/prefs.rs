@@ -18,6 +18,8 @@ pub mod key {
     /// Not saved: every start watches.
     pub const WATCHING: &str = "watching";
     pub const NOTIFICATIONS: &str = "notifications";
+    /// A finished download notifies (its click plays the video).
+    pub const NOTIFY_DONE: &str = "notifyDone";
     pub const SUBFOLDERS: &str = "subfolders";
     pub const EMBEDS: &str = "embeds";
     pub const FAST: &str = "fast";
@@ -129,7 +131,10 @@ channel_enum! {
 pub struct Values {
     /// The clipboard is watched. Not saved: every start watches.
     pub watching: bool,
+    /// A download that fails for good notifies.
     pub notifications: bool,
+    /// A finished download notifies; a click on it plays the video, as "Ver" does.
+    pub notify_done: bool,
     /// One subfolder per site (Videos/Instagram, Videos/YouTube…) instead of everything together.
     pub subfolders: bool,
     /// Opt-in: pages no extractor knows go to yt-dlp's Generic extractor.
@@ -197,6 +202,8 @@ pub fn read(p: &Props) -> Values {
         // never saved by the back (every start watches); a state's "prefs" says it
         watching: flag(key::WATCHING, true),
         notifications: flag(key::NOTIFICATIONS, true),
+        // on by default (2026-12-29: the user asked for it)
+        notify_done: flag(key::NOTIFY_DONE, true),
         subfolders: flag(key::SUBFOLDERS, false),
         embeds: flag(key::EMBEDS, false),
         fast: flag(key::FAST, true),
@@ -266,6 +273,14 @@ impl Prefs {
 
     pub fn set_notifications(&self, on: bool) {
         self.apply(key::NOTIFICATIONS, Some(&on.to_string()));
+    }
+
+    pub fn notify_done(&self) -> bool {
+        self.get(|v| v.notify_done)
+    }
+
+    pub fn set_notify_done(&self, on: bool) {
+        self.apply(key::NOTIFY_DONE, Some(&on.to_string()));
     }
 
     pub fn subfolders(&self) -> bool {
@@ -464,6 +479,7 @@ fn props_of(v: &Values) -> Props {
     };
     put(key::WATCHING, v.watching.to_string());
     put(key::NOTIFICATIONS, v.notifications.to_string());
+    put(key::NOTIFY_DONE, v.notify_done.to_string());
     put(key::SUBFOLDERS, v.subfolders.to_string());
     put(key::EMBEDS, v.embeds.to_string());
     put(key::FAST, v.fast.to_string());

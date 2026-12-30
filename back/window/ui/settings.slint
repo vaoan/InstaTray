@@ -38,7 +38,7 @@ export struct TabName {
 }
 
 // The switches backed by one choice each (settings.rs flips it).
-export enum PrefSwitch { subfolders, watching, embeds, fast, front-at-start, notifications }
+export enum PrefSwitch { subfolders, watching, embeds, fast, front-at-start, notifications, notify-done }
 
 // A site's menu in the Calidad tab: "Predeterminada (1080p)" or its own cap.
 export struct PickRow {
@@ -87,6 +87,7 @@ export component SettingsWindow inherits FormWindow {
     in property <string> startup-tip;
     in property <bool> front-at-start;
     in property <bool> notify;
+    in property <bool> notify-done;
     in property <string> cookies-summary;
     in property <string> clean-help;
     in property <bool> clean-enabled: true;
@@ -300,8 +301,16 @@ export component SettingsWindow inherits FormWindow {
 
                     Card {
                         OptionSwitch {
+                            title: @tr("Avisar cuando termine una descarga");
+                            help: @tr("Un clic en el aviso abre el video, como Ver.");
+                            on: notify-done;
+                            toggled => { root.flip(PrefSwitch.notify-done); }
+                        }
+
+                        OptionSwitch {
+                            first: false;
                             title: @tr("Avisar si una descarga falla");
-                            help: @tr("Las descargas que salen bien nunca avisan.");
+                            help: @tr("Un clic en el aviso abre la ventana.");
                             on: notify;
                             toggled => { root.flip(PrefSwitch.notifications); }
                         }

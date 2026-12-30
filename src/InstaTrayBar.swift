@@ -11,10 +11,15 @@
 //   read                  answers "clipboard <base64 text> <base64 html>" (the pasteboard's plain text and the HTML of
 //                         a rich copy, each "" when absent)
 //   copy <base64 text>    puts the text on the pasteboard
+//   notify <tag> <base64 title> <base64 text>   a notification (UserNotifications: needs this program to be its
+//                         bundle's main one, Contents/Helpers/InstaTrayBar.app; macOS asks the user once)
 // It writes "click <tag>" to stdout when a menu item is chosen, and "clip" when the pasteboard changes (and once at
 // start): checking the change count is nearly free, so the app reads the clipboard only when there is something new.
+// A notification clicked writes "notified <tag>"; one it could not show, "unnotified <tag> <why>" (the app then
+// shows it another way).
 // It exits when stdin closes (the app quit or died).
 import AppKit
+import UserNotifications
 
 /// One line to the app, at once (stdout is a pipe: without the flush it would wait in the buffer).
 func say(_ line: String) {
@@ -62,6 +67,10 @@ final class Bar: NSObject, NSMenuDelegate {
                   let text = String(data: data, encoding: .utf8) else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
+        case "notify":
+            guard parts.count > 3 else { return }
+            let field = { (b: String) in String(data: Data(base64Encoded: b) ?? Data(), encoding: .utf8) ?? "" }
+            notes.post(tag: parts[1], title: field(parts[2]), text: field(parts[3]))
         case "tip":
             item.button?.toolTip = parts.count > 1 ? parts[1] : nil
         case "menu":
@@ -105,6 +114,57 @@ final class Bar: NSObject, NSMenuDelegate {
         say("click\t\(sender.tag)")
     }
 }
+
+/// The app's notifications: shown even while it is "in front", their clicks told to the app.
+final class Notes: NSObject, UNUserNotificationCenterDelegate {
+    /// Nil outside an app bundle (a cargo run): UserNotifications would stop the program.
+    let center: UNUserNotificationCenter? = Bundle.main.bundleIdentifier == nil ? nil : .current()
+
+    override init() {
+        super.init()
+        center?.delegate = self
+        // asked at start, while this long-lived program waits for the answer (asked only when a download had ended,
+        // the question could outlive nothing and an unanswered one counted as "no"); macOS asks only once
+        center?.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    func post(tag: String, title: String, text: String) {
+        guard let center else {
+            say("unnotified\t\(tag)\tnot in an app bundle")
+            return
+        }
+        center.requestAuthorization(options: [.alert, .sound]) { granted, error in
+            guard granted else {
+                say("unnotified\t\(tag)\tnot allowed: \(error.map { "\($0)" } ?? "the user said no")")
+                return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = text
+            content.sound = .default
+            content.userInfo = ["tag": tag]
+            center.add(UNNotificationRequest(identifier: "instatray-\(tag)", content: content, trigger: nil)) { error in
+                if let error { say("unnotified\t\(tag)\t\(error)") }
+            }
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           let tag = response.notification.request.content.userInfo["tag"] as? String {
+            say("notified\t\(tag)")
+        }
+        done()
+    }
+}
+
+let notes = Notes()
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)

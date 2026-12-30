@@ -32,7 +32,9 @@ Espera entre reintentos	Wait between retries
 Cada reintento espera un poco más.	Each retry waits a little longer.
 Avisos	Notifications
 Avisar si una descarga falla	Notify if a download fails
-Las descargas que salen bien nunca avisan.	Downloads that succeed never notify.
+Un clic en el aviso abre la ventana.	Clicking the notification opens the window.
+Avisar cuando termine una descarga	Notify when a download finishes
+Un clic en el aviso abre el video, como Ver.	Clicking the notification plays the video, like Play.
 Buscando cookies…	Looking for cookies…
 Cookies	Cookies
 Exporta las cookies de cada sitio a Descargas para videos privados.	Export each site's cookies to Downloads for private videos.

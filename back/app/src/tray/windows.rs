@@ -1,11 +1,11 @@
 //! Windows: the notification-area icon (`Shell_NotifyIconW`) on a hidden top-level window, its popup menu, the
 //! balloon notifications and the clipboard. The message loop runs on the main thread; other threads post work to
 //! it (`WM_APP_RUN`), since icons and menus belong to the thread that made the window. Tried on a real Windows 11
-//! (2026-12-28): icon, tooltip, menu, double-click, clipboard.
+//! (2026-12-28): icon, tooltip, menu, double-click, clipboard. Not tried there: a click on a balloon.
 
 use super::{Backend, Clipboard, Events, Line};
 use crate::platform::{wide, APP_NAME};
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
@@ -24,10 +24,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetCursorPos, GetMessageW, PostMessageW, RegisterClassW, RegisterWindowMessageW,
     SetForegroundWindow, SetTimer, TrackPopupMenu, TranslateMessage, HICON, ICONINFO, MF_CHECKED, MF_GRAYED,
     MF_SEPARATOR, MF_STRING, MSG, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU,
-    WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WM_TIMER, WM_USER, WNDCLASSW,
 };
 
 const WM_TRAY: u32 = WM_APP + 1;
+/// The balloon was clicked (`NIN_BALLOONUSERCLICK`, `WM_USER` + 5: the icon's callback message carries it).
+const NIN_BALLOONUSERCLICK: u32 = WM_USER + 5;
 const WM_APP_RUN: u32 = WM_APP + 2;
 const CF_UNICODETEXT: u32 = 13;
 const ID_BASE: usize = 1000;
@@ -42,6 +44,8 @@ struct Shared {
     menu: Mutex<Vec<Line>>,
     tip: Mutex<String>,
     icon: AtomicIsize,
+    /// The tag of the balloon on screen (only one shows at a time): what a click on it reports.
+    balloon: AtomicU64,
 }
 
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
@@ -148,6 +152,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     if msg == WM_TRAY {
         match (lp & 0xFFFF) as u32 {
             WM_LBUTTONDBLCLK => (s.events.activate)(),
+            NIN_BALLOONUSERCLICK => (s.events.notified)(s.balloon.load(Ordering::Relaxed)),
             WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(hwnd, s),
             _ => {}
         }
@@ -172,6 +177,7 @@ pub fn run(events: Events, ready: impl FnOnce(Arc<dyn Backend>)) {
         menu: Mutex::new(Vec::new()),
         tip: Mutex::new(APP_NAME.into()),
         icon: AtomicIsize::new(0),
+        balloon: AtomicU64::new(0),
     });
     let _ = SHARED.set(shared.clone());
     unsafe {
@@ -264,10 +270,13 @@ impl Backend for Tray {
         false
     }
 
-    /// The icon's balloon is a regular Windows notification.
-    fn notify(&self, title: &str, text: &str) {
+    /// The icon's balloon is a regular Windows notification; a click on it is reported with its tag.
+    fn notify(&self, title: &str, text: &str, tag: u64) {
         let (title, text) = (title.to_string(), text.to_string());
         post(move |hwnd| {
+            if let Some(s) = SHARED.get() {
+                s.balloon.store(tag, Ordering::Relaxed);
+            }
             let mut n = notify_data(hwnd);
             n.uFlags = NIF_INFO;
             n.dwInfoFlags = NIIF_INFO;

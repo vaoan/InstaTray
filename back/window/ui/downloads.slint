@@ -132,6 +132,8 @@ export component DownloadsWindow inherits Window {
     in property <string> empty-text;
     // the empty list offers the link sheet (nothing filtered out)
     in property <bool> empty-invites;
+    // the empty list offers to clear the chip, the search and the menus (something filters it)
+    in property <bool> empty-clears;
     // Detalles
     in property <bool> details-open;
     in property <string> details-text;
@@ -161,6 +163,7 @@ export component DownloadsWindow inherits Window {
     callback open-settings();
     callback chip-clicked(int);
     callback search-edited();
+    callback clear-filters();
     callback site-picked(int);
     callback author-picked(int);
     callback sort-picked(int);
@@ -514,6 +517,16 @@ export component DownloadsWindow inherits Window {
                                 tinted: true;
                                 height: Grid.target;
                                 clicked => { root.ask-link(); }
+                            }
+                        }
+
+                        if empty-clears: HorizontalLayout {
+                            alignment: center;
+
+                            PillButton {
+                                text: @tr("Limpiar filtros");
+                                height: Grid.target;
+                                clicked => { root.clear-filters(); }
                             }
                         }
                     }

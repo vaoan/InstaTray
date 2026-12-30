@@ -32,6 +32,8 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 const MAX_JOBS: usize = 200;
+/// A finished download's notification shortens its title to this many characters.
+const TITLE_CHARS: usize = 80;
 /// The running download's start, set this much early: the cookie copy it makes may carry a stamp just before.
 const FETCH_START_MARGIN_MS: i64 = 1000;
 /// The waiting jobs in download order (includes automatic retries waiting for their delay) and the one running:
@@ -236,6 +238,7 @@ impl DownloadQueue {
             s.percent = -1;
             s.message = Message::default();
             s.files.clear();
+            s.downloaded = 0;
         }
         job.clear_output();
         self.active_site.lock().unwrap().get_or_insert(job.link.site);
@@ -517,10 +520,17 @@ impl DownloadQueue {
         } else {
             Message::new("Guardado en %s").path(&out_dir.join(names::file_name(Path::new(&files[0]))))
         };
+        let title =
+            if s.title.trim().is_empty() { name.to_string() } else { names::shorten(s.title.trim(), TITLE_CHARS) };
+        let first = PathBuf::from(&files[0]);
         s.files = files;
         s.status = Status::DONE;
+        s.downloaded = now_ms();
         drop(s);
-        self.ui.status(&Message::new("Listo: %s").arg(name)); // success is silent: only failures notify
+        self.ui.status(&Message::new("Listo: %s").arg(name));
+        // every finished download, "Ya estaba en la carpeta" too (user asked: "cuando sea"); a click plays it, as
+        // "Ver" does (Ajustes → Avisos may mute it)
+        self.ui.notify_done(&lang::t("Descarga lista"), &lang::f("%s — haz clic para verlo", &[&title]), &first);
         Ok(())
     }
 
@@ -1030,7 +1040,13 @@ echo "$f"
         assert_eq!(s.bytes, 5);
         assert!(q.was_downloaded("yt:ok") && !q.is_queued("yt:ok"));
         assert!(std::fs::read_to_string(dir.join("downloaded.txt")).unwrap().contains("yt:ok"));
-        assert!(!said.any("notify"), "success never notifies");
+        assert!(!said.any("notify"), "success is no failure notification");
+        let clip = dir.join("Videos").join("clip.mp4");
+        let played = format!("[{}]", clip.display());
+        assert!(
+            said.0.lock().unwrap().iter().any(|l| l.starts_with("done ") && l.ends_with(&played)),
+            "a click plays it"
+        );
         assert_eq!(q.pending_count(), 0);
 
         // Borrar archivo: the file goes, the row stays as gone; then the check sees it gone

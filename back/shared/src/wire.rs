@@ -337,6 +337,7 @@ pub fn job(r: &Row) -> Obj {
         "bytes": s.bytes,
         "missing": s.missing,
         "notBefore": s.not_before,
+        "downloaded": s.downloaded,
     }))
 }
 
@@ -373,6 +374,7 @@ pub fn update_job(r: &mut Row, m: &Obj) {
     s.bytes = num(m, "bytes", -1);
     s.missing = boolean(m, "missing", false);
     s.not_before = num(m, "notBefore", 0);
+    s.downloaded = num(m, "downloaded", 0);
 }
 
 // ---------------------------------------------------------------- messages (a row's, an install's progress)
@@ -818,6 +820,7 @@ mod tests {
                 bytes: 10,
                 missing: true,
                 not_before: 9,
+                downloaded: 11,
             },
         };
         assert_eq!(read_job(&sent_obj(job(&r))), Some(r.clone()));

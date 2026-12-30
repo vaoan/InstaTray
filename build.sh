@@ -23,8 +23,15 @@ cp "$REL/instatray-back" "$APP/MacOS/instatray-back"
 cp "$REL/instatray-window" "$APP/MacOS/instatray-window" # the back starts it next to itself
 
 # Native menu-bar item (the back drives it); without swiftc there is no menu-bar item
+# It is an app of its own inside this one (Contents/Helpers/InstaTrayBar.app): it posts the notifications, and macOS
+# refuses them ("not allowed", no question asked) to a program that is not its bundle's main one.
+BAR="$APP/Helpers/InstaTrayBar.app/Contents"
+rm -f "$APP/Resources/InstaTrayBar" "$APP/MacOS/InstaTrayBar" # where older builds put it
+rm -rf "$APP/Helpers"
 if command -v swiftc >/dev/null; then
-  swiftc -O src/InstaTrayBar.swift -o "$APP/Resources/InstaTrayBar"
+  mkdir -p "$BAR/MacOS" "$BAR/Resources"
+  swiftc -O src/InstaTrayBar.swift -o "$BAR/MacOS/InstaTrayBar"
+  cp build/InstaTray.icns "$BAR/Resources/"
 else
   echo "swiftc not found: InstaTrayBar not built (no menu-bar item)"
 fi
@@ -61,16 +68,41 @@ cat > "$APP/Info.plist" <<EOF
 </plist>
 EOF
 
+# The helper's own Info.plist: named InstaTray (the name and icon its notifications show)
+if [ -d "$BAR" ]; then
+  cat > "$BAR/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>InstaTray</string>
+  <key>CFBundleDisplayName</key><string>InstaTray</string>
+  <key>CFBundleIdentifier</key><string>local.instatray.helper</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>InstaTrayBar</string>
+  <key>CFBundleIconFile</key><string>InstaTray</string>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+EOF
+fi
+
 echo "Built $(pwd)/InstaTray.app"
 
 # Signed with the local "InstaTray Local Signing" certificate when the login keychain has it (self-signed, made once;
 # see CLAUDE.md): macOS then keeps the Downloads/Documents permissions across builds, since they are tied to the
 # identifier + certificate. Ad-hoc otherwise (every build is a new app to macOS and asks again).
-# Inside out, without the deprecated --deep: first the two programs in Contents/MacOS besides the launcher (each keeps
-# its file name as identifier, as --deep gave them), then the bundle, whose seal covers the rest (the launcher, the
-# resources; InstaTrayBar stays as swiftc's linker signed it, as before).
+# Inside out, without the deprecated --deep: first the programs in Contents/MacOS besides the launcher (each keeps its
+# file name as identifier, as --deep gave them), then the bundle, whose seal covers the rest (the launcher, the
+# resources).
 SIGN=$(security find-identity -p codesigning 2>/dev/null | awk '/"InstaTray Local Signing"/ {print $2; exit}')
 codesign --force -s "${SIGN:--}" "$APP/MacOS/instatray-back" "$APP/MacOS/instatray-window"
+# the menu-bar helper's own app (identifier from its Info.plist)
+if [ -d "$BAR" ]; then
+  codesign --force -s "${SIGN:--}" "$APP/Helpers/InstaTrayBar.app"
+fi
 codesign --force -s "${SIGN:--}" InstaTray.app
 
 # Installed copy in ~/Applications. Not run from the repo: an app inside ~/Documents is refused every hard link

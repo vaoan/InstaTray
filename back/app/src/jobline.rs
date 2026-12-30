@@ -1,4 +1,4 @@
-//! jobs.tsv: one TAB-separated line per job (11 columns; older 7–10-column lines still load). Only the back
+//! jobs.tsv: one TAB-separated line per job (12 columns; older 7–11-column lines still load). Only the back
 //! keeps the list; queue.rs reads and writes the file. The 6th column is the message: its Spanish text when it has
 //! no arguments (as every line before messages had them), else its JSON object (`wire::message_obj`, one line).
 
@@ -23,6 +23,7 @@ pub fn to_line(job: &Job) -> String {
         clean(&s.title),
         clean(&s.published),
         clean(&s.author),
+        if s.downloaded > 0 { s.downloaded.to_string() } else { String::new() },
     ]
     .join("\t")
 }
@@ -48,6 +49,7 @@ pub fn from_line(line: &str) -> Option<JobRef> {
         s.title = optional(8);
         s.published = optional(9);
         s.author = optional(10);
+        s.downloaded = if s.status == Status::DONE { optional(11).parse().unwrap_or(0) } else { 0 };
     }
     Some(job)
 }
@@ -75,10 +77,16 @@ mod tests {
 
     #[test]
     fn tsv_round_trip_and_old_lines() {
-        let line = "1700000000000\tyt:abc\thttps://youtu.be/abc\tYOUTUBE\tDONE\tok\t/a.mp4|/b.mp4\t\tPan casero\t20261220\thorse dentist";
+        let line = "1700000000000\tyt:abc\thttps://youtu.be/abc\tYOUTUBE\tDONE\tok\t/a.mp4|/b.mp4\t\tPan casero\t20261220\thorse dentist\t1700000500000";
         let j = from_line(line).unwrap();
         assert_eq!(to_line(&j), line);
         let s = j.snapshot();
+        assert_eq!(s.downloaded, 1_700_000_500_000);
+        // 11 columns (before the download time): not known
+        let line = &line[..line.rfind('\t').unwrap()];
+        let eleven = from_line(line).unwrap();
+        assert_eq!(eleven.snapshot().downloaded, 0);
+        assert_eq!(to_line(&eleven), format!("{line}\t"));
         assert_eq!(s.files, vec!["/a.mp4", "/b.mp4"]);
         assert!(s.has_published());
         assert!(s.has_author() && s.author == "horse dentist");
@@ -121,7 +129,7 @@ mod tests {
         ] {
             j.state().message = m.clone();
             let line = to_line(&j);
-            assert_eq!(line.split('\t').count(), 11, "{line}");
+            assert_eq!(line.split('\t').count(), 12, "{line}");
             assert_eq!(from_line(&line).unwrap().snapshot().message, m);
         }
         assert!(to_line(&j).contains("\t{\"t\":"));
@@ -131,6 +139,6 @@ mod tests {
     fn tabs_and_newlines_become_spaces() {
         let j = Job::new(Link::new(Site::YOUTUBE, "yt:a".into(), "https://youtu.be/a".into()), 5);
         j.state().title = "a\tb\nc".into();
-        assert!(to_line(&j).ends_with("\ta b c\t\t"));
+        assert!(to_line(&j).ends_with("\ta b c\t\t\t"));
     }
 }

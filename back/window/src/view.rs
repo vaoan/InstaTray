@@ -105,8 +105,8 @@ pub fn filter_label(f: Filter) -> &'static str {
 /// The sort menu's Spanish key.
 pub fn sort_label(s: Sort) -> &'static str {
     match s {
-        Sort::NEWEST => key("Más recientes"),
-        Sort::OLDEST => key("Más antiguas"),
+        Sort::NEWEST => key("Descargadas hace poco"),
+        Sort::OLDEST => key("Descargadas hace más"),
         Sort::PUBLISHED_NEWEST => key("Publicadas hace poco"),
         Sort::PUBLISHED_OLDEST => key("Publicadas hace más"),
         Sort::TITLE => key("Título (A–Z)"),
@@ -839,7 +839,7 @@ mod tests {
         assert_eq!(headline(&done1), "You already downloaded it");
         assert_eq!(notice_action(done1.kind), "Download again");
         assert_eq!(published_date("20261220"), "Dec 20, 2026");
-        assert_eq!(t(sort_label(Sort::NEWEST)), "Newest");
+        assert_eq!(t(sort_label(Sort::NEWEST)), "Downloaded recently");
         crate::look::set_english(false);
         assert_eq!(Action::TOP.text(), "Poner primero");
         assert_eq!(published_date("x"), "x");

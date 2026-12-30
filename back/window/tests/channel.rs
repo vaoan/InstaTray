@@ -34,6 +34,7 @@ impl Ui for Quiet {
     fn status(&self, _: &Message) {}
     fn status_idle(&self) {}
     fn notify(&self, _: &str, _: &str) {}
+    fn notify_done(&self, _: &str, _: &str, _: &std::path::Path) {}
     fn refresh(&self) {}
     fn refresh_tooltip(&self) {}
 }

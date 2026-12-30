@@ -19,7 +19,7 @@ use instatray_engine::Site;
 use instatray_shared::job::{Filter, Notice, Row, Status};
 use instatray_shared::lang::{self, t};
 use instatray_shared::prefs::Thumbnails;
-use instatray_shared::query::{QueryResult, Request, Sort};
+use instatray_shared::query::{Menus, QueryResult, Request, Sort};
 use slint::{CloseRequestResponse, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -202,6 +202,7 @@ impl Downloads {
         });
         on!(self, on_chip_step, |d, delta| d.set_filter(view::chip_step(d.filter(), delta)));
         on!(self, on_search_edited, |d| d.requery());
+        on!(self, on_clear_filters, |d| d.clear_filters());
         on!(self, on_site_picked, |d, i| {
             let v = d.st.borrow().site_values.get(i as usize).copied();
             if let Some(v) = v {
@@ -372,6 +373,15 @@ impl Downloads {
 
     fn set_filter(&self, f: Filter) {
         self.change_query(|q| q.status = f);
+    }
+
+    /// "Limpiar filtros": every row again (chip Todas, no search, both menus back to all); the order stays.
+    fn clear_filters(&self) {
+        self.ui.set_search_text(SharedString::new());
+        self.change_query(|q| {
+            q.status = Filter::ALL;
+            q.menus = Menus::default();
+        });
     }
 
     /// The search box or the order changed: the list again.
@@ -597,8 +607,9 @@ impl Downloads {
         ui.set_summary(query_view::summary_line(&q.text, &q.menus, filtered.shown.len(), total).into());
         let narrowed = query_view::narrows(&q.text, &q.menus);
         ui.set_empty_text(view::empty_text(q.status, self.remote.prefs().is_watching(), narrowed).into());
-        // an empty list with nothing filtered out invites the first link
+        // an empty list with nothing filtered out invites the first link; else it offers to show everything again
         ui.set_empty_invites(!narrowed && q.status == Filter::ALL);
+        ui.set_empty_clears(narrowed || q.status != Filter::ALL);
     }
 
     /// The card of links the watcher skipped.

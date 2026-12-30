@@ -412,7 +412,7 @@ fn an_alert_says_what_only_the_user_can_fix() {
 }
 
 #[test]
-fn an_empty_list_asks_for_a_link() {
+fn an_empty_list_asks_for_a_link_or_clears_the_filters() {
     let _g = start();
     let watching = fixture_state(&Request::default(), &Fixture { jobs: false, ..Fixture::default() });
     let (d, _, _) = downloads(&watching);
@@ -431,6 +431,16 @@ fn an_empty_list_asks_for_a_link() {
     settle();
     assert!(!d.ui.get_empty_invites());
     assert_eq!(d.ui.get_empty_text(), "No hay descargas fallidas.");
+    // …but it can show everything again: chip Todas, no search
+    assert!(d.ui.get_empty_clears());
+    d.ui.set_search_text("pan".into());
+    d.ui.invoke_search_edited();
+    settle();
+    assert_eq!(d.ui.get_empty_text(), "Nada coincide con la búsqueda.");
+    click(&d.ui, "Limpiar filtros");
+    settle();
+    assert_eq!((chip_on(&d), d.ui.get_search_text().as_str()), (0, ""));
+    assert!(d.ui.get_empty_invites() && !d.ui.get_empty_clears(), "nothing filters it any more");
     downloads::forget();
 }
 

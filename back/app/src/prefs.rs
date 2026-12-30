@@ -59,6 +59,7 @@ fn follow_with(prefs: &Arc<Prefs>, set_language: impl Fn(lang::Choice) + Send + 
 fn log_line(p: &Prefs, k: &str) -> Option<String> {
     Some(match k {
         key::NOTIFICATIONS => format!("Notifications {}", on_off(p.notifications())),
+        key::NOTIFY_DONE => format!("Finished-download notifications {}", on_off(p.notify_done())),
         key::SUBFOLDERS => format!("Subfolders {}", on_off(p.subfolders())),
         key::EMBEDS => format!("Embedded-video pages {}", on_off(p.embeds())),
         key::VIDEOS_DIR => format!("Videos folder -> {}", p.videos_dir().display()),

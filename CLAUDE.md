@@ -271,8 +271,8 @@ reason constants mapped in `queue/reasons.rs` `reason_message`).
   answers No, then closes); ⌘, opens Ajustes; Delete/Backspace = the row's dismiss action (confirm).
 - `job.rs` (app's `Job` over the shared `JobState`; jobs.tsv lines in the app's `jobline.rs`) — one download: `id` (session-unique, how the channel names rows), status
   (QUEUED/DOWNLOADING/DONE/FAILED/CANCELLED), percent, retry attempt, `notBefore`, title, `published`, `author`, yt-dlp
-  output (session only), announced destinations; persisted as TSV (11 columns: 9th title, 10th published
-  `YYYYMMDD`/""/"-", 11th author/""/"-"; 6th message = the Spanish text when it has no args and doesn't start with
+  output (session only), announced destinations; persisted as TSV (12 columns: 9th title, 10th published
+  `YYYYMMDD`/""/"-", 11th author/""/"-", 12th `downloaded` = epoch ms it finished (DONE only; "" = unknown, older rows); 6th message = the Spanish text when it has no args and doesn't start with
   `{`, else the `Message` JSON; older 7–10-column and plain-text-message lines still load). `bytes` (file size) is computed at load/after download, not saved.
 - Publication date and author (user asked): `Fetch` prints them before downloading (`PUBLISHED`, `AUTHOR` =
   `Fetch.AUTHOR_FIELDS` `%(uploader,channel,creator,uploader_id)s`) → `Listener.published/author`; older DONE rows
@@ -283,7 +283,8 @@ reason constants mapped in `queue/reasons.rs` `reason_message`).
   used by the published sorts and the author menu/search.
 - Search and order (user asked: "un filtro complejo que en el front se debe poder ver sencillo"): `query.rs` (words
   → sites (OR) / @author / hoy·ayer·semana·mes·año / borrados / -word / "phrase"; `Sort` NEWEST…SIZE, unfinished
-  rows stay on top; setting `sort`) runs in the back (`query.rs`, tested; the window's previews use it too). Site and author menus next to the sort (user asked: "filtros por source, por
+  rows stay on top; NEWEST/OLDEST = "Descargadas hace poco/más", by `downloaded`, else `created` (user asked
+  2026-12-29 for the download date); setting `sort`) runs in the back (`query.rs`, tested; the window's previews use it too). Site and author menus next to the sort (user asked: "filtros por source, por
   autor"; session only): `query::Menus`, options + counts come back as `filtered.sites/authors` (each counted with
   the other menu, ≤ 50 authors). Window minimum width 660 for the box + three menus. The window's chip, search box, menus and sort `Choice`
   (`query::Request`) go as `filter` with every `state` and come back as `filtered`. Bulk footer
@@ -299,7 +300,9 @@ reason constants mapped in `queue/reasons.rs` `reason_message`).
   off/on/both, default on; Slint enum `Pictures`): on = picture with a 16 px site tile on its corner (the tile alone
   where there is none), both = tile then picture, off = tile only. Rows' text start: `Grid.row-text-x(pictures)`.
 - Downloads window (`downloads.rs` + `downloads.slint`) — the only window (empty list with nothing filtered out:
-  `view::empty_text(filter, watching)` + a tinted "Pegar enlace" = the link sheet; a failure whose message is
+  `view::empty_text(filter, watching)` + a tinted "Pegar enlace" = the link sheet; empty because of a chip, the
+  search or a menu: "Limpiar filtros" (`clear-filters` → chip Todas, search and menus cleared, order kept; user asked
+  2026-12-29); a failure whose message is
   `job::COOKIES_NEEDED` (`view.rs` `needs_cookies`) gets `Action::COOKIES` "Ver cookies" as its blue button =
   Ajustes on `SettingsTab::Cookies` (`Hooks::settings(Option<SettingsTab>)`; the Slint enum `SettingsTab`, its tabs a
   `tab-names` list); the row menu adds Abrir página when no
@@ -390,11 +393,13 @@ reason constants mapped in `queue/reasons.rs` `reason_message`).
   (Windows' tray: it gets the PNG through `Backend::set_icon`), `cover_png` (the thumbnails' cut). tiny-skia 0.12 = the version Slint builds.
   Badge digits: the system's bold font read with `skrifa` 0.44 (the version Slint builds; HarfBuzz contour style, as
   ttf-parser drew them: the renders stayed byte-identical when it replaced ttf-parser, 2026-12-27).
-- `src/InstaTrayBar.swift` (→ `Contents/Resources/InstaTrayBar`, built by `swiftc` in build.sh; driven by
+- `src/InstaTrayBar.swift` (→ `Contents/Helpers/InstaTrayBar.app` since 2.2.0: an app of its own, bundle id
+  `local.instatray.helper`, named InstaTray with its icon, LSUIElement; built by `swiftc` in build.sh, which writes its
+  Info.plist and signs it; driven by
   `back/app/src/tray/mac.rs`): the menu-bar item drawn natively (user wanted the least margin: a Java TrayIcon was
   45pt wide; native variable-length item around the 22pt icon = 38pt, the 8pt each side is macOS's own item spacing).
   Line protocol on stdin (`icon` base64 PNG, `tip`, `menu` snapshot, `open` = click it, for capturing the highlight,
-  `read` → `clipboard<TAB>b64 text<TAB>b64 html`, `copy <b64>`; a menu line's `checked -1|0|1`: -1 = not a switch,
+  `read` → `clipboard<TAB>b64 text<TAB>b64 html`, `copy <b64>`, `notify <tag> <b64 title> <b64 text>` → `notified <tag>` on a click / `unnotified <tag>`; a menu line's `checked -1|0|1`: -1 = not a switch,
   drawn like 0) / stdout (`click <index>`, `clip`). Its exit goes through `RunLoop.main.perform` (works with the
   menu open). Must stay
   variable-length: a fixed length drew the click highlight off-centre (user noticed). Restarted if it dies.
@@ -433,8 +438,8 @@ reason constants mapped in `queue/reasons.rs` `reason_message`).
 
 ## Build / run
 - `./build.sh` — no JDK: `cargo build --release` of `instatray`, `instatray-window`, `instatray-icon` (→
-  `Contents/MacOS/{InstaTray (= launcher.sh), instatray-back, instatray-window}`, `Contents/Resources/{InstaTrayBar,
-  InstaTray.icns, setup.command, common.sh}`; no jar), icons by `back/target/release/instatray-icon iconset DIR` (+ iconutil) /
+  `Contents/MacOS/{InstaTray (= launcher.sh), instatray-back, instatray-window}`, `Contents/Resources/{InstaTray.icns,
+  setup.command, common.sh}`, `Contents/Helpers/InstaTrayBar.app`; no jar), icons by `back/target/release/instatray-icon iconset DIR` (+ iconutil) /
   `ico FILE`; bundle version read from `back/Cargo.toml` (only inside `[workspace.package]`, else the build fails; shared by app, shared and
   window: Acerca de shows it; engine and icon keep their own). Signs `InstaTray.app` (below), copies it to
   `~/Applications/InstaTray.app` and symlinks `~/Documents/InstaTray.app` there; last, cross-builds both Windows exes
@@ -442,8 +447,9 @@ reason constants mapped in `queue/reasons.rs` `reason_message`).
   **Never run the app from the repo** (it is inside ~/Documents): macOS silently refuses such an app every hard link
   touching ~/Documents (EPERM, no prompt; writes still work), which broke "Ver" (2026-12-26; the identical bundle
   outside Documents works). Diagnose with control `playable FILE`.
-- Signing (user approved, 2026-12-26): build.sh signs `instatray-back` and `instatray-window`, then the bundle (no
-  `--deep`: InstaTrayBar keeps the linker's signature, as `--deep` left it) with the self-signed "InstaTray Local Signing" identity in the
+- Signing (user approved, 2026-12-26): build.sh signs `instatray-back`, `instatray-window`, the helper's
+  `InstaTrayBar.app`, then the bundle (no
+  `--deep`) with the self-signed "InstaTray Local Signing" identity in the
   login keychain (code signing only, 10 years, key usable by /usr/bin/codesign only; untrusted is fine for codesign),
   so macOS keeps the Downloads/Documents permissions across builds (designated requirement = identifier +
   certificate leaf). Without it, ad-hoc: every build is a new app and TCC asks again, blocking the thread that
@@ -550,8 +556,19 @@ reason constants mapped in `queue/reasons.rs` `reason_message`).
 4. Check yt-dlp has an extractor (`yt-dlp --list-extractors`) and try a real public URL with `--simulate`.
 
 ## User preferences (product decisions)
-- **As silent as possible**: starts with no window (tray only); success never notifies; only final failures notify
-  (toggle "Avisar si una descarga falla"); transient failures are retried silently (configurable 0–5 times, `prefs::RETRIES_CAP`, delay
+- **As silent as possible**: starts with no window (tray only); transient failures are silent; final failures notify
+  (toggle "Avisar si una descarga falla"; a click shows the window). A finished download notifies too (user asked,
+  2026-12-29: "si le das click, se abre en el reproductor como … Ver"; setting `notifyDone`, Ajustes → Avisos, default
+  on; every DONE, "Ya estaba en la carpeta" too: user, "cuando sea"): `Ui::notify_done(title, text, file)` → the tray keeps tag → `Click`
+  (`Play(file)` / `Window`, last 20) → `Backend::notify(title, text, tag)`; a click comes back as `Events::notified(tag)`
+  and plays the first file through `opener::open` (= Ver), or shows the window if it is gone. macOS: the Swift
+  helper posts it with UserNotifications (`notify` line → `notified`/`unnotified <tag> <why>`, logged; refused or
+  outside a bundle → `osascript`, which shows as Script Editor, no click). Found 2026-12-29: UserNotifications
+  answers "not allowed" without asking to any program that is not its bundle's main executable (in
+  Contents/MacOS, even signed with the app's identifier), hence the helper's own app; it asks for permission at
+  start (an unanswered question, asked by a short-lived program, counted as "no"; the id changed from
+  `local.instatray.bar` to start clean). Windows: the
+  balloon's `NIN_BALLOONUSERCLICK` (one balloon at a time: its tag). Not tried by hand yet on either; transient failures are retried silently (configurable 0–5 times, `prefs::RETRIES_CAP`, delay
   10s/30s/1m/5m growing linearly). Permanent failures (live, no video, login/cookies, no yt-dlp) are not retried.
 - The window opens only on explicit request: tray menu, or a second launch of the app.
 - Links the watcher skips stay silent but not invisible: the notice is a card under the filter chips

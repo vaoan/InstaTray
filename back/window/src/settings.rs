@@ -238,6 +238,7 @@ impl Settings {
         ui.set_fast(p.fast());
         ui.set_front_at_start(p.front_at_start());
         ui.set_notify(p.notifications());
+        ui.set_notify_done(p.notify_done());
         let general = p.quality();
         let (text, entries) = choice(Quality::values(), general, quality_text);
         ui.set_quality_text(text.into());
@@ -294,6 +295,7 @@ impl Settings {
             PrefSwitch::Fast => p.set_fast(!p.fast()),
             PrefSwitch::FrontAtStart => p.set_front_at_start(!p.front_at_start()),
             PrefSwitch::Notifications => p.set_notifications(!p.notifications()),
+            PrefSwitch::NotifyDone => p.set_notify_done(!p.notify_done()),
         }
         self.load();
     }

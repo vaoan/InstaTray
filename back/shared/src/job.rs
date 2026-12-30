@@ -111,6 +111,8 @@ pub struct JobState {
     pub missing: bool,
     /// A waiting automatic retry is not started before this time (epoch ms).
     pub not_before: i64,
+    /// When it was downloaded (epoch ms); 0 = not downloaded, or by a version that didn't keep it.
+    pub downloaded: i64,
 }
 
 impl Default for JobState {
@@ -131,6 +133,7 @@ impl Default for JobState {
             bytes: -1,
             missing: false,
             not_before: 0,
+            downloaded: 0,
         }
     }
 }

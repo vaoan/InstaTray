@@ -5,7 +5,8 @@ de un video de **30 sitios** (Instagram, YouTube, TikTok, X, Twitch, Reddit, Fac
 otro sitio que yt-dlp sepa bajar** (más de mil: Niconico, SoundCloud, Archive.org…), lo descarga
 en segundo plano con `yt-dlp` o `gallery-dl`, usando las cookies de ese sitio que tengas en Descargas. Si falta
 algo para funcionar (Homebrew, yt-dlp, gallery-dl, ffmpeg, deno), **lo instala solo**. No hace falta Java. Está hecha para ser **lo más silenciosa posible**:
-arranca sin ventana, no avisa cuando algo sale bien y reintenta sola lo que falla.
+arranca sin ventana y reintenta sola lo que falla. Cuando un video termina de bajar, una notificación lo dice: **un clic
+en ella lo abre en el reproductor**, como el botón *Ver* (se puede apagar en Ajustes → Avisos).
 
 ## Uso
 
@@ -236,7 +237,8 @@ Todas se guardan en `~/Library/Application Support/InstaTray/settings.properties
 | Miniaturas (*Apariencia*) | Miniatura | La imagen de cada video descargado en la lista, la misma que muestra Finder (Quick Look; en Windows, un cuadro del video sacado con ffmpeg). *Miniatura*: la imagen con una baldosa pequeña del sitio en la esquina; *Sitio y miniatura*: la baldosa y luego la imagen; *Solo el sitio*: solo la baldosa, como antes. Se piden solo con la ventana abierta y solo las de las filas que se ven; se guardan en la carpeta de estado (`thumbs/`, unas 400 como mucho), así que con la ventana cerrada InstaTray no gasta nada más |
 | Idioma (*Apariencia*) | Sistema | *Español*, *English* o *Sistema* (el primer idioma preferido del sistema: español si es español, si no inglés). Cambia la ventana (también lo que dice cada descarga), Ajustes, el menú y los avisos al momento |
 | Vigilar portapapeles | sí | Pausa o reanuda la detección automática de enlaces |
-| Avisar si una descarga falla | sí | Notificación **solo** cuando algo falla definitivamente. Lo que sale bien nunca notifica |
+| Avisar cuando termine una descarga | sí | Notificación «Descarga lista» con el título del video; **un clic en ella lo abre en el reproductor**, igual que *Ver*. En macOS la primera vez el sistema pregunta si InstaTray puede mandar notificaciones (Ajustes del Sistema → Notificaciones → InstaTray); si dices que no, sale un aviso sin clic. En Windows es el globo del ícono |
+| Avisar si una descarga falla | sí | Notificación cuando algo falla definitivamente (los fallos pasajeros se reintentan en silencio); un clic en ella abre la ventana |
 | Carpeta de videos (*Cambiar…*) | `Documentos/Videos` | Selector de carpetas nativo del sistema |
 | Una subcarpeta por red social | no | `Videos/Instagram`, `Videos/YouTube`, `Videos/X`, `Videos/Twitch` |
 | Descarga rápida | sí | Baja en paralelo (8 a la vez) los pedazos de los videos que vienen en pedazos: Twitch, Kick, videos largos. En un VOD de Twitch fue ~60 % más rápido. En videos de un solo archivo (Instagram, TikTok) no cambia nada. Apágala si algún sitio empieza a fallar por demasiadas conexiones. Al cancelar se borran también los pedazos sueltos (`….part-Frag12`), para que un reintento en otra calidad no los mezcle |
@@ -305,8 +307,9 @@ y autores que hay en tu lista, con cuántas descargas tiene cada uno (los más f
 los demás se buscan con `@nombre`). Cada menú cuenta con el otro aplicado: si eliges X, el de autores muestra solo
 autores de X. Se combinan con la búsqueda y con los filtros de arriba, y vuelven a *Todos* al cerrar la ventana.
 
-**Orden:** el menú junto al campo ordena las terminadas por *Más recientes*, *Más antiguas*, *Publicadas hace poco*,
-*Publicadas hace más*, *Título (A–Z)* o *Más pesadas*. Lo que baja y lo que espera se queda arriba, en el orden de la
+**Orden:** el menú junto al campo ordena las terminadas por *Descargadas hace poco*, *Descargadas hace más* (la fecha
+en que terminó de bajar; las fallidas, y las bajadas con versiones anteriores a la 2.2, por cuándo se pidieron),
+*Publicadas hace poco*, *Publicadas hace más*, *Título (A–Z)* o *Más pesadas*. Lo que baja y lo que espera se queda arriba, en el orden de la
 cola. El orden elegido se recuerda.
 
 **Fecha de publicación y autor:** cuándo el sitio publicó el video y quién lo subió (el nombre que da el sitio: en X
@@ -344,7 +347,9 @@ pasajeros (la red, el sitio) no dan aviso: se reintentan solos y quedan en su fi
 Además, al pasar el mouse por una fila fallida se ve el motivo completo y qué hacer, y lo mismo aparece en
 *Acciones*.
 Con la lista vacía (filtro *Todas*, sin búsqueda) la ventana dice qué hacer y ofrece **Pegar enlace**, que abre el
-cuadro para pegarlo; con el portapapeles en pausa no dice «cópialo», porque copiar no haría nada. La 🗑 de una descarga terminada va en dos pasos, y cada uno pregunta antes:
+cuadro para pegarlo; con el portapapeles en pausa no dice «cópialo», porque copiar no haría nada. Si está vacía por
+un filtro (otro botón de arriba, una búsqueda o los menús de sitio y autor), ofrece **Limpiar filtros**, que vuelve a
+*Todas* y lo muestra todo (el orden se queda). La 🗑 de una descarga terminada va en dos pasos, y cada uno pregunta antes:
 1. Si el video sigue en la carpeta, **borra el archivo** para siempre (no va a la Papelera; Enter = No). La fila
    se queda, como «El video ya no está en la carpeta».
 2. Otro clic en la 🗑 (o en una fallida o cancelada) **la quita de la lista** (Enter = Sí; no borra nada).

@@ -1,11 +1,15 @@
-//! macOS: the menu-bar item is drawn by the native helper (src/InstaTrayBar.swift → Contents/Resources/
-//! InstaTrayBar), driven through its stdin with one tab-separated command per line; it answers on stdout ("click
-//! N", "clip", "clipboard <b64> <b64>"). It is as narrow as Apple's own items, watches the pasteboard's change count
-//! (nearly free) and reads/writes the pasteboard for us. If it dies it is started again and told everything anew.
+//! macOS: the menu-bar item is drawn by the native helper (src/InstaTrayBar.swift → Contents/Helpers/
+//! InstaTrayBar.app, an app of its own: bundle id `local.instatray.helper`), driven through its stdin with one
+//! tab-separated command per line; it answers on stdout ("click N", "clip", "clipboard <b64> <b64>", "notified N",
+//! "unnotified N why"). It is as narrow as Apple's own items, watches the pasteboard's change count (nearly free),
+//! reads/writes the pasteboard and posts the notifications for us (`UserNotifications` refuses them to a program
+//! that is not its bundle's main one; their clicks come back). If it dies it is started again and told everything
+//! anew.
 
 use super::{Backend, Clipboard, Events, Line};
 use crate::b64;
 use crate::names::one_line as clean;
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -22,6 +26,8 @@ type Clip = (String, String);
 const RESTART_PAUSE: Duration = Duration::from_secs(2);
 /// The longest a clipboard read waits for the helper's answer.
 const READ_TIMEOUT: Duration = Duration::from_secs(3);
+/// Notifications kept until the helper says whether it could show them (else AppleScript shows them).
+const NOTES_KEPT: usize = 20;
 
 struct Helper {
     /// Itself, for the clipboard it hands out.
@@ -38,14 +44,18 @@ struct Helper {
     answer_rx: Mutex<Receiver<Clip>>,
     clip_changed: AtomicBool,
     watching: AtomicBool,
+    /// The latest notifications sent (tag, title, text), for those the helper could not show.
+    notes: Mutex<VecDeque<(u64, String, String)>>,
 }
 
-/// Contents/Resources/InstaTrayBar next to Contents/MacOS/<this program>; `INSTATRAY_HELPER` for a cargo run.
+/// Contents/Helpers/InstaTrayBar.app/Contents/MacOS/InstaTrayBar, from Contents/MacOS/<this program>;
+/// `INSTATRAY_HELPER` for a cargo run.
 fn helper_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("INSTATRAY_HELPER").map(PathBuf::from) {
         return Some(p);
     }
-    let p = crate::platform::bundle_resource("InstaTrayBar")?;
+    let contents = std::env::current_exe().ok()?.parent()?.parent()?.to_path_buf();
+    let p = contents.join("Helpers/InstaTrayBar.app/Contents/MacOS/InstaTrayBar");
     p.is_file().then_some(p)
 }
 
@@ -62,6 +72,7 @@ pub fn start(events: Events) -> Arc<dyn Backend> {
         answer_rx: Mutex::new(rx),
         clip_changed: AtomicBool::new(true),
         watching: AtomicBool::new(false),
+        notes: Mutex::new(VecDeque::new()),
     });
     Helper::spawn(&h);
     h
@@ -126,10 +137,27 @@ impl Helper {
                 if let Ok(i) = i.trim().parse() {
                     (self.events.click)(i);
                 }
+            } else if let Some(tag) = line.strip_prefix("notified\t").and_then(|t| t.trim().parse().ok()) {
+                (self.events.notified)(tag);
+            } else if let Some(rest) = line.strip_prefix("unnotified\t") {
+                let (tag, why) = rest.split_once('\t').unwrap_or((rest, ""));
+                crate::log::write(format!("Notification without a click (macOS: {why})"));
+                if let Ok(tag) = tag.trim().parse() {
+                    self.show_without_helper(tag);
+                }
             } else if let Some(rest) = line.strip_prefix("clipboard\t") {
                 let (t, h) = rest.split_once('\t').unwrap_or((rest, ""));
                 let _ = self.answer_tx.lock().unwrap().send((decode(t), decode(h)));
             }
+        }
+    }
+
+    /// A notification the helper could not show (outside the app's bundle, or not allowed): AppleScript's, which
+    /// can't be clicked.
+    fn show_without_helper(&self, tag: u64) {
+        let note = self.notes.lock().unwrap().iter().find(|(t, ..)| *t == tag).cloned();
+        if let Some((_, title, text)) = note {
+            crate::proc::start(&crate::platform::notification_command(&title, &text), &[]);
         }
     }
 
@@ -195,8 +223,20 @@ impl Backend for Helper {
         self.io.lock().unwrap().is_some()
     }
 
-    fn notify(&self, title: &str, text: &str) {
-        crate::proc::start(&crate::platform::notification_command(title, text), &[]);
+    fn notify(&self, title: &str, text: &str, tag: u64) {
+        {
+            let mut notes = self.notes.lock().unwrap();
+            notes.push_back((tag, title.to_owned(), text.to_owned()));
+            if notes.len() > NOTES_KEPT {
+                notes.pop_front();
+            }
+        }
+        if self.io.lock().unwrap().is_none() {
+            self.show_without_helper(tag);
+            return;
+        }
+        let field = |s: &str| b64::encode(s.as_bytes());
+        self.send_raw(&format!("notify\t{tag}\t{}\t{}\n", field(title), field(text)));
     }
 
     fn clipboard(&self) -> Arc<dyn Clipboard> {
@@ -236,7 +276,7 @@ mod tests {
     use super::super::Events;
 
     /// The clipboard comes back through the helper's reader thread while `read()` waits for it (it once waited on
-    /// the very lock the reader needed, and every read timed out empty).
+    /// the very lock the reader needed, and every read timed out empty); so does a notification's click.
     #[test]
     fn reads_the_clipboard_through_the_helper() {
         use std::os::unix::fs::PermissionsExt;
@@ -244,17 +284,29 @@ mod tests {
         let script = dir.join("InstaTrayBar");
         std::fs::write(
             &script,
-            "#!/bin/sh\necho clip\nwhile read line; do case \"$line\" in read) printf 'clipboard\\taGk=\\tPGI+\\n';; esac; done\n",
+            "#!/bin/sh\necho clip\nwhile read line; do case \"$line\" in read) printf 'clipboard\\taGk=\\tPGI+\\n';; notify*) set -- $line; printf 'notified\\t%s\\n' \"$2\";; esac; done\n",
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::env::set_var("INSTATRAY_HELPER", &script);
-        let events = Events { click: Box::new(|_| {}), clip: Box::new(|| {}), activate: Box::new(|| {}) };
+        let (tx, clicked) = std::sync::mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        let events = Events {
+            click: Box::new(|_| {}),
+            clip: Box::new(|| {}),
+            activate: Box::new(|| {}),
+            notified: Box::new(move |tag| {
+                let _ = tx.lock().unwrap().send(tag);
+            }),
+        };
         let backend = super::start(events);
         let clip = backend.clipboard();
         // a read that timed out would answer empty: no clock needed (a busy machine made one flaky)
         assert_eq!(clip.read(), ("hi".to_string(), "<b>".to_string()));
         assert_eq!(clip.read(), ("hi".to_string(), "<b>".to_string()));
+        // a notification goes to the helper, and its click comes back with its tag
+        backend.notify("Descarga lista", "Pan casero", 7);
+        assert_eq!(clicked.recv_timeout(std::time::Duration::from_secs(5)), Ok(7));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

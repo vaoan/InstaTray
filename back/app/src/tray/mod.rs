@@ -15,8 +15,9 @@ use crate::names;
 use crate::prefs::{key, Prefs};
 use instatray_engine::Site;
 use instatray_icon::{Mark, Palette, TRAY_PX};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -26,8 +27,10 @@ pub trait Ui: Send + Sync {
     fn status(&self, m: &Message);
     /// Back to "nothing happening".
     fn status_idle(&self);
-    /// A system notification, unless the user muted them.
+    /// A system notification of a failure, unless the user muted them; a click on it shows the window.
     fn notify(&self, title: &str, text: &str);
+    /// A finished download, unless the user muted those; a click on it plays `file` as "Ver" does.
+    fn notify_done(&self, title: &str, text: &str, file: &Path);
     /// The queue changed: icon, badge and tooltip anew.
     fn refresh(&self);
     /// Speed or time left changed: the tooltip anew, at most about once a second.
@@ -72,7 +75,8 @@ pub trait Backend: Send + Sync {
     fn set_menu(&self, lines: &[Line]);
     /// Opens the menu as a click would, or closes it (control "menu"). False when the backend can't.
     fn toggle_menu(&self) -> bool;
-    fn notify(&self, title: &str, text: &str);
+    /// A notification; a click on it comes back as `Events::notified` with this tag.
+    fn notify(&self, title: &str, text: &str, tag: u64);
     fn clipboard(&self) -> Arc<dyn Clipboard>;
 }
 
@@ -84,7 +88,21 @@ pub struct Events {
     pub clip: Box<dyn Fn() + Send + Sync>,
     /// Windows: double-click on the icon.
     pub activate: Box<dyn Fn() + Send + Sync>,
+    /// A notification was clicked (its tag).
+    pub notified: Box<dyn Fn(u64) + Send + Sync>,
 }
+
+/// What a click on a notification does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Click {
+    Window,
+    /// The video, as "Ver" opens it.
+    Play(PathBuf),
+}
+
+/// Clicks remembered for the notifications still on screen (the oldest are forgotten: Notification Centre may
+/// keep them, but a click then shows the window).
+const CLICKS_KEPT: usize = 20;
 
 type Action = Arc<dyn Fn() + Send + Sync>;
 
@@ -110,6 +128,9 @@ struct State {
     last_tooltip: String,
     last_tooltip_at: Option<Instant>,
     last_menu: Vec<Line>,
+    /// The latest notifications' tags and what a click on each does.
+    clicks: VecDeque<(u64, Click)>,
+    next_tag: u64,
 }
 
 pub struct TrayUi {
@@ -206,6 +227,8 @@ impl TrayUi {
                 last_tooltip: String::new(),
                 last_tooltip_at: None,
                 last_menu: Vec::new(),
+                clicks: VecDeque::new(),
+                next_tag: 1,
             }),
             icons: Mutex::new(HashMap::new()),
         })
@@ -227,12 +250,13 @@ impl TrayUi {
             me.sync_menu();
             me.refresh();
         });
-        let me = self.clone();
+        let (me, clicked) = (self.clone(), self.clone());
         let show = self.show_window.clone();
         let events = Events {
             click: Box::new(move |i| me.activate(i)),
             clip: Box::new(on_clip),
             activate: Box::new(move || show()),
+            notified: Box::new(move |tag| clicked.notification_clicked(tag)),
         };
         #[cfg(not(windows))]
         {
@@ -383,6 +407,39 @@ impl TrayUi {
         }
     }
 
+    /// A notification unless muted (`wanted` false: the tray icon and the window still show it), its click kept.
+    fn post(&self, wanted: bool, title: &str, text: &str, click: Click) {
+        if !wanted {
+            crate::log::write(format!("Notification muted: {title} — {text}"));
+            return;
+        }
+        crate::log::write(format!("Notification: {title} — {text}"));
+        let tag = {
+            let mut st = self.st.lock().unwrap();
+            let tag = st.next_tag;
+            st.next_tag += 1;
+            st.clicks.push_back((tag, click));
+            if st.clicks.len() > CLICKS_KEPT {
+                st.clicks.pop_front();
+            }
+            tag
+        };
+        if let Some(b) = self.backend.get() {
+            b.notify(title, text, tag);
+        }
+    }
+
+    /// A notification was clicked: its video plays (a file gone or a tag forgotten: the window shows instead).
+    /// Off the tray's thread: the file check may touch a folder macOS asks about.
+    fn notification_clicked(&self, tag: u64) {
+        let click = self.st.lock().unwrap().clicks.iter().find(|(t, _)| *t == tag).map(|(_, c)| c.clone());
+        let show = self.show_window.clone();
+        std::thread::spawn(move || match click {
+            Some(Click::Play(file)) if file.is_file() => crate::opener::open(&file.to_string_lossy()),
+            _ => show(),
+        });
+    }
+
     /// A site-colored (or aqua) tile: the badge, else the arrow; filled to `step` percent (-1: not at all).
     fn tile(palette: Palette, badge: Option<&str>, step: i32) -> Vec<u8> {
         let level = (step >= 0).then_some(step as f32 / 100.0);
@@ -443,15 +500,11 @@ impl Ui for TrayUi {
     }
 
     fn notify(&self, title: &str, text: &str) {
-        if !self.prefs.notifications() {
-            // the tray icon and the window still show progress
-            crate::log::write(format!("Notification muted: {title} — {text}"));
-            return;
-        }
-        crate::log::write(format!("Notification: {title} — {text}"));
-        if let Some(b) = self.backend.get() {
-            b.notify(title, text);
-        }
+        self.post(self.prefs.notifications(), title, text, Click::Window);
+    }
+
+    fn notify_done(&self, title: &str, text: &str, file: &Path) {
+        self.post(self.prefs.notify_done(), title, text, Click::Play(file.to_path_buf()));
     }
 
     /// Idle: the download arrow. Busy: tile in the active site's color with the number of pending downloads
@@ -537,6 +590,7 @@ mod tests {
         tips: Mutex<Vec<String>>,
         menus: Mutex<Vec<Vec<Line>>>,
         notes: Mutex<Vec<String>>,
+        tags: Mutex<Vec<u64>>,
     }
 
     impl Backend for Recorder {
@@ -552,8 +606,9 @@ mod tests {
         fn toggle_menu(&self) -> bool {
             true
         }
-        fn notify(&self, title: &str, text: &str) {
+        fn notify(&self, title: &str, text: &str, tag: u64) {
             self.notes.lock().unwrap().push(format!("{title}: {text}"));
+            self.tags.lock().unwrap().push(tag);
         }
         fn clipboard(&self) -> Arc<dyn Clipboard> {
             unreachable!("not read here")
@@ -698,6 +753,33 @@ mod tests {
         tray.prefs.set_notifications(false);
         tray.notify("Falló", "otra");
         assert_eq!(b.notes.lock().unwrap().as_slice(), ["Falló: YouTube abc"]);
+    }
+
+    /// A finished download notifies unless muted; a click whose video is gone (or a failure's) shows the window.
+    #[test]
+    fn finished_downloads_notify_and_clicks_come_back() {
+        let (tray, b, done) = tray();
+        let gone = Path::new("/nonexistent/instatray/a.mp4");
+        tray.notify_done("Descargado", "YouTube abc", gone);
+        tray.notify("Falló", "YouTube def");
+        tray.prefs.set_notify_done(false);
+        tray.notify_done("Descargado", "otra", gone);
+        assert_eq!(b.notes.lock().unwrap().as_slice(), ["Descargado: YouTube abc", "Falló: YouTube def"]);
+        let tags = b.tags.lock().unwrap().clone();
+        assert_eq!(tags.len(), 2);
+        assert_ne!(tags[0], tags[1]);
+        assert_eq!(tray.st.lock().unwrap().clicks[0].1, Click::Play(gone.to_path_buf()));
+        for (i, tag) in tags.into_iter().chain([999]).enumerate() {
+            tray.notification_clicked(tag);
+            // the click runs on its own thread
+            for _ in 0..200 {
+                if done.lock().unwrap().len() > i {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        assert_eq!(done.lock().unwrap().as_slice(), ["show", "show", "show"]);
     }
 
     #[test]

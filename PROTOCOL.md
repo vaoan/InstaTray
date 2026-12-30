@@ -63,12 +63,13 @@ only needs the front to connect.
 {"id":17,"created":1766700000000,"site":"YOUTUBE","key":"yt:abc","url":"https://youtu.be/abc",
  "status":"DOWNLOADING","percent":45,"message":"","files":["/Users/me/Documents/Videos/x.mp4"],"page":"",
  "attempt":0,"title":"Pan casero","published":"20261220","author":"horse dentist","speed":"2.1 MB/s","eta":"0:12","bytes":-1,
- "missing":false,"notBefore":0}
+ "missing":false,"notBefore":0,"downloaded":0}
 ```
 
 - `id`: unique while the back runs (not saved; a new back numbers again). Requests name rows by it.
 - `site`: an `instatray.core.Site` enum name. `status`: `QUEUED`, `DOWNLOADING`, `DONE`, `FAILED`, `CANCELLED`.
 - `percent`: 0–100, -1 unknown. `bytes`: size of the first file, -1 unknown. `missing`: DONE but the file is gone.
+- `downloaded`: when it was downloaded (epoch ms); 0 = not downloaded, or saved by a version that didn't keep it.
 - `published`: when the site published the video, `YYYYMMDD`; `""` not known yet (the back may still look it up),
   `"-"` it can't be known.
 - `author`: who posted the video (yt-dlp's uploader, else channel, creator, uploader id); `""` not known yet (the back
@@ -182,7 +183,7 @@ The window's list is decided by the back. The front sends what the user chose wi
     or file name.
 - `site`: a `Site` name, or `""` = all (the window's site menu).
 - `author`: an exact `author`, or `""` = all (the window's author menu).
-- `sort`: `NEWEST`, `OLDEST` (by `created`), `PUBLISHED_NEWEST`, `PUBLISHED_OLDEST` (rows without a date, `""` or
+- `sort`: `NEWEST`, `OLDEST` (by `downloaded`, else `created`), `PUBLISHED_NEWEST`, `PUBLISHED_OLDEST` (rows without a date, `""` or
   `"-"` alike, last, newest download first),
   `TITLE` (empty titles last), `SIZE` (largest first). Only finished rows are sorted; unfinished ones stay on top in
   queue order.
@@ -201,7 +202,7 @@ one.
 `null` (or a blank string) = remove the key (back to the default). A value the back can't read counts as the
 default too (as in settings.properties); a value that changes nothing is ignored. `paused` (`"true"|"false"`) is
 the queue, not a choice: not saved.
-`watching`, `subfolders`, `embeds`, `fast`, `notifications`, `details`, `frontAtStart`: `"true"|"false"`.
+`watching`, `subfolders`, `embeds`, `fast`, `notifications`, `notifyDone`, `details`, `frontAtStart`: `"true"|"false"`.
 `maxRetries` (0–5; more is read as 5), `retryDelaySec`: integers. `quality`: a `Quality` name (`BEST`, `P2160` … `P360`).
 `appearance`: `system|light|dark`. `thumbnails`: `off|on|both` (the rows' picture: the site's tile only, the
 video's picture with a small tile on it, or the tile and then the picture). `language`: `system|es|en`. `videosDir`: a path. `sort`: a sort name (above).

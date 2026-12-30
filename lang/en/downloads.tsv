@@ -27,8 +27,8 @@ DASH (fragmentos)	DASH (fragments)
 archivo directo por HTTP	direct file over HTTP
 resolución desconocida	unknown resolution
 Encontrado por %s: formato %s, %s, %s, %s\n  origen: %s	Found by %s: format %s, %s, %s, %s\n  source: %s
-Más recientes	Newest
-Más antiguas	Oldest
+Descargadas hace poco	Downloaded recently
+Descargadas hace más	Downloaded longest ago
 Publicadas hace poco	Recently published
 Publicadas hace más	Published longest ago
 Título (A–Z)	Title (A–Z)
@@ -99,3 +99,4 @@ Ocultar este aviso	Hide this alert
 Abre Ajustes y pulsa «Instalar o actualizar» (en Requisitos). Cuando termine, pulsa Reintentar.	Open Settings and press “Install or update” (under Requirements). When it finishes, press Retry.
 Libera espacio en el disco (borra lo que ya no quieras y vacía la Papelera) y pulsa Reintentar.	Free some disk space (delete what you no longer want and empty the Trash), then press Retry.
 Pulsa Reintentar: se abre la Terminal; sigue sus pasos para conectar tu cuenta de Pixiv (solo una vez).	Press Retry: Terminal opens; follow its steps to connect your Pixiv account (only once).
+Limpiar filtros	Clear filters
