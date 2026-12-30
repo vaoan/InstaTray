@@ -8,6 +8,17 @@ algo para funcionar (Homebrew, yt-dlp, gallery-dl, ffmpeg, deno), **lo instala s
 arranca sin ventana y reintenta sola lo que falla. Cuando un video termina de bajar, una notificación lo dice: **un clic
 en ella lo abre en el reproductor**, como el botón *Ver* (se puede apagar en Ajustes → Avisos).
 
+## Instalar
+
+Descarga la app ya hecha en **[Releases](https://github.com/vaoan/InstaTray/releases/latest)** (en *Assets*, no
+*Source code*: el código no trae los programas, hay que compilarlo):
+- **Windows 10 / 11:** `InstaTray-Windows.zip` → descomprímelo → doble clic en **`Install InstaTray.cmd`** (ver
+  "Windows").
+- **macOS (Apple Silicon):** `InstaTray-macOS.zip` → arrastra `InstaTray.app` a *Aplicaciones* y ábrela. No está
+  firmada por Apple: la primera vez, *Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente*.
+
+Compilar desde el código solo hace falta para desarrollar (ver "Compilar").
+
 ## Uso
 
 1. Doble clic en **`~/Documents/InstaTray.app`** (acceso directo a la app instalada en `~/Applications/InstaTray.app`).
@@ -49,7 +60,8 @@ pueda reescribir en otro lenguaje sin tocar la otra.
 La misma app funciona en Windows 10 y 11, en el **área de notificación** (junto al reloj; si no se ve, está bajo la
 flecha ^). Todo es igual: ventana, Ajustes, filtros, cookies de Descargas, reintentos y avisos.
 
-**Instalar:** `./build.sh` (en el Mac) deja `dist/InstaTray-Windows.zip`. En Windows, descomprímelo y haz doble clic
+**Instalar:** descarga `InstaTray-Windows.zip` de [Releases](https://github.com/vaoan/InstaTray/releases/latest)
+(o, para desarrollar, `./build.sh` en el Mac lo deja en `dist/`), descomprímelo y haz doble clic
 en **`Install InstaTray.cmd`**: es lo único que hay junto a la carpeta `files` (ahí van los dos programas,
 `InstaTray.exe` = el fondo e `InstaTrayWindow.exe` = la ventana, el icono y el desinstalador; no hace falta abrirla
 para instalar). El instalador:
