@@ -28,7 +28,17 @@ pub fn env_map() -> HashMap<String, String> {
 
 /// A file of the macOS bundle: Contents/Resources/<name>, next to Contents/MacOS/<this program>.
 pub fn bundle_resource(name: &str) -> Option<PathBuf> {
-    Some(env::current_exe().ok()?.parent()?.join("../Resources").join(name))
+    Some(env::current_exe().ok()?.parent()?.join("..").join("Resources").join(name))
+}
+
+/// The program of an app inside the macOS bundle: Contents/Helpers/<name>.app/Contents/MacOS/<name>.
+pub fn bundle_helper(name: &str) -> Option<PathBuf> {
+    let contents = env::current_exe().ok()?.parent()?.parent()?.to_path_buf();
+    Some(helper_in(&contents, name))
+}
+
+fn helper_in(contents: &Path, name: &str) -> PathBuf {
+    contents.join("Helpers").join(format!("{name}.app")).join("Contents").join("MacOS").join(name)
 }
 
 // ---------------------------------------------------------------- folders
@@ -557,6 +567,11 @@ mod tests {
         assert_eq!(apple_script_text("a\"b\\"), "a\\\"b\\\\");
         assert_eq!(curl(&["-o", "f"])[4..], strings(&["-o", "f"]));
         assert!(install_pkg_as_admin("/t/H\"b.pkg")[2].contains("quoted form of \"/t/H\\\"b.pkg\""));
+        let bar = helper_in(Path::new("C"), "InstaTrayBar");
+        assert_eq!(
+            bar,
+            Path::new("C").join("Helpers").join("InstaTrayBar.app").join("Contents").join("MacOS").join("InstaTrayBar")
+        );
         assert!(notification_command("T", "x")
             .last()
             .unwrap()

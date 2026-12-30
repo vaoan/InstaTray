@@ -48,18 +48,20 @@ chmod +x "$APP/MacOS/InstaTray" "$APP/Resources/setup.command"
 # written above it can't be taken)
 VERSION=$(sed -n '/^\[workspace\.package\]/,/^\[/ s/^version = "\(.*\)"$/\1/p' back/Cargo.toml | head -1)
 [ -n "$VERSION" ] || { echo "No version in back/Cargo.toml's [workspace.package]"; exit 1; }
-cat > "$APP/Info.plist" <<EOF
+# info_plist FILE IDENTIFIER EXECUTABLE: both are named InstaTray, with its icon, menu-bar only (LSUIElement)
+info_plist() {
+  cat > "$1" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>InstaTray</string>
   <key>CFBundleDisplayName</key><string>InstaTray</string>
-  <key>CFBundleIdentifier</key><string>local.instatray</string>
+  <key>CFBundleIdentifier</key><string>$2</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleExecutable</key><string>InstaTray</string>
+  <key>CFBundleExecutable</key><string>$3</string>
   <key>CFBundleIconFile</key><string>InstaTray</string>
   <key>LSArchitecturePriority</key>
   <array><string>arm64</string></array>
@@ -67,26 +69,12 @@ cat > "$APP/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+}
+info_plist "$APP/Info.plist" local.instatray InstaTray
 
-# The helper's own Info.plist: named InstaTray (the name and icon its notifications show)
+# the helper's: the name and icon its notifications show
 if [ -d "$BAR" ]; then
-  cat > "$BAR/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>InstaTray</string>
-  <key>CFBundleDisplayName</key><string>InstaTray</string>
-  <key>CFBundleIdentifier</key><string>local.instatray.helper</string>
-  <key>CFBundleVersion</key><string>$VERSION</string>
-  <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleExecutable</key><string>InstaTrayBar</string>
-  <key>CFBundleIconFile</key><string>InstaTray</string>
-  <key>LSUIElement</key><true/>
-</dict>
-</plist>
-EOF
+  info_plist "$BAR/Info.plist" local.instatray.helper InstaTrayBar
 fi
 
 echo "Built $(pwd)/InstaTray.app"

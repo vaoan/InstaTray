@@ -243,7 +243,7 @@ reason constants mapped in `queue/reasons.rs` `reason_message`).
   Shared helpers have one owner: `names.rs` (`shorten`, `keep_end`, `file_name`), `wire.rs` (`line`,
   `hello`/`read_hello`, every shape), `time.rs` (every date: `format_local`, `format_day`), `prefs::key` (every settings key; the tray uses them
   too; the app's `prefs::back_key` = back-only keys that are not choices) + `prefs::value` (one parser per value, for `read` and `apply`), `JobState::progress_line` (tooltip and row),
-  `b64` (shared: the thumbnails on the channel, the macOS helper's protocol, PowerShell's `-EncodedCommand`), `channel::loopback`, `platform::bundle_resource`,
+  `b64` (shared: the thumbnails on the channel, the macOS helper's protocol, PowerShell's `-EncodedCommand`), `channel::loopback`, `platform::bundle_resource` / `bundle_helper`, `tray::keep_last` (the notifications' bounded memories),
   `proc::command` / `proc::run_lines` (every child process, the menu-bar helper too; the engine's `no_window` /
   `is_executable`; `run_lines`' limit is a real one, read on its own thread) + `proc::wait_or_kill` (time-limit a
   started child: the front on quit; audio encoders go through `run_lines`' limit) + `proc::strings` (a command line from literals), `names::one_line` (tab/newline-free fields), `opener::forget_playable`, `platform` for every
@@ -283,8 +283,8 @@ reason constants mapped in `queue/reasons.rs` `reason_message`).
   used by the published sorts and the author menu/search.
 - Search and order (user asked: "un filtro complejo que en el front se debe poder ver sencillo"): `query.rs` (words
   → sites (OR) / @author / hoy·ayer·semana·mes·año / borrados / -word / "phrase"; `Sort` NEWEST…SIZE, unfinished
-  rows stay on top; NEWEST/OLDEST = "Descargadas hace poco/más", by `downloaded`, else `created` (user asked
-  2026-12-29 for the download date); setting `sort`) runs in the back (`query.rs`, tested; the window's previews use it too). Site and author menus next to the sort (user asked: "filtros por source, por
+  rows stay on top; NEWEST/OLDEST = "Descargadas hace poco/más", by `Row::downloaded_at` (`downloaded`, else `created`; user asked
+  2026-12-29 for the download date), which hoy/ayer/semana… go by too; setting `sort`) runs in the back (`query.rs`, tested; the window's previews use it too). Site and author menus next to the sort (user asked: "filtros por source, por
   autor"; session only): `query::Menus`, options + counts come back as `filtered.sites/authors` (each counted with
   the other menu, ≤ 50 authors). Window minimum width 660 for the box + three menus. The window's chip, search box, menus and sort `Choice`
   (`query::Request`) go as `filter` with every `state` and come back as `filtered`. Bulk footer

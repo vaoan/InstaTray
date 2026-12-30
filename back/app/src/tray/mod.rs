@@ -418,10 +418,7 @@ impl TrayUi {
             let mut st = self.st.lock().unwrap();
             let tag = st.next_tag;
             st.next_tag += 1;
-            st.clicks.push_back((tag, click));
-            if st.clicks.len() > CLICKS_KEPT {
-                st.clicks.pop_front();
-            }
+            keep_last(&mut st.clicks, (tag, click), CLICKS_KEPT);
             tag
         };
         if let Some(b) = self.backend.get() {
@@ -480,6 +477,14 @@ impl TrayUi {
             _ = write!(sb, " · {}", lang::f("reintento %d", &[&s.attempt]));
         }
         sb
+    }
+}
+
+/// Adds `item`, forgetting the oldest past `max` (what the notifications remember).
+fn keep_last<T>(list: &mut VecDeque<T>, item: T, max: usize) {
+    list.push_back(item);
+    while list.len() > max {
+        list.pop_front();
     }
 }
 

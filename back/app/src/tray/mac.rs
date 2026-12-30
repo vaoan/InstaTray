@@ -54,8 +54,7 @@ fn helper_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("INSTATRAY_HELPER").map(PathBuf::from) {
         return Some(p);
     }
-    let contents = std::env::current_exe().ok()?.parent()?.parent()?.to_path_buf();
-    let p = contents.join("Helpers/InstaTrayBar.app/Contents/MacOS/InstaTrayBar");
+    let p = crate::platform::bundle_helper("InstaTrayBar")?;
     p.is_file().then_some(p)
 }
 
@@ -224,13 +223,7 @@ impl Backend for Helper {
     }
 
     fn notify(&self, title: &str, text: &str, tag: u64) {
-        {
-            let mut notes = self.notes.lock().unwrap();
-            notes.push_back((tag, title.to_owned(), text.to_owned()));
-            if notes.len() > NOTES_KEPT {
-                notes.pop_front();
-            }
-        }
+        super::keep_last(&mut self.notes.lock().unwrap(), (tag, title.to_owned(), text.to_owned()), NOTES_KEPT);
         if self.io.lock().unwrap().is_none() {
             self.show_without_helper(tag);
             return;

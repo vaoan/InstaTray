@@ -382,6 +382,8 @@ impl Downloads {
             q.status = Filter::ALL;
             q.menus = Menus::default();
         });
+        // the button is gone: the keyboard goes to the list (not the search box: no text cursor blinking for nothing)
+        self.ui.invoke_focus_list();
     }
 
     /// The search box or the order changed: the list again.

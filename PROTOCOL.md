@@ -175,7 +175,7 @@ The window's list is decided by the back. The front sends what the user chose wi
   case ignored, all conditions must hold:
   - a site name (`youtube`, `tiktok`, `x`/`twitter`…): only those sites, several = any of them;
   - `hoy|today`, `ayer|yesterday` (calendar days, local time), `semana|week` (7 days), `mes|month` (30),
-    `año|year` (365), by the row's `created`;
+    `año|year` (365), by the row's `downloaded`, else `created`;
   - `borrados|borrado|missing`: rows with `missing`;
   - `@name` / `@"two words"`: rows whose `author` contains it (never `""`/`"-"`), several = any of them;
   - `-word` / `-"a phrase"`: rows that don't contain it; `"a phrase"`: that exact text;

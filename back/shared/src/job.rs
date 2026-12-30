@@ -196,6 +196,18 @@ pub struct Row {
     pub state: JobState,
 }
 
+impl Row {
+    /// When it was downloaded, else (failed rows, or saved by a version that didn't keep it) when it was asked
+    /// for: what the order and the date words (hoy, ayer…) go by.
+    pub fn downloaded_at(&self) -> i64 {
+        if self.downloaded > 0 {
+            self.downloaded
+        } else {
+            self.created
+        }
+    }
+}
+
 impl Deref for Row {
     type Target = JobState;
     fn deref(&self) -> &JobState {

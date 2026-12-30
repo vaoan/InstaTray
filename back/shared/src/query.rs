@@ -173,15 +173,13 @@ fn tally<T: PartialEq>(list: &mut Vec<(T, usize)>, item: T) {
 /// The unfinished rows first as they came (queue order), then the finished ones in the chosen order.
 fn sorted(rows: Vec<&Row>, sort: Sort) -> Vec<u64> {
     let (mut finished, open): (Vec<&Row>, Vec<&Row>) = rows.into_iter().partition(|r| r.is_finished());
-    // newest download first, then (stable sorts) by the chosen order: a tie keeps it. When it was downloaded,
-    // else (failed rows, or saved by a version that didn't keep it) when it was asked for
-    let downloaded = |r: &Row| if r.downloaded > 0 { r.downloaded } else { r.created };
-    finished.sort_by_key(|r| Reverse(downloaded(r)));
+    // newest download first, then (stable sorts) by the chosen order: a tie keeps it
+    finished.sort_by_key(|r| Reverse(r.downloaded_at()));
     // a real publication date, else nothing: unknown dates ("" and NOT_SAID alike) last either way
     let published = |r: &Row| r.has_published().then(|| r.published.clone());
     match sort {
         Sort::NEWEST => {}
-        Sort::OLDEST => finished.sort_by_key(|r| downloaded(r)),
+        Sort::OLDEST => finished.sort_by_key(|r| r.downloaded_at()),
         Sort::PUBLISHED_NEWEST => finished.sort_by_cached_key(|r| (!r.has_published(), Reverse(published(r)))),
         Sort::PUBLISHED_OLDEST => finished.sort_by_cached_key(|r| (!r.has_published(), published(r))),
         // untitled rows last
@@ -258,7 +256,7 @@ fn matches(p: &Parsed, r: &Row, now: i64, zone: &time::Zone) -> bool {
     }
     if let Some(s) = p.since {
         let (from, to) = range(s, now, zone);
-        if r.created < from || r.created >= to {
+        if !(from..to).contains(&r.downloaded_at()) {
             return false;
         }
     }
@@ -473,6 +471,8 @@ mod tests {
         late.iter_mut().find(|r| r.link.key == "x:3").unwrap().downloaded = now() - H;
         assert_eq!(sort(Sort::NEWEST, &late), ["twvod:9", "yt:q", "x:3", "yt:pan", "tt:1", "ig:2"]);
         assert_eq!(sort(Sort::OLDEST, &late), ["twvod:9", "yt:q", "ig:2", "tt:1", "yt:pan", "x:3"]);
+        // "hoy" is what was downloaded today, though asked for 40 days ago
+        assert_eq!(q("hoy", Filter::ALL, &late), ["twvod:9", "x:3", "yt:pan"]);
     }
 
     #[test]
