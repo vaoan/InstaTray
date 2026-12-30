@@ -8,6 +8,10 @@ Misskey, Mastodon). Two catch-all sites (`OTHER` = yt-dlp, `OTHER_GALLERY` = gal
 `~/Downloads` whose name mentions it (`Cookies.find`). Output: one folder, default `~/Documents/Videos`, user-changeable,
 optional per-site subfolders. History keys are `ig:`, `yt:`, `x:`, `twclip:`, `twvod:` + id.
 User-facing docs (Spanish) are in README.md — keep it in sync with every feature change.
+README layout (user asked, 2026-12-30): first what it is / what for / install (from Releases, both systems) / use /
+how it works (a mermaid diagram) / "proyecto personal" (0BSD, anyone may use and modify), then "Referencia" with every
+detail; the test log sits in a `<details>`. `docs/icono.png` = `instatray-icon iconset` 256 px, `docs/ventana.png` =
+the `--preview` render `downloads-light.png`: regenerate them after a change of look.
 
 ## Back and front (two processes; user asked, 2026-12-26)
 The user wants the interface fully closable with everything still working, and asked for the most memory-efficient
@@ -568,7 +572,7 @@ reason constants mapped in `queue/reasons.rs` `reason_message`).
   Contents/MacOS, even signed with the app's identifier), hence the helper's own app; it asks for permission at
   start (an unanswered question, asked by a short-lived program, counted as "no"; the id changed from
   `local.instatray.bar` to start clean). Windows: the
-  balloon's `NIN_BALLOONUSERCLICK` (one balloon at a time: its tag). Not tried by hand yet on either; transient failures are retried silently (configurable 0–5 times, `prefs::RETRIES_CAP`, delay
+  balloon's `NIN_BALLOONUSERCLICK` (one balloon at a time: its tag). The user confirmed the click works on a second Windows PC (2026-12-30); on macOS only the test notice was seen; transient failures are retried silently (configurable 0–5 times, `prefs::RETRIES_CAP`, delay
   10s/30s/1m/5m growing linearly). Permanent failures (live, no video, login/cookies, no yt-dlp) are not retried.
 - The window opens only on explicit request: tray menu, or a second launch of the app.
 - Links the watcher skips stay silent but not invisible: the notice is a card under the filter chips
